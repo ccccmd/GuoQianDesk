@@ -1,0 +1,469 @@
+import AppKit
+import GuoQianDeskCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// 双模存储（单机本地自定义路径 ↔ 联机自托管同步）、3D 鎏金果币一键合并上云、主题氛围与版本更新设置舱。
+public struct StorageSettingsSheet: View {
+    @ObservedObject public var store: WorkspaceCoordinator
+    public let palette: OrchardPalette
+    public let onClose: () -> Void
+
+    @ViewState private var serverURLInput: String = ""
+    @ViewState private var allowPrivateHTTP: Bool = true
+    @ViewState private var usernameInput: String = ""
+    @ViewState private var passwordInput: String = ""
+    @ViewState private var isRegisterTab: Bool = false
+
+    @ViewState private var probeText: String?
+    @ViewState private var authStatusMessage: String?
+    @ViewState private var isAuthenticating: Bool = false
+    @ViewState private var mergeReportMessage: String?
+    @ViewState private var versionCheckMessage: String?
+
+    public init(store: WorkspaceCoordinator, palette: OrchardPalette, onClose: @escaping () -> Void) {
+        self.store = store
+        self.palette = palette
+        self.onClose = onClose
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            // 顶部标题栏
+            HStack {
+                HStack(spacing: 6) {
+                    FruitEmblemCanvas(kind: .tanghulu, size: 20, mode: .flat, solo: true, palette: palette)
+                    Text("果签桌面端 · 存储与外观设置")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(palette.ink)
+                }
+                Spacer()
+                Button {
+                    onClose()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(palette.inkFaint)
+                }
+                .buttonStyle(.plain)
+            }
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 12) {
+                    // 1. 外观氛围三态胶囊 + 通透度滑杆 + 专注旋钮
+                    sectionBox(title: "宣纸琉璃氛围与专注棘轮") {
+                        VStack(alignment: .leading, spacing: 9) {
+                            ElementalThemeSwitcher(
+                                current: store.themeStyle,
+                                palette: palette,
+                                onSelect: { store.themeStyle = $0 }
+                            )
+
+                            HStack(spacing: 8) {
+                                Text("壁纸透景")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(palette.inkSoft)
+                                Slider(value: $store.paperOpacity, in: 0.60...0.98)
+                                    .tint(palette.brand)
+                                Text("\(Int((1.0 - store.paperOpacity) * 100))% 透")
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(palette.inkFaint)
+                                    .frame(width: 44, alignment: .trailing)
+                            }
+
+                            HStack {
+                                Text("专注默认时长（拨动棘轮）")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(palette.inkSoft)
+                                Spacer()
+                                HapticTimeDial(
+                                    minutesValue: $store.focusDurationMinutes,
+                                    range: 5...90,
+                                    step: 5,
+                                    palette: palette
+                                )
+                            }
+                        }
+                    }
+
+                    // 2. 存储模式双轨自由切换
+                    sectionBox(title: "数据存储模式（随时自由切换）") {
+                        VStack(alignment: .leading, spacing: 9) {
+                            HStack(spacing: 6) {
+                                modeSwitchCard(
+                                    mode: .standalone,
+                                    title: "单机本地存储",
+                                    subtitle: "零网络依赖 · 可选网盘目录",
+                                    icon: "internaldrive.fill"
+                                )
+                                modeSwitchCard(
+                                    mode: .online,
+                                    title: "联机网络同步",
+                                    subtitle: "连接果签服务 · 离线自动重放",
+                                    icon: "icloud.and.arrow.up.fill"
+                                )
+                            }
+
+                            // A. 单机本地配置区
+                            VStack(alignment: .leading, spacing: 7) {
+                                HStack {
+                                    Text("单机库位置")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(palette.inkSoft)
+                                    Spacer()
+                                    Button("更改目录 (iCloud/网盘)…") {
+                                        pickCustomStandaloneDirectory()
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(palette.brand)
+                                }
+
+                                Text(store.standaloneDBPath)
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundStyle(palette.inkFaint)
+                                    .lineLimit(2)
+                                    .textSelection(.enabled)
+
+                                HStack(spacing: 8) {
+                                    Button("导出 JSON 备份…") {
+                                        exportBackupFile()
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+
+                                    Button("导入 JSON 备份…") {
+                                        importBackupFile()
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                            }
+                            .padding(8)
+                            .background(palette.trayBg, in: RoundedRectangle(cornerRadius: OrchardRadius.s))
+
+                            Divider().overlay(palette.line)
+
+                            // B. 联机自托管服务连接与 3D 鎏金果币合并滑轨
+                            if let session = store.authSession {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack {
+                                        Circle()
+                                            .fill(Color(hex: "#36B37E"))
+                                            .frame(width: 7, height: 7)
+                                        Text("\(session.user.username) @ \(session.origin)")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(palette.ink)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Button("立即同步") {
+                                            Task { await store.triggerSyncNow() }
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+
+                                        Button("退出") {
+                                            store.logoutOnlineAccount()
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(palette.brand)
+                                    }
+
+                                    Text("\(store.lastSyncText) · 时区 \(session.user.timezone ?? "Asia/Shanghai")")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(palette.inkFaint)
+
+                                    // 小红书爆款：3D 鎏金果币滑入竖向窄槽变 ✅ 一键合并单机数据上云！
+                                    CoinSlotActionPill(
+                                        promptText: "推动果币入匣 · 将单机数据合并上云",
+                                        doneText: "单机果签已并入云匣",
+                                        palette: palette,
+                                        isBusy: store.isSyncing
+                                    ) {
+                                        do {
+                                            let report = try await store.mergeLocalDataToCloud()
+                                            mergeReportMessage = "合并完成：上传 \(report.pushedTasks) 项任务、新建 \(report.createdLists) 个清单（跳过已存在 \(report.skippedAlreadyMerged) 项）"
+                                            return true
+                                        } catch {
+                                            mergeReportMessage = "合并失败：\(error.localizedDescription)"
+                                            return false
+                                        }
+                                    }
+
+                                    if let msg = mergeReportMessage {
+                                        Text(msg)
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(palette.inkSoft)
+                                    }
+                                }
+                            } else {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    HStack {
+                                        Text("添加网络存储位置（同项目果签服务端）")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(palette.ink)
+                                        Spacer()
+                                        Picker("", selection: $isRegisterTab) {
+                                            Text("登录").tag(false)
+                                            Text("注册").tag(true)
+                                        }
+                                        .pickerStyle(.segmented)
+                                        .frame(width: 104)
+                                        .controlSize(.mini)
+                                    }
+
+                                    HStack(spacing: 6) {
+                                        TextField("例如 https://todo.example.com 或 http://192.168.3.x:8787", text: $serverURLInput)
+                                            .textFieldStyle(.roundedBorder)
+                                            .font(.system(size: 11))
+
+                                        Button("探活") {
+                                            probeServerHealth()
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                    }
+
+                                    Toggle("允许局域网 / Tailscale 自托管 HTTP", isOn: $allowPrivateHTTP)
+                                        .toggleStyle(.checkbox)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(palette.inkSoft)
+
+                                    if let probe = probeText {
+                                        Text(probe)
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(palette.fruitCat(.tennis))
+                                    }
+
+                                    HStack(spacing: 6) {
+                                        TextField("用户名", text: $usernameInput)
+                                            .textFieldStyle(.roundedBorder)
+                                            .font(.system(size: 11))
+                                        SecureField(isRegisterTab ? "密码（≥8位）" : "密码", text: $passwordInput)
+                                            .textFieldStyle(.roundedBorder)
+                                            .font(.system(size: 11))
+                                        Button(isAuthenticating ? "连接中…" : (isRegisterTab ? "注册并连接" : "登录并同步")) {
+                                            performConnect()
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(palette.brand)
+                                        .controlSize(.small)
+                                        .disabled(isAuthenticating || serverURLInput.isEmpty || usernameInput.isEmpty || passwordInput.isEmpty)
+                                    }
+
+                                    if let err = authStatusMessage {
+                                        Text(err)
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(palette.brand)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. 桌面驻留、全局快捷键与 GitHub 多版本检查
+                    sectionBox(title: "桌面驻留与多版本维护") {
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(spacing: 6) {
+                                Text("窗口层级：")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(palette.inkSoft)
+                                ForEach(WorkspaceCoordinator.WindowPinMode.allCases, id: \.rawValue) { mode in
+                                    let active = (store.pinMode == mode)
+                                    Button(mode.label) {
+                                        HapticsEngine.tick()
+                                        store.pinMode = mode
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                                    .foregroundStyle(active ? palette.onBrand : palette.inkSoft)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(active ? palette.brand : palette.trayBg, in: Capsule())
+                                }
+                            }
+
+                            Text("全局热键：⌘⇧G 显隐桌面贴纸  ·  ⌘⇧K 屏幕中央速记  ·  ⌘E 展卷/折叠月历")
+                                .font(.system(size: 10))
+                                .foregroundStyle(palette.inkFaint)
+
+                            HStack {
+                                Text("版本 v\(store.appVersion) · GitHub: \(GitHubReleaseChecker.repoSlug)")
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(palette.inkSoft)
+                                Spacer()
+                                Button("检查更新") {
+                                    checkGitHubUpdate()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+
+                            if let vMsg = versionCheckMessage {
+                                Text(vMsg)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(palette.brand)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 356, height: 500)
+        .background(palette.bg)
+        .onAppear {
+            if let existingOrigin = store.authSession?.origin {
+                serverURLInput = existingOrigin
+            } else if serverURLInput.isEmpty {
+                serverURLInput = "http://127.0.0.1:8787"
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sectionBox<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(palette.inkSoft)
+            content()
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.card, in: RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
+                .strokeBorder(palette.line, lineWidth: 1)
+        )
+    }
+
+    private func modeSwitchCard(mode: StorageMode, title: String, subtitle: String, icon: String) -> some View {
+        let selected = (store.storageMode == mode)
+        return Button {
+            HapticsEngine.snap()
+            if mode == .online && store.authSession == nil {
+                authStatusMessage = "请在下方填写果签服务地址并登录账号以启用联机同步"
+            } else {
+                store.switchStorageMode(mode)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 4) {
+                    Image(systemName: icon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(selected ? palette.brand : palette.inkFaint)
+                    Text(title)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(palette.ink)
+                }
+                Text(subtitle)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(palette.inkFaint)
+                    .lineLimit(1)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? palette.brandSoft : palette.trayBg, in: RoundedRectangle(cornerRadius: OrchardRadius.s))
+            .overlay(
+                RoundedRectangle(cornerRadius: OrchardRadius.s)
+                    .strokeBorder(selected ? palette.brand : palette.line, lineWidth: selected ? 1.3 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 文件面板与网络探测动作
+
+    private func pickCustomStandaloneDirectory() {
+        let panel = NSOpenPanel()
+        panel.title = "选择果签单机本地数据库存储目录（可选择 iCloud Drive / 坚果云同步文件夹）"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "迁入此目录"
+        if panel.runModal() == .OK, let folder = panel.url {
+            do {
+                try store.changeStandaloneDirectory(to: folder, copyCurrentData: true)
+                authStatusMessage = nil
+            } catch {
+                authStatusMessage = "切换目录失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func exportBackupFile() {
+        let panel = NSSavePanel()
+        panel.title = "导出果签 JSON 备份"
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "guoqian-desk-backup-\(store.todayYMD).json"
+        if panel.runModal() == .OK, let url = panel.url {
+            try? store.exportStandaloneJSON(to: url)
+        }
+    }
+
+    private func importBackupFile() {
+        let panel = NSOpenPanel()
+        panel.title = "导入果签 JSON 备份至单机库"
+        panel.allowedContentTypes = [.json]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+            try? store.importStandaloneJSON(from: url)
+        }
+    }
+
+    private func probeServerHealth() {
+        Task { @MainActor in
+            do {
+                let clean = try GuoQianAPIClient.normalizeOrigin(serverURLInput, allowPrivateHTTP: allowPrivateHTTP)
+                let (h, ms) = try await store.apiClient.checkHealth(origin: clean)
+                probeText = "✓ 服务在线（版本 \(h.version ?? "v1") · 延迟 \(ms)ms）"
+                authStatusMessage = nil
+            } catch {
+                probeText = nil
+                authStatusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func performConnect() {
+        isAuthenticating = true
+        authStatusMessage = nil
+        Task { @MainActor in
+            defer { isAuthenticating = false }
+            do {
+                try await store.connectOnlineAccount(
+                    rawOrigin: serverURLInput,
+                    allowPrivateHTTP: allowPrivateHTTP,
+                    username: usernameInput,
+                    password: passwordInput,
+                    isRegister: isRegisterTab
+                )
+                passwordInput = ""
+            } catch {
+                authStatusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func checkGitHubUpdate() {
+        versionCheckMessage = "正在查询 GitHub Releases…"
+        Task { @MainActor in
+            do {
+                let (latest, hasNewer) = try await GitHubReleaseChecker.checkLatest(currentVersion: store.appVersion)
+                if hasNewer {
+                    versionCheckMessage = "发现新版本 \(latest.tagName)！前往 GitHub Releases 下载更新"
+                    if let url = URL(string: latest.htmlURL) {
+                        NSWorkspace.shared.open(url)
+                    }
+                } else {
+                    versionCheckMessage = "当前 v\(store.appVersion) 已是最新发布版本（\(latest.tagName)）"
+                }
+            } catch {
+                versionCheckMessage = error.localizedDescription
+            }
+        }
+    }
+}

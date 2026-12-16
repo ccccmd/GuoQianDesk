@@ -1,0 +1,380 @@
+import GuoQianDeskCore
+import SwiftUI
+
+/// 小红书 `@Z设计师` 灵感组件 05：昼 · 宣纸 / 夜 · 炉火 / 窗 · 琉璃「元素辉光粒子主题胶囊」。
+/// 激活「炉火夜读」时燃起暖琥珀微火苗粒子并在胶囊底缘投射辉光倒影；激活「宣纸昼光」泛起暖金晨光。
+public struct ElementalThemeSwitcher: View {
+    public let current: WorkspaceCoordinator.ThemeStyle
+    public let palette: OrchardPalette
+    public let onSelect: (WorkspaceCoordinator.ThemeStyle) -> Void
+
+    public init(
+        current: WorkspaceCoordinator.ThemeStyle,
+        palette: OrchardPalette,
+        onSelect: @escaping (WorkspaceCoordinator.ThemeStyle) -> Void
+    ) {
+        self.current = current
+        self.palette = palette
+        self.onSelect = onSelect
+    }
+
+    public var body: some View {
+        HStack(spacing: 6) {
+            ForEach(WorkspaceCoordinator.ThemeStyle.allCases, id: \.rawValue) { style in
+                let active = (current == style)
+                Button {
+                    HapticsEngine.snap()
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
+                        onSelect(style)
+                    }
+                } label: {
+                    ZStack {
+                        Capsule()
+                            .fill(pillBackground(for: style, active: active))
+                        if active && style == .emberNight {
+                            EmberSparkOverlay()
+                                .clipShape(Capsule())
+                        }
+                        HStack(spacing: 4) {
+                            Image(systemName: iconName(for: style))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(iconColor(for: style, active: active))
+                            Text(style.title)
+                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                                .foregroundStyle(textColor(for: style, active: active))
+                        }
+                        .padding(.horizontal, 8)
+                    }
+                    .frame(height: 25)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(borderColor(for: style, active: active), lineWidth: 1)
+                    )
+                    .shadow(
+                        color: active ? glowColor(for: style) : .clear,
+                        radius: 6,
+                        y: 2
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func iconName(for style: WorkspaceCoordinator.ThemeStyle) -> String {
+        switch style {
+        case .solarPaper: return "sun.max.fill"
+        case .emberNight: return "flame.fill"
+        case .morningGlass: return "sparkles.rectangle.stack.fill"
+        }
+    }
+
+    private func pillBackground(for style: WorkspaceCoordinator.ThemeStyle, active: Bool) -> Color {
+        guard active else { return palette.trayBg }
+        switch style {
+        case .solarPaper: return Color(hex: "#FBF1D8")
+        case .emberNight: return Color(hex: "#331D17")
+        case .morningGlass: return Color(hex: "#E9F3EE")
+        }
+    }
+
+    private func iconColor(for style: WorkspaceCoordinator.ThemeStyle, active: Bool) -> Color {
+        guard active else { return palette.inkFaint }
+        switch style {
+        case .solarPaper: return Color(hex: "#C9851E")
+        case .emberNight: return Color(hex: "#FF7D54")
+        case .morningGlass: return Color(hex: "#3E7B67")
+        }
+    }
+
+    private func textColor(for style: WorkspaceCoordinator.ThemeStyle, active: Bool) -> Color {
+        guard active else { return palette.inkSoft }
+        switch style {
+        case .solarPaper: return Color(hex: "#3E2D14")
+        case .emberNight: return Color(hex: "#FFE9DC")
+        case .morningGlass: return Color(hex: "#1E3B31")
+        }
+    }
+
+    private func borderColor(for style: WorkspaceCoordinator.ThemeStyle, active: Bool) -> Color {
+        guard active else { return palette.line }
+        switch style {
+        case .solarPaper: return Color(hex: "#DFB86C")
+        case .emberNight: return Color(hex: "#EF7A63")
+        case .morningGlass: return Color(hex: "#84B9A6")
+        }
+    }
+
+    private func glowColor(for style: WorkspaceCoordinator.ThemeStyle) -> Color {
+        switch style {
+        case .solarPaper: return Color(hex: "#F2C14E").opacity(0.32)
+        case .emberNight: return Color(hex: "#EF7A63").opacity(0.45)
+        case .morningGlass: return Color(hex: "#84B9A6").opacity(0.32)
+        }
+    }
+}
+
+private struct EmberSparkOverlay: View {
+    @ViewState private var rise: Bool = false
+
+    var body: some View {
+        ZStack {
+            RadialGradient(
+                colors: [Color(hex: "#FF7D54").opacity(0.35), .clear],
+                center: .bottom,
+                startRadius: 2,
+                endRadius: 34
+            )
+            ForEach(0..<4, id: \.self) { idx in
+                Circle()
+                    .fill(idx.isMultiple(of: 2) ? Color(hex: "#FFB75E") : Color(hex: "#FF6B4A"))
+                    .frame(width: 2.4, height: 2.4)
+                    .offset(
+                        x: CGFloat(idx - 2) * 9 + 4,
+                        y: rise ? -9 : 8
+                    )
+                    .opacity(rise ? 0.15 : 0.85)
+                    .animation(
+                        .easeOut(duration: 1.3 + Double(idx) * 0.18).repeatForever(autoreverses: false),
+                        value: rise
+                    )
+            }
+        }
+        .onAppear { rise = true }
+        .allowsHitTesting(false)
+    }
+}
+
+/// 小红书灵感组件 06：手撕微卷台历日牌 + 二十四节气篆印（切日或点回今天时触发纸页微卷撕落动效）。
+public struct TearOffDayBadge: View {
+    public let dayYMD: String
+    public let isToday: Bool
+    public let almanac: SolarAlmanac.AlmanacSnapshot?
+    public let palette: OrchardPalette
+    public let onTapToday: () -> Void
+
+    @ViewState private var tearing: Bool = false
+
+    public init(
+        dayYMD: String,
+        isToday: Bool,
+        almanac: SolarAlmanac.AlmanacSnapshot?,
+        palette: OrchardPalette,
+        onTapToday: @escaping () -> Void
+    ) {
+        self.dayYMD = dayYMD
+        self.isToday = isToday
+        self.almanac = almanac
+        self.palette = palette
+        self.onTapToday = onTapToday
+    }
+
+    private var dayNumText: String {
+        guard let (_, _, d) = TimeZoneHelper.parseYMD(dayYMD) else { return "17" }
+        return String(d)
+    }
+
+    private var monthWeekdayText: String {
+        guard let (_, m, _) = TimeZoneHelper.parseYMD(dayYMD) else { return "" }
+        let cnMonths = ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"]
+        let cnWeeks = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        let dow = TimeZoneHelper.weekday0Sun(forYMD: dayYMD)
+        return "\(cnMonths[max(0, min(11, m - 1))]) · \(cnWeeks[max(0, min(6, dow))])"
+    }
+
+    public var body: some View {
+        HStack(spacing: 9) {
+            // 拟物双孔撕页小台历牌
+            Button {
+                HapticsEngine.snap()
+                withAnimation(.easeIn(duration: 0.16)) {
+                    tearing = true
+                }
+                onTapToday()
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 170_000_000)
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
+                        tearing = false
+                    }
+                }
+            } label: {
+                VStack(spacing: 0) {
+                    // 顶部朱砂装订头与双金属环孔
+                    ZStack {
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: 7,
+                            bottomLeadingRadius: 0,
+                            bottomTrailingRadius: 0,
+                            topTrailingRadius: 7
+                        )
+                        .fill(isToday ? palette.brand : palette.lineStrong)
+                        .frame(width: 40, height: 9)
+
+                        HStack(spacing: 14) {
+                            Circle().fill(palette.bg).frame(width: 3.0, height: 3.0)
+                            Circle().fill(palette.bg).frame(width: 3.0, height: 3.0)
+                        }
+                    }
+
+                    // 压痕撕线 + 细字重大号日期数字（滚轮过渡）
+                    Text(dayNumText)
+                        .font(.system(size: 18.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(palette.ink)
+                        .contentTransition(.numericText())
+                        .frame(width: 40, height: 26)
+                        .background(palette.cardRaised)
+                }
+                .frame(width: 40, height: 35)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(isToday ? palette.brand.opacity(0.65) : palette.lineStrong, lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(palette.isDark ? 0.32 : 0.08), radius: 3, y: 1.5)
+                .rotation3DEffect(
+                    .degrees(tearing ? -38 : 0),
+                    axis: (x: 1, y: -0.35, z: 0),
+                    anchor: .top,
+                    perspective: 0.5
+                )
+            }
+            .buttonStyle(.plain)
+            .help(isToday ? "今日台历签" : "点击撕回今天")
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(monthWeekdayText)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+
+                    if !isToday {
+                        Button("回今天") {
+                            HapticsEngine.tick()
+                            onTapToday()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(palette.brand)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(palette.brandSoft, in: Capsule())
+                        .fixedSize()
+                    }
+                }
+
+                if let alm = almanac {
+                    HStack(spacing: 4) {
+                        // 二十四节气小朱印（固定单行不折字）
+                        Text("\(alm.currentTerm)·\(alm.pentadOrder)")
+                            .font(.system(size: 9.5, weight: .semibold, design: .serif))
+                            .foregroundStyle(alm.isExactTermDay ? palette.onBrand : palette.brand)
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1)
+                            .background(
+                                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                    .fill(alm.isExactTermDay ? palette.brand : palette.brandSoft)
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+
+                        Text("\(alm.lunarText) · \(alm.phenology)")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(palette.inkFaint)
+                            .lineLimit(1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 小红书灵感组件 07：触控板机械棘轮调时旋钮（圆周拨动按 5 分钟步进磁吸卡位并输出触控板物理震动）。
+public struct HapticTimeDial: View {
+    @Binding public var minutesValue: Int
+    public let range: ClosedRange<Int>
+    public let step: Int
+    public let palette: OrchardPalette
+
+    @ViewState private var dragStartValue: Int?
+
+    public init(
+        minutesValue: Binding<Int>,
+        range: ClosedRange<Int> = 5...90,
+        step: Int = 5,
+        palette: OrchardPalette
+    ) {
+        self._minutesValue = minutesValue
+        self.range = range
+        self.step = step
+        self.palette = palette
+    }
+
+    public var body: some View {
+        let norm = Double(minutesValue - range.lowerBound) / Double(max(1, range.upperBound - range.lowerBound))
+        let angle = -135.0 + norm * 270.0
+
+        HStack(spacing: 8) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: palette.isDark
+                                ? [Color(hex: "#353029"), Color(hex: "#1E1A16")]
+                                : [Color(hex: "#FAF6EE"), Color(hex: "#E5DDD0")],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(Circle().strokeBorder(palette.lineStrong, lineWidth: 1))
+
+                // 放射刻度环
+                Canvas { ctx, size in
+                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                    let r = size.width / 2 - 2.5
+                    for i in 0...12 {
+                        let deg = (-135.0 + Double(i) * (270.0 / 12.0)) * .pi / 180.0
+                        let p1 = CGPoint(x: center.x + cos(deg) * (r - 2.5), y: center.y + sin(deg) * (r - 2.5))
+                        let p2 = CGPoint(x: center.x + cos(deg) * r, y: center.y + sin(deg) * r)
+                        var tick = Path()
+                        tick.move(to: p1)
+                        tick.addLine(to: p2)
+                        ctx.stroke(tick, with: .color(palette.inkFaint.opacity(0.55)), lineWidth: 1)
+                    }
+                }
+
+                // 旋钮指针凹点
+                Capsule()
+                    .fill(palette.brand)
+                    .frame(width: 2.4, height: 7)
+                    .offset(y: -7)
+                    .rotationEffect(.degrees(angle))
+            }
+            .frame(width: 30, height: 30)
+            .shadow(color: Color.black.opacity(0.14), radius: 2, y: 1)
+            .gesture(
+                DragGesture(minimumDistance: 1)
+                    .onChanged { g in
+                        if dragStartValue == nil { dragStartValue = minutesValue }
+                        let deltaSteps = Int((-g.translation.height + g.translation.width) / 10.0)
+                        let raw = (dragStartValue ?? minutesValue) + deltaSteps * step
+                        let clamped = min(range.upperBound, max(range.lowerBound, (raw / step) * step))
+                        if clamped != minutesValue {
+                            minutesValue = clamped
+                            HapticsEngine.tick()
+                        }
+                    }
+                    .onEnded { _ in
+                        dragStartValue = nil
+                    }
+            )
+            .help("上下/左右拨动棘轮旋钮调节专注分钟数")
+
+            Text("\(minutesValue)m")
+                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(palette.ink)
+                .contentTransition(.numericText(value: Double(minutesValue)))
+                .frame(width: 32, alignment: .leading)
+        }
+    }
+}
