@@ -3,8 +3,8 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
@@ -284,38 +284,38 @@ namespace GuoQianDesk.Windows.Views
         /// </summary>
         public static void ApplySleekScrollViewerStyle(ScrollViewer sv, OrchardPalette palette)
         {
-            var thumbTemplate = new ControlTemplate(typeof(Thumb));
-            var thumbBorder = new FrameworkElementFactory(typeof(Border));
-            thumbBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(2.2));
-            thumbBorder.SetValue(Border.BackgroundProperty, Brush(palette.LineStrong, palette.IsDark ? 0.65 : 0.72));
-            thumbBorder.SetValue(FrameworkElement.MarginProperty, new Thickness(1, 2, 1, 2));
-            thumbTemplate.VisualTree = thumbBorder;
-            thumbTemplate.Seal();
+            string thumbHex = palette.IsDark ? "#9E746958" : "#B5C9BFA9";
+            string xaml =
+                "<Style xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
+                "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" TargetType=\"ScrollBar\">" +
+                "<Setter Property=\"Width\" Value=\"6\"/>" +
+                "<Setter Property=\"MinWidth\" Value=\"6\"/>" +
+                "<Setter Property=\"Background\" Value=\"Transparent\"/>" +
+                "<Setter Property=\"Template\">" +
+                "<Setter.Value>" +
+                "<ControlTemplate TargetType=\"ScrollBar\">" +
+                "<Grid Background=\"Transparent\" Width=\"6\">" +
+                "<Track x:Name=\"PART_Track\" IsDirectionReversed=\"True\">" +
+                "<Track.Thumb>" +
+                "<Thumb>" +
+                "<Thumb.Template>" +
+                "<ControlTemplate TargetType=\"Thumb\">" +
+                $"<Border CornerRadius=\"2.5\" Background=\"{thumbHex}\" Margin=\"1,2,1,2\"/>" +
+                "</ControlTemplate>" +
+                "</Thumb.Template>" +
+                "</Thumb>" +
+                "</Track.Thumb>" +
+                "</Track>" +
+                "</Grid>" +
+                "</ControlTemplate>" +
+                "</Setter.Value>" +
+                "</Setter>" +
+                "</Style>";
 
-            var sbTemplate = new ControlTemplate(typeof(ScrollBar));
-            var rootGrid = new FrameworkElementFactory(typeof(Grid));
-            rootGrid.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
-            rootGrid.SetValue(FrameworkElement.WidthProperty, 6.0);
-
-            var track = new FrameworkElementFactory(typeof(Track), "PART_Track");
-            track.SetValue(Track.IsDirectionReversedProperty, true);
-
-            var thumb = new FrameworkElementFactory(typeof(Thumb));
-            thumb.SetValue(Control.TemplateProperty, thumbTemplate);
-            track.SetValue(Track.ThumbProperty, thumb);
-
-            rootGrid.AppendChild(track);
-            sbTemplate.VisualTree = rootGrid;
-            sbTemplate.Seal();
-
-            var sbStyle = new Style(typeof(ScrollBar));
-            sbStyle.Setters.Add(new Setter(FrameworkElement.WidthProperty, 6.0));
-            sbStyle.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 6.0));
-            sbStyle.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
-            sbStyle.Setters.Add(new Setter(Control.TemplateProperty, sbTemplate));
-            sbStyle.Seal();
-
-            sv.Resources[typeof(ScrollBar)] = sbStyle;
+            if (XamlReader.Parse(xaml) is Style sbStyle)
+            {
+                sv.Resources[typeof(ScrollBar)] = sbStyle;
+            }
         }
 
         /// <summary>
