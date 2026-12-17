@@ -11,12 +11,15 @@ on:
 jobs:
   build-and-test:
     name: Build, Test & Package macOS (arm64)
-    runs-on: macos-14
+    runs-on: macos-15
     permissions:
       contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check Swift toolchain
+        run: swift --version
 
       - name: Run self-contained domain & SQLite test suite
         run: swift run GuoQianDeskTestRunner

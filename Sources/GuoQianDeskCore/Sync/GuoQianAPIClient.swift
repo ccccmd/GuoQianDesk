@@ -49,6 +49,10 @@ public final class GuoQianAPIClient: Sendable {
         public let list: TaskList
     }
 
+    public struct TaskEnvelope: Codable, Sendable {
+        public let task: TaskItem
+    }
+
     private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
         func urlSession(
             _ session: URLSession,
@@ -161,34 +165,105 @@ public final class GuoQianAPIClient: Sendable {
         return state
     }
 
-    public func fetchBaseline(session: AuthSession) async throws -> (lists: [TaskList], tags: [TaskTag], tasks: [TaskItem]) {
+    public struct BaselineSnapshot: Sendable {
+        public let lists: [TaskList]
+        public let tags: [TaskTag]
+        public let tasks: [TaskItem]
+        public let todayRecurringCompletions: [CompletionLogItem]
+        public let truncated: Bool
+    }
+
+    public func fetchBaseline(session: AuthSession) async throws -> BaselineSnapshot {
         async let listsReq: ListsEnvelope = request(origin: session.origin, path: "/lists", token: session.token, userID: session.user.id)
         async let tagsReq: TagsEnvelope = request(origin: session.origin, path: "/tags", token: session.token, userID: session.user.id)
         async let allTasksReq: TasksEnvelope = request(origin: session.origin, path: "/tasks?scope=all", token: session.token, userID: session.user.id)
+        async let pendingTasksReq: TasksEnvelope = request(origin: session.origin, path: "/tasks?scope=all&status=pending", token: session.token, userID: session.user.id)
         async let todayTasksReq: TasksEnvelope = request(origin: session.origin, path: "/tasks?scope=today", token: session.token, userID: session.user.id)
 
-        let (listsEnv, tagsEnv, allEnv, todayEnv) = try await (listsReq, tagsReq, allTasksReq, todayTasksReq)
+        let (listsEnv, tagsEnv, allEnv, pendingEnv, todayEnv) = try await (listsReq, tagsReq, allTasksReq, pendingTasksReq, todayTasksReq)
 
         var mergedByID: [Int: TaskItem] = [:]
         for t in allEnv.tasks { mergedByID[t.id] = t }
-        for t in todayEnv.tasks { mergedByID[t.id] = t }
+        // 确保全部活跃待办优先覆盖（不被历史已完成挤出 500 条上限）
+        for t in pendingEnv.tasks { mergedByID[t.id] = t }
 
-        // 拉取有子任务的父任务旗下的子任务串
-        let parentsWithSubs = mergedByID.values.filter { $0.subtasks.total > 0 }.map(\.id)
-        for pid in parentsWithSubs {
-            if let subEnv: TasksEnvelope = try? await request(
-                origin: session.origin,
-                path: "/tasks?parent_id=\(pid)",
-                token: session.token,
-                userID: session.user.id
-            ) {
-                for sub in subEnv.tasks {
-                    mergedByID[sub.id] = sub
-                }
+        var todayRecurringCompletions: [CompletionLogItem] = []
+        for t in todayEnv.tasks {
+            // 服务端 `scope=today` 会返回与循环母任务同 ID、但 `status == .done` 的当日打卡投影：
+            // 绝不可覆盖 `mergedByID` 中已推进到下一次的 `pending` 循环母任务，而应转存为本地当日完成记录！
+            if t.status == .done && (t.recur != nil || mergedByID[t.id]?.status == .pending) {
+                todayRecurringCompletions.append(CompletionLogItem(
+                    id: 0,
+                    task_id: t.id,
+                    task_title: t.title,
+                    list_kind: t.list?.kind ?? .none,
+                    completed_at: t.completed_at ?? TimeZoneHelper.formatISO(Date()),
+                    previous_due_at: t.due_at
+                ))
+            } else {
+                mergedByID[t.id] = t
             }
         }
 
-        return (listsEnv.lists, tagsEnv.tags, Array(mergedByID.values))
+        // 并发拉取有子任务的父任务旗下的子任务串（6 路分批并发，不吞错误）
+        let parentsWithSubs = mergedByID.values.filter { $0.subtasks.total > 0 }.map(\.id)
+        let chunkSize = 6
+        var offset = 0
+        while offset < parentsWithSubs.count {
+            let end = min(parentsWithSubs.count, offset + chunkSize)
+            let slice = Array(parentsWithSubs[offset..<end])
+            try await withThrowingTaskGroup(of: [TaskItem].self) { group in
+                for pid in slice {
+                    group.addTask {
+                        let subEnv: TasksEnvelope = try await self.request(
+                            origin: session.origin,
+                            path: "/tasks?parent_id=\(pid)",
+                            token: session.token,
+                            userID: session.user.id
+                        )
+                        return subEnv.tasks
+                    }
+                }
+                for try await subs in group {
+                    for sub in subs {
+                        mergedByID[sub.id] = sub
+                    }
+                }
+            }
+            offset = end
+        }
+
+        return BaselineSnapshot(
+            lists: listsEnv.lists,
+            tags: tagsEnv.tags,
+            tasks: Array(mergedByID.values),
+            todayRecurringCompletions: todayRecurringCompletions,
+            truncated: (pendingEnv.truncated == true)
+        )
+    }
+
+    public func patchTaskNotes(session: AuthSession, taskID: Int, notes: String) async throws -> TaskItem {
+        let env: TaskEnvelope = try await request(
+            origin: session.origin,
+            path: "/tasks/\(taskID)",
+            method: "PATCH",
+            body: ["notes": notes],
+            token: session.token,
+            userID: session.user.id
+        )
+        return env.task
+    }
+
+    public func restoreTask(session: AuthSession, taskID: Int) async throws -> TaskItem {
+        let env: TaskEnvelope = try await request(
+            origin: session.origin,
+            path: "/tasks/\(taskID)/restore",
+            method: "POST",
+            body: [:],
+            token: session.token,
+            userID: session.user.id
+        )
+        return env.task
     }
 
     public func createList(session: AuthSession, name: String, color: String) async throws -> TaskList {
@@ -290,6 +365,23 @@ public final class GuoQianAPIClient: Sendable {
         let response: URLResponse
         do {
             (data, response) = try await session.data(for: req)
+        } catch let urlErr as URLError {
+            let msg: String
+            switch urlErr.code {
+            case .appTransportSecurityRequiresSecureConnection:
+                msg = "系统安全策略拦截了明文 HTTP 连接，请勾选局域网 HTTP 许可或改用 HTTPS"
+            case .timedOut:
+                msg = "连接果签服务超时，请检查网络或服务端口是否可达"
+            case .cannotFindHost, .dnsLookupFailed:
+                msg = "无法解析服务主机名，请核对果签服务地址"
+            case .serverCertificateUntrusted, .secureConnectionFailed, .clientCertificateRejected:
+                msg = "HTTPS 证书校验未通过，请检查服务端 TLS 配置"
+            case .notConnectedToInternet, .networkConnectionLost:
+                msg = "当前网络未连接或连接中断，已切换离线缓存运行"
+            default:
+                msg = "无法连接果签服务（错误码 \(urlErr.code.rawValue)），请检查服务是否已启动"
+            }
+            throw APIError(message: msg, status: 0)
         } catch {
             throw APIError(message: "无法连接果签服务，请检查网络或服务地址", status: 0)
         }

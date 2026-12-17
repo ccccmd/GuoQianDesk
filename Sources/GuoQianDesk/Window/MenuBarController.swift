@@ -5,8 +5,8 @@ import SwiftUI
 
 /// macOS 顶部状态栏常驻果签控制器：
 /// - 实时绘制手绘迷你竹签山楂矢量图标 + 今日进度（如 `2/5` 或番茄专注倒计时 `24:59`）；
-/// - 左键点击弹出与桌面贴纸同源同步的 `NSPopover` 签匣；
-/// - 右键点击呼出原生快捷菜单（显隐贴纸、切换桌面壁纸层/悬浮置顶、切换单机/联机、立即同步、退出）。
+/// - 左键按下（`leftMouseDown`）立即弹出与桌面贴纸同源同步、但独立持有折笺尺寸（`popoverStage`）的 `NSPopover` 签匣；
+/// - 右键按下呼出原生快捷菜单（自动先收起已打开的弹窗防遮挡）；在打开系统文件选择器期间临时锁定弹窗防意外消失。
 @MainActor
 public final class MenuBarController: NSObject {
     private let store: WorkspaceCoordinator
@@ -15,6 +15,8 @@ public final class MenuBarController: NSObject {
     private weak var stickerPanel: FloatingStickerPanel?
     private weak var quickCapturePanel: SpotlightQuickCapturePanel?
     private var cancellables = Set<AnyCancellable>()
+    private nonisolated(unsafe) var beginModalObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var endModalObserver: NSObjectProtocol?
 
     public init(
         store: WorkspaceCoordinator,
@@ -30,7 +32,7 @@ public final class MenuBarController: NSObject {
 
         popover.behavior = .transient
         popover.animates = true
-        updatePopoverSize(for: store.cardStage)
+        updatePopoverSize(for: store.popoverStage)
 
         let root = StickerRootView(
             store: store,
@@ -47,7 +49,7 @@ public final class MenuBarController: NSObject {
             btn.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
             btn.target = self
             btn.action = #selector(handleStatusButtonClick(_:))
-            btn.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            btn.sendAction(on: [.leftMouseDown, .rightMouseDown])
         }
 
         Publishers.CombineLatest4(
@@ -62,7 +64,40 @@ public final class MenuBarController: NSObject {
         }
         .store(in: &cancellables)
 
+        store.$popoverStage
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] stage in
+                self?.updatePopoverSize(for: stage)
+            }
+            .store(in: &cancellables)
+
+        beginModalObserver = NotificationCenter.default.addObserver(
+            forName: .gqBeginModalFilePanel,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.popover.behavior = .applicationDefined
+            }
+        }
+
+        endModalObserver = NotificationCenter.default.addObserver(
+            forName: .gqEndModalFilePanel,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.popover.behavior = .transient
+            }
+        }
+
         refreshStatusTitle()
+    }
+
+    deinit {
+        if let obs = beginModalObserver { NotificationCenter.default.removeObserver(obs) }
+        if let obs = endModalObserver { NotificationCenter.default.removeObserver(obs) }
     }
 
     private func refreshStatusTitle() {
@@ -71,7 +106,9 @@ public final class MenuBarController: NSObject {
 
     private func updatePopoverSize(for stage: WorkspaceCoordinator.CardStage) {
         let effective = (stage == .expanded) ? WorkspaceCoordinator.CardStage.expanded : .compact
-        popover.contentSize = FloatingStickerPanel.size(for: effective)
+        let raw = FloatingStickerPanel.size(for: effective)
+        let maxH = (NSScreen.main?.visibleFrame.height ?? 900) - 28
+        popover.contentSize = NSSize(width: raw.width, height: min(raw.height, max(260, maxH)))
     }
 
     @objc private func handleStatusButtonClick(_ sender: NSStatusBarButton) {
@@ -79,8 +116,8 @@ public final class MenuBarController: NSObject {
             togglePopover(sender)
             return
         }
-        if event.type == .rightMouseUp {
-            presentContextMenu()
+        if event.type == .rightMouseDown || event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
+            presentContextMenu(from: sender)
         } else {
             togglePopover(sender)
         }
@@ -91,21 +128,30 @@ public final class MenuBarController: NSObject {
         if popover.isShown {
             popover.performClose(sender)
         } else {
-            updatePopoverSize(for: store.cardStage)
+            updatePopoverSize(for: store.popoverStage)
+            NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: btn.bounds, of: btn, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
     }
 
-    private func presentContextMenu() {
-        let menu = NSMenu()
+    private func presentContextMenu(from button: NSStatusBarButton) {
+        if popover.isShown {
+            popover.performClose(nil)
+        }
 
-        let toggleStickerTitle = (stickerPanel?.isVisible == true) ? "隐藏桌面贴纸 (⌘⇧G)" : "显示桌面贴纸 (⌘⇧G)"
+        let menu = NSMenu()
+        let hkToggleHint = store.globalHotkeysEnabled ? " (⌃⌥G)" : ""
+        let hkQuickHint = store.globalHotkeysEnabled ? " (⌃⌥K)" : ""
+
+        let toggleStickerTitle = (stickerPanel?.isVisible == true)
+            ? "隐藏桌面贴纸\(hkToggleHint)"
+            : "显示桌面贴纸\(hkToggleHint)"
         let itemToggle = NSMenuItem(title: toggleStickerTitle, action: #selector(menuToggleSticker), keyEquivalent: "")
         itemToggle.target = self
         menu.addItem(itemToggle)
 
-        let itemQuick = NSMenuItem(title: "一句话全局速记 (⌘⇧K)", action: #selector(menuOpenQuickCapture), keyEquivalent: "")
+        let itemQuick = NSMenuItem(title: "一句话全局速记\(hkQuickHint)", action: #selector(menuOpenQuickCapture), keyEquivalent: "")
         itemQuick.target = self
         menu.addItem(itemQuick)
 
@@ -143,9 +189,7 @@ public final class MenuBarController: NSObject {
         quitItem.target = self
         menu.addItem(quitItem)
 
-        statusItem.menu = menu
-        statusItem.button?.performClick(nil)
-        statusItem.menu = nil
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
     }
 
     @objc private func menuToggleSticker() {

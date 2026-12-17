@@ -1,10 +1,10 @@
 import GuoQianDeskCore
 import SwiftUI
 
-/// 今日页头立体竹签进度串（1:1 对齐 `web/src/components/Fruit.tsx` 的 `ProgressSkewer` 窗口与竹节规则）。
+/// 今日页头立体竹签进度串（1:1 对齐 `web/src/components/Fruit.tsx` 与 `AGENTS.md` `ProgressSkewer` 窗口与四槽竹节规矩）。
 /// - 前段优先给今天出现的每一种果子各留一个位置，其余按顺序接上；
-/// - 签尾固定预留竹节槽位（不画空圈以免和无果素圈任务混淆），新做完的果子飞落槽位时弹起并震开果色光环；
-/// - 右侧计数搭载里程表滚轮翻牌过渡。
+/// - 签尾固定预留 4 个竹节槽位（不画空心圈以免和无果素圈任务混淆；无折叠隐藏项时绝不画圆底 `·` 以免多读出一颗圈）；
+/// - 新做完的那一颗果子飞落槽位时弹起并向外扩散一圈果色脉冲环；超过 4 颗时签尖前挂 `+N`。
 public struct ProgressSkewerView: View {
     public let tasks: [TaskItem]
     public let arrivingKeys: Set<String>
@@ -12,6 +12,8 @@ public struct ProgressSkewerView: View {
     public var maxVisible: Int = 8
     public var orbSize: CGFloat = 24
     public var onSelectTask: ((TaskItem) -> Void)?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         tasks: [TaskItem],
@@ -29,7 +31,7 @@ public struct ProgressSkewerView: View {
         self.onSelectTask = onSelectTask
     }
 
-    private let tailSlotCount = 3
+    private let tailSlotCount = 4
 
     private var pendingOrdered: [TaskItem] {
         let pending = tasks.filter { $0.status == .pending }
@@ -58,36 +60,33 @@ public struct ProgressSkewerView: View {
     public var body: some View {
         let pendingAll = pendingOrdered
         let doneAll = doneOrdered
-        let settledDoneCount = doneAll.filter { !arrivingKeys.contains("t-\($0.id)") }.count
+        let settledDoneCount = doneAll.filter { !arrivingKeys.contains("t-\($0.realTaskID)") }.count
         let windowed = tasks.count > maxVisible
         let pendingCap = max(1, maxVisible - tailSlotCount)
         let pendingShown = windowed ? Array(pendingAll.prefix(pendingCap)) : pendingAll
         let hiddenPendingCount = max(0, pendingAll.count - pendingShown.count)
         let doneShown = Array(doneAll.suffix(tailSlotCount))
-        let tailSlots: [TaskItem?] = windowed
-            ? (0..<tailSlotCount).map { idx in idx < doneShown.count ? doneShown[idx] : nil }
-            : doneShown.map { Optional($0) }
+        let tailSlots: [TaskItem?] = (0..<tailSlotCount).map { idx in
+            idx < doneShown.count ? doneShown[idx] : nil
+        }
 
         HStack(spacing: 6) {
             ZStack(alignment: .leading) {
-                // 三层立体受光竹签杆
+                // 三层立体受光竹签杆（直接落在纸上，不套外盒）
                 GeometryReader { geo in
                     let midY = geo.size.height / 2
                     let w = geo.size.width
                     Canvas { ctx, _ in
-                        // 竹签主杆
                         var core = Path()
                         core.move(to: CGPoint(x: 2, y: midY))
                         core.addLine(to: CGPoint(x: max(12, w - 7), y: midY))
                         ctx.stroke(core, with: .color(palette.stickCore), style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
 
-                        // 竹签受光高光边
                         var hi = Path()
                         hi.move(to: CGPoint(x: 3, y: midY - 1.1))
                         hi.addLine(to: CGPoint(x: max(12, w - 9), y: midY - 1.1))
                         ctx.stroke(hi, with: .color(palette.stickLight), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
 
-                        // 竹签尖头
                         var tip = Path()
                         tip.move(to: CGPoint(x: max(12, w - 9), y: midY - 1.7))
                         tip.addLine(to: CGPoint(x: max(14, w - 1), y: midY))
@@ -121,22 +120,28 @@ public struct ProgressSkewerView: View {
                                 )
                             }
                             .buttonStyle(.plain)
-                            .help("待办：\(item.title)")
+                            .help("待办：\(item.title)（点击定位）")
                         }
 
-                        if hiddenPendingCount > 0 || (!pendingShown.isEmpty && !doneShown.isEmpty) {
-                            Text(hiddenPendingCount > 0 ? "+\(hiddenPendingCount)" : "·")
+                        if hiddenPendingCount > 0 {
+                            Text("+\(hiddenPendingCount)")
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(palette.inkSoft)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
                                 .background(palette.card, in: Capsule())
                                 .overlay(Capsule().strokeBorder(palette.lineStrong, lineWidth: 1))
+                        } else if !pendingShown.isEmpty {
+                            // 待办前段与签尾四槽之间仅用纤细竹签牌分隔，绝不画圆形胶囊以免误读为素圈任务
+                            RoundedRectangle(cornerRadius: 1)
+                                .fill(palette.stickDeep)
+                                .frame(width: 2.2, height: 12)
+                                .padding(.horizontal, 2)
                         }
 
-                        ForEach(Array(tailSlots.enumerated()), id: \.offset) { idx, slotTask in
+                        ForEach(Array(tailSlots.enumerated()), id: \.offset) { _, slotTask in
                             if let item = slotTask {
-                                let arriving = arrivingKeys.contains("t-\(item.id)")
+                                let arriving = arrivingKeys.contains("t-\(item.realTaskID)")
                                 Button {
                                     onSelectTask?(item)
                                 } label: {
@@ -148,9 +153,9 @@ public struct ProgressSkewerView: View {
                                     )
                                 }
                                 .buttonStyle(.plain)
-                                .help("已完成：\(item.title)")
+                                .help("已完成：\(item.title)（点击定位）")
                             } else {
-                                // 签尾空槽画成竹签上的立体竹节（绝不画空心圆，避免和素圈任务混淆）
+                                // 签尾未亮槽位画成竹签上的立体竹节（绝不画空心圆）
                                 BambooNodeTick(palette: palette)
                                     .frame(width: 10, height: orbSize)
                             }
@@ -161,8 +166,8 @@ public struct ProgressSkewerView: View {
                 }
             }
 
-            if doneAll.count > tailSlotCount {
-                Text("+\(max(0, settledDoneCount - tailSlotCount))")
+            if settledDoneCount > tailSlotCount {
+                Text("+\(settledDoneCount - tailSlotCount)")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(palette.brand)
             }
@@ -172,8 +177,8 @@ public struct ProgressSkewerView: View {
                 Text("\(settledDoneCount)")
                     .font(.system(size: 12.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(settledDoneCount > 0 ? palette.brand : palette.inkSoft)
-                    .contentTransition(.numericText(value: Double(settledDoneCount)))
-                    .animation(.spring(response: 0.32, dampingFraction: 0.8), value: settledDoneCount)
+                    .contentTransition(reduceMotion ? .identity : .numericText(value: Double(settledDoneCount)))
+                    .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.8), value: settledDoneCount)
                 Text("/")
                     .font(.system(size: 11, weight: .regular, design: .monospaced))
                     .foregroundStyle(palette.inkFaint)
@@ -181,6 +186,8 @@ public struct ProgressSkewerView: View {
                     .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(palette.inkFaint)
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("今日进度：已完成 \(settledDoneCount) 项，共 \(tasks.count) 项")
         }
     }
 }
@@ -191,19 +198,20 @@ private struct SkewerOrbNode: View {
     let orbSize: CGFloat
     let palette: OrchardPalette
 
-    @ViewState private var pulseRing: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var ringProgress: CGFloat? = nil
 
     var body: some View {
         ZStack {
-            if pulseRing {
+            if let p = ringProgress {
                 Circle()
                     .strokeBorder(
                         task.fruitKind.map { palette.fruitFill($0) } ?? palette.ink,
                         lineWidth: 1.8
                     )
-                    .frame(width: orbSize * 1.32, height: orbSize * 1.32)
-                    .scaleEffect(pulseRing ? 1.24 : 0.8)
-                    .opacity(pulseRing ? 0 : 0.75)
+                    .frame(width: orbSize * 1.28, height: orbSize * 1.28)
+                    .scaleEffect(0.78 + p * 0.62)
+                    .opacity(Double(max(0, 0.82 * (1.0 - p))))
             }
 
             if let fruit = task.fruitKind {
@@ -225,10 +233,14 @@ private struct SkewerOrbNode: View {
         }
         .scaleEffect(isDone ? 1.0 : 0.96)
         .onChange(of: isDone) { _, nowDone in
-            guard nowDone else { return }
-            pulseRing = false
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.62)) {
-                pulseRing = true
+            guard nowDone, !reduceMotion else { return }
+            ringProgress = 0
+            withAnimation(.easeOut(duration: 0.44)) {
+                ringProgress = 1.0
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 460_000_000)
+                ringProgress = nil
             }
         }
     }

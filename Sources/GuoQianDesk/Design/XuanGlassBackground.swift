@@ -35,27 +35,27 @@ public struct NativeVisualEffectBlur: NSViewRepresentable {
     }
 }
 
-/// 宣纸琉璃卡片基底 + 光标追光 `1pt` 琉璃折射切边 + 炉火夜读暖琥珀微晕。
-/// 鼠标移出卡片后追光计算立即休眠为静态细线，保持 `0%` 空闲 GPU 开销。
+/// 宣纸琉璃卡片基底 + 独立局部状态光标追光 `1pt` 琉璃折射切边 + 炉火夜读暖琥珀微晕。
+/// 追光状态严格封装在 `SpecularRimOverlay` 子视图内部，绝不触发上层业务视图树重绘；移出卡片或开启系统「减弱动态效果」时保持 `0%` 空闲开销。
 public struct XuanGlassCardSurface: View {
     public let palette: OrchardPalette
     public let themeStyle: WorkspaceCoordinator.ThemeStyle
     public let paperOpacity: Double
     public let cornerRadius: CGFloat
-    public let hoverLocation: CGPoint?
+    public var trackHoverRim: Bool
 
     public init(
         palette: OrchardPalette,
         themeStyle: WorkspaceCoordinator.ThemeStyle,
         paperOpacity: Double,
         cornerRadius: CGFloat = OrchardRadius.l,
-        hoverLocation: CGPoint? = nil
+        trackHoverRim: Bool = true
     ) {
         self.palette = palette
         self.themeStyle = themeStyle
         self.paperOpacity = paperOpacity
         self.cornerRadius = cornerRadius
-        self.hoverLocation = hoverLocation
+        self.trackHoverRim = trackHoverRim
     }
 
     private var effectivePaperAlpha: Double {
@@ -111,56 +111,85 @@ public struct XuanGlassCardSurface: View {
                 )
             }
 
-            // 4. 宣纸细纤维微肌理（确定性轻量点阵，不依赖昂贵滤镜）
+            // 4. 宣纸细纤维微肌理（静态光栅化缓存）
             XuanPaperFiberOverlay(isDark: palette.isDark)
                 .allowsHitTesting(false)
         }
         .clipShape(shape)
         .overlay(
-            // 5. 顶边高光与光标追光 1pt 琉璃切边折射
-            GeometryReader { geo in
-                ZStack {
-                    shape.strokeBorder(palette.line.opacity(palette.isDark ? 0.85 : 0.92), lineWidth: 1)
+            SpecularRimOverlay(
+                palette: palette,
+                cornerRadius: cornerRadius,
+                trackHover: trackHoverRim
+            )
+        )
+    }
+}
 
-                    if let pt = hoverLocation {
-                        let cx = max(1, geo.size.width)
-                        let cy = max(1, geo.size.height)
-                        let unit = UnitPoint(
-                            x: min(1, max(0, pt.x / cx)),
-                            y: min(1, max(0, pt.y / cy))
-                        )
-                        shape.strokeBorder(
-                            RadialGradient(
-                                colors: [
-                                    palette.isDark ? Color(hex: "#F6C85A").opacity(0.78) : Color.white.opacity(0.95),
-                                    palette.brand.opacity(palette.isDark ? 0.42 : 0.28),
-                                    .clear
-                                ],
-                                center: unit,
-                                startRadius: 4,
-                                endRadius: 170
-                            ),
-                            lineWidth: 1.35
-                        )
-                    } else {
-                        // 静止态保留暖琥珀/宣纸顶边微光
-                        shape.strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(palette.isDark ? 0.14 : 0.65),
-                                    .clear,
-                                    palette.line.opacity(0.3)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 1
-                        )
-                    }
+/// 独立持有 `hoverLocation` 的 `1pt` 边框折射层（鼠标移动仅重绘此单层描边，业务列表 0 次重算）
+private struct SpecularRimOverlay: View {
+    let palette: OrchardPalette
+    let cornerRadius: CGFloat
+    let trackHover: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var hoverLocation: CGPoint? = nil
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        GeometryReader { geo in
+            ZStack {
+                Color.clear
+                shape.strokeBorder(palette.line.opacity(palette.isDark ? 0.85 : 0.92), lineWidth: 1)
+
+                if trackHover, !reduceMotion, let pt = hoverLocation {
+                    let cx = max(1, geo.size.width)
+                    let cy = max(1, geo.size.height)
+                    let unit = UnitPoint(
+                        x: min(1, max(0, pt.x / cx)),
+                        y: min(1, max(0, pt.y / cy))
+                    )
+                    shape.strokeBorder(
+                        RadialGradient(
+                            colors: [
+                                palette.isDark ? Color(hex: "#F6C85A").opacity(0.78) : Color.white.opacity(0.95),
+                                palette.brand.opacity(palette.isDark ? 0.42 : 0.28),
+                                .clear
+                            ],
+                            center: unit,
+                            startRadius: 4,
+                            endRadius: 170
+                        ),
+                        lineWidth: 1.35
+                    )
+                } else {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(palette.isDark ? 0.14 : 0.65),
+                                .clear,
+                                palette.line.opacity(0.3)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1
+                    )
                 }
             }
-            .allowsHitTesting(false)
-        )
+            .onContinuousHover { phase in
+                guard trackHover && !reduceMotion else {
+                    if hoverLocation != nil { hoverLocation = nil }
+                    return
+                }
+                switch phase {
+                case .active(let pt):
+                    hoverLocation = pt
+                case .ended:
+                    hoverLocation = nil
+                }
+            }
+        }
     }
 }
 

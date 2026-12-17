@@ -3,24 +3,27 @@ import SwiftUI
 
 /// 小红书 `@Z设计师` 灵感组件 04：半透明磨砂宣纸果袋「悬停扇形探卡」。
 /// - 糖葫芦 / 网球 / 面包 / 柠檬 四个分类切换钮做成带半透明前袋唇的磨砂小果袋；
-/// - 鼠标悬停在任一果袋上时，袋内前 2~3 张微缩待办纸卡按 `-8° / 0° / +9°` 物理弹簧向上扇形探出，不点击即可偷看该果篮里的待办。
+/// - 计数与当前选中日任务列表严格同源同口径（`全部` == 各果篮之和 + 无果待办）；
+/// - 鼠标悬停在任一果袋上时，袋内前 2~3 张微缩待办纸卡按物理弹簧向上扇形探出，且边缘果袋自动向窗口内侧微移锚点避免越界裁切。
 public struct FrostedBasketPocketBar: View {
-    public let lists: [TaskList]
+    public let countsByFruit: [FruitKind: Int]
     public let totalTaskCount: Int
     public let activeFilter: WorkspaceCoordinator.BasketFilter
     public let palette: OrchardPalette
     public let previewProvider: (FruitKind) -> [TaskItem]
     public let onSelectFilter: (WorkspaceCoordinator.BasketFilter) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     public init(
-        lists: [TaskList],
+        countsByFruit: [FruitKind: Int],
         totalTaskCount: Int,
         activeFilter: WorkspaceCoordinator.BasketFilter,
         palette: OrchardPalette,
         previewProvider: @escaping (FruitKind) -> [TaskItem],
         onSelectFilter: @escaping (WorkspaceCoordinator.BasketFilter) -> Void
     ) {
-        self.lists = lists
+        self.countsByFruit = countsByFruit
         self.totalTaskCount = totalTaskCount
         self.activeFilter = activeFilter
         self.palette = palette
@@ -33,7 +36,7 @@ public struct FrostedBasketPocketBar: View {
             // 「全部」总签卡
             Button {
                 HapticsEngine.tick()
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.80)) {
                     onSelectFilter(.all)
                 }
             } label: {
@@ -44,7 +47,7 @@ public struct FrostedBasketPocketBar: View {
                     if totalTaskCount > 0 {
                         Text("\(totalTaskCount)")
                             .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .opacity(0.8)
+                            .opacity(0.85)
                     }
                 }
                 .foregroundStyle(selected ? palette.onBrand : palette.inkSoft)
@@ -63,7 +66,7 @@ public struct FrostedBasketPocketBar: View {
 
             // 四果半透明磨砂果袋（悬停扇形探出待办小笺）
             ForEach(FruitKind.allCases) { fruit in
-                let count = lists.first(where: { $0.kind.fruit == fruit })?.pending_count ?? 0
+                let count = countsByFruit[fruit] ?? 0
                 let isSelected = (activeFilter == .fruit(fruit))
                 SingleFrostedPocket(
                     fruit: fruit,
@@ -73,7 +76,7 @@ public struct FrostedBasketPocketBar: View {
                     previewTasks: previewProvider(fruit)
                 ) {
                     HapticsEngine.tick()
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.80)) {
                         onSelectFilter(isSelected ? .all : .fruit(fruit))
                     }
                 }
@@ -91,25 +94,35 @@ private struct SingleFrostedPocket: View {
     let previewTasks: [TaskItem]
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var isHovered: Bool = false
+
+    /// 靠近窗口左/右边缘的果袋向内侧微调扇形探卡水平中心，杜绝最右侧「柠檬」探卡溢出 404pt 窗口边界被裁切
+    private var fanHorizontalGuardOffset: CGFloat {
+        switch fruit {
+        case .tanghulu: return 10
+        case .tennis: return 0
+        case .bread: return -8
+        case .lemon: return -30
+        }
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
-            // 悬停时从果袋上方扇形散开的微缩待办纸卡
             if isHovered && !previewTasks.isEmpty {
                 FanOutMiniCardsOverlay(
                     fruit: fruit,
                     tasks: previewTasks,
                     palette: palette
                 )
-                .offset(y: -46)
-                .transition(.scale(scale: 0.72, anchor: .bottom).combined(with: .opacity))
+                .offset(x: fanHorizontalGuardOffset, y: -46)
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.76, anchor: .bottom).combined(with: .opacity))
                 .zIndex(30)
             }
 
             Button(action: action) {
                 HStack(spacing: 3.5) {
-                    // 标签位的果子一律实色 flat（严守 `AGENTS.md`）
+                    // 标签位的果子一律实色 flat（严守 `AGENTS.md`，哪怕计数是 0）
                     FruitEmblemCanvas(kind: fruit, size: 14, mode: .flat, solo: true, palette: palette)
                     Text(fruit.label)
                         .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
@@ -129,7 +142,6 @@ private struct SingleFrostedPocket: View {
                     ZStack(alignment: .top) {
                         RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
                             .fill(isSelected ? palette.fruitTone(fruit) : palette.card.opacity(isHovered ? 0.94 : 0.72))
-                        // 磨砂果袋顶部微折边高光线
                         Capsule()
                             .fill(Color.white.opacity(palette.isDark ? 0.14 : 0.65))
                             .frame(height: 1.2)
@@ -144,12 +156,13 @@ private struct SingleFrostedPocket: View {
                             lineWidth: isSelected ? 1.25 : 1
                         )
                 )
-                .scaleEffect(isHovered ? 1.03 : 1.0)
+                .scaleEffect((isHovered && !reduceMotion) ? 1.03 : 1.0)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("\(fruit.label)果篮，待办 \(count) 项")
         }
         .onHover { hovering in
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.72)) {
                 isHovered = hovering
             }
         }
@@ -161,8 +174,13 @@ private struct FanOutMiniCardsOverlay: View {
     let tasks: [TaskItem]
     let palette: OrchardPalette
 
-    private let angles: [Double] = [-7.5, 0.0, 8.0]
-    private let xOffsets: [CGFloat] = [-10, 0, 10]
+    private var angles: [Double] {
+        fruit == .lemon ? [-10.0, -3.5, 3.0] : [-7.5, 0.0, 7.5]
+    }
+
+    private var xOffsets: [CGFloat] {
+        fruit == .lemon ? [-14, -5, 3] : [-10, 0, 10]
+    }
 
     var body: some View {
         ZStack {

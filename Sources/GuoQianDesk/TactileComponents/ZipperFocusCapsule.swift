@@ -4,7 +4,7 @@ import SwiftUI
 /// 小红书 `@Z设计师` 灵感组件 03：「封签」黄铜细齿拉链番茄专注舱。
 /// - 向右拉动拉锁（或单击拉头），上下张开的黄铜链齿在拉头处逐颗物理咬合为一条平整中心金属线；
 /// - 已合拢的织物面实时揭幕 `专注封签中 · MM:SS` 倒计时（并同步至 macOS 顶部菜单栏状态文字）；
-/// - 向左拉开拉链即刻解封结束专注。
+/// - 完整支持 VoiceOver 读屏无障碍与「减弱动态效果」降级。
 public struct ZipperFocusCapsule: View {
     public let isLocked: Bool
     public let remainingSeconds: Int
@@ -12,6 +12,7 @@ public struct ZipperFocusCapsule: View {
     public let palette: OrchardPalette
     public var onToggleLock: (Bool) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var dragProgress: CGFloat = 0
     @ViewState private var isDragging: Bool = false
     @ViewState private var lastToothTick: Int = 0
@@ -49,7 +50,7 @@ public struct ZipperFocusCapsule: View {
             let zipperX = 5 + effectiveProgress * travel
 
             ZStack(alignment: .leading) {
-                // 1. 底层焦糖朱砂内衬（拉链未合拢处露出的温暖内袋底）
+                // 1. 底层焦糖朱砂内衬
                 Capsule()
                     .fill(
                         LinearGradient(
@@ -86,7 +87,7 @@ public struct ZipperFocusCapsule: View {
                         }
                     )
 
-                // 4. 动态几何咬合黄铜链齿 Canvas（拉头左侧紧密交错咬合，拉头右侧上下张开）
+                // 4. 动态几何咬合黄铜链齿 Canvas
                 Canvas { ctx, size in
                     let midY = size.height / 2
                     let sliderCenter = zipperX + pullW * 0.45
@@ -99,7 +100,7 @@ public struct ZipperFocusCapsule: View {
                         let dist = x - sliderCenter
                         let spread: CGFloat
                         if dist <= 0 {
-                            spread = 0 // 已咬合
+                            spread = 0
                         } else {
                             let norm = min(1.0, dist / 26.0)
                             spread = norm * (size.height * 0.30)
@@ -117,7 +118,7 @@ public struct ZipperFocusCapsule: View {
                 }
                 .allowsHitTesting(false)
 
-                // 4.5 已合拢织物面上的精致皮牌倒计时徽章（盖在链齿上方，字迹 100% 清晰锐利不穿齿！）
+                // 4.5 已合拢织物面上的精致皮牌倒计时徽章
                 HStack(spacing: 6) {
                     Circle()
                         .fill(Color(hex: "#CFDC5A"))
@@ -125,7 +126,7 @@ public struct ZipperFocusCapsule: View {
                     Text("专注封签中 · \(formattedCountdown)")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundStyle(Color(hex: "#F8F5EC"))
-                        .contentTransition(.numericText())
+                        .contentTransition(reduceMotion ? .identity : .numericText())
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 3)
@@ -147,7 +148,7 @@ public struct ZipperFocusCapsule: View {
                 Capsule()
                     .strokeBorder(palette.lineStrong.opacity(0.65), lineWidth: 1)
 
-                // 6. 拉丝黄铜竹节拉锁头（支持跟手拉合与单击切换）
+                // 6. 拉丝黄铜竹节拉锁头
                 BrassZipperSliderKnob(width: pullW, height: h - 6)
                     .offset(x: zipperX)
                     .gesture(
@@ -168,7 +169,7 @@ public struct ZipperFocusCapsule: View {
                             }
                             .onEnded { _ in
                                 let targetLock = dragProgress >= 0.55
-                                withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.80)) {
                                     dragProgress = targetLock ? 1.0 : 0.0
                                     isDragging = false
                                 }
@@ -181,11 +182,17 @@ public struct ZipperFocusCapsule: View {
                     .onTapGesture {
                         let next = !isLocked
                         HapticsEngine.snap()
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82)) {
                             onToggleLock(next)
                         }
                     }
                     .help(isLocked ? "向左拉开封签（或单击结束专注）" : "向右拉上封签（或单击开启专注计时）")
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(isLocked ? "番茄专注封签中，剩余 \(formattedCountdown)，激活以结束" : "拉上黄铜封签，开启 \(durationMinutes) 分钟番茄专注")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                onToggleLock(!isLocked)
             }
         }
         .frame(height: 30)
@@ -217,7 +224,6 @@ private struct BrassZipperSliderKnob: View {
                         .frame(width: 2.2, height: height * 0.48)
                 )
 
-            // 小拉环
             Capsule()
                 .strokeBorder(Color(hex: "#DFBA70"), lineWidth: 2)
                 .frame(width: width * 0.34, height: height * 0.52)

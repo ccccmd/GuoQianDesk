@@ -2,11 +2,13 @@ import GuoQianDeskCore
 import SwiftUI
 
 /// 小红书 `@Z设计师` 灵感组件 05：昼 · 宣纸 / 夜 · 炉火 / 窗 · 琉璃「元素辉光粒子主题胶囊」。
-/// 激活「炉火夜读」时燃起暖琥珀微火苗粒子并在胶囊底缘投射辉光倒影；激活「宣纸昼光」泛起暖金晨光。
+/// 激活「炉火夜读」时燃起暖琥珀微火苗粒子并在胶囊底缘投射辉光倒影（开启系统「减弱动态效果」时自动停用无限粒子动画）。
 public struct ElementalThemeSwitcher: View {
     public let current: WorkspaceCoordinator.ThemeStyle
     public let palette: OrchardPalette
     public let onSelect: (WorkspaceCoordinator.ThemeStyle) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         current: WorkspaceCoordinator.ThemeStyle,
@@ -24,7 +26,7 @@ public struct ElementalThemeSwitcher: View {
                 let active = (current == style)
                 Button {
                     HapticsEngine.snap()
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.80)) {
                         onSelect(style)
                     }
                 } label: {
@@ -57,6 +59,8 @@ public struct ElementalThemeSwitcher: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("主题：\(style.title)")
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
     }
@@ -115,6 +119,7 @@ public struct ElementalThemeSwitcher: View {
 }
 
 private struct EmberSparkOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var rise: Bool = false
 
     var body: some View {
@@ -125,22 +130,28 @@ private struct EmberSparkOverlay: View {
                 startRadius: 2,
                 endRadius: 34
             )
-            ForEach(0..<4, id: \.self) { idx in
-                Circle()
-                    .fill(idx.isMultiple(of: 2) ? Color(hex: "#FFB75E") : Color(hex: "#FF6B4A"))
-                    .frame(width: 2.4, height: 2.4)
-                    .offset(
-                        x: CGFloat(idx - 2) * 9 + 4,
-                        y: rise ? -9 : 8
-                    )
-                    .opacity(rise ? 0.15 : 0.85)
-                    .animation(
-                        .easeOut(duration: 1.3 + Double(idx) * 0.18).repeatForever(autoreverses: false),
-                        value: rise
-                    )
+            if !reduceMotion {
+                ForEach(0..<4, id: \.self) { idx in
+                    Circle()
+                        .fill(idx.isMultiple(of: 2) ? Color(hex: "#FFB75E") : Color(hex: "#FF6B4A"))
+                        .frame(width: 2.4, height: 2.4)
+                        .offset(
+                            x: CGFloat(idx - 2) * 9 + 4,
+                            y: rise ? -9 : 8
+                        )
+                        .opacity(rise ? 0.15 : 0.85)
+                        .animation(
+                            .easeOut(duration: 1.3 + Double(idx) * 0.18).repeatForever(autoreverses: false),
+                            value: rise
+                        )
+                }
             }
         }
-        .onAppear { rise = true }
+        .onAppear {
+            if !reduceMotion {
+                rise = true
+            }
+        }
         .allowsHitTesting(false)
     }
 }
@@ -153,6 +164,7 @@ public struct TearOffDayBadge: View {
     public let palette: OrchardPalette
     public let onTapToday: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var tearing: Bool = false
 
     public init(
@@ -184,22 +196,24 @@ public struct TearOffDayBadge: View {
 
     public var body: some View {
         HStack(spacing: 9) {
-            // 拟物双孔撕页小台历牌
             Button {
                 HapticsEngine.snap()
-                withAnimation(.easeIn(duration: 0.16)) {
-                    tearing = true
+                if !reduceMotion {
+                    withAnimation(.easeIn(duration: 0.16)) {
+                        tearing = true
+                    }
                 }
                 onTapToday()
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 170_000_000)
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
-                        tearing = false
+                if !reduceMotion {
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 170_000_000)
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
+                            tearing = false
+                        }
                     }
                 }
             } label: {
                 VStack(spacing: 0) {
-                    // 顶部朱砂装订头与双金属环孔
                     ZStack {
                         UnevenRoundedRectangle(
                             topLeadingRadius: 7,
@@ -216,11 +230,10 @@ public struct TearOffDayBadge: View {
                         }
                     }
 
-                    // 压痕撕线 + 细字重大号日期数字（滚轮过渡）
                     Text(dayNumText)
                         .font(.system(size: 18.5, weight: .bold, design: .rounded))
                         .foregroundStyle(palette.ink)
-                        .contentTransition(.numericText())
+                        .contentTransition(reduceMotion ? .identity : .numericText())
                         .frame(width: 40, height: 26)
                         .background(palette.cardRaised)
                 }
@@ -232,7 +245,7 @@ public struct TearOffDayBadge: View {
                 )
                 .shadow(color: Color.black.opacity(palette.isDark ? 0.32 : 0.08), radius: 3, y: 1.5)
                 .rotation3DEffect(
-                    .degrees(tearing ? -38 : 0),
+                    .degrees((tearing && !reduceMotion) ? -38 : 0),
                     axis: (x: 1, y: -0.35, z: 0),
                     anchor: .top,
                     perspective: 0.5
@@ -240,6 +253,7 @@ public struct TearOffDayBadge: View {
             }
             .buttonStyle(.plain)
             .help(isToday ? "今日台历签" : "点击撕回今天")
+            .accessibilityLabel("\(monthWeekdayText) \(dayNumText) 日，\(isToday ? "今天" : "点击返回今天")")
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
@@ -266,7 +280,6 @@ public struct TearOffDayBadge: View {
 
                 if let alm = almanac {
                     HStack(spacing: 4) {
-                        // 二十四节气小朱印（固定单行不折字）
                         Text("\(alm.currentTerm)·\(alm.pentadOrder)")
                             .font(.system(size: 9.5, weight: .semibold, design: .serif))
                             .foregroundStyle(alm.isExactTermDay ? palette.onBrand : palette.brand)
@@ -289,13 +302,14 @@ public struct TearOffDayBadge: View {
     }
 }
 
-/// 小红书灵感组件 07：触控板机械棘轮调时旋钮（圆周拨动按 5 分钟步进磁吸卡位并输出触控板物理震动）。
+/// 小红书灵感组件 07：触控板机械棘轮调时旋钮（支持手势圆周拨动与无障碍步进调节）。
 public struct HapticTimeDial: View {
     @Binding public var minutesValue: Int
     public let range: ClosedRange<Int>
     public let step: Int
     public let palette: OrchardPalette
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var dragStartValue: Int?
 
     public init(
@@ -328,7 +342,6 @@ public struct HapticTimeDial: View {
                     )
                     .overlay(Circle().strokeBorder(palette.lineStrong, lineWidth: 1))
 
-                // 放射刻度环
                 Canvas { ctx, size in
                     let center = CGPoint(x: size.width / 2, y: size.height / 2)
                     let r = size.width / 2 - 2.5
@@ -343,7 +356,6 @@ public struct HapticTimeDial: View {
                     }
                 }
 
-                // 旋钮指针凹点
                 Capsule()
                     .fill(palette.brand)
                     .frame(width: 2.4, height: 7)
@@ -373,8 +385,21 @@ public struct HapticTimeDial: View {
             Text("\(minutesValue)m")
                 .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                 .foregroundStyle(palette.ink)
-                .contentTransition(.numericText(value: Double(minutesValue)))
+                .contentTransition(reduceMotion ? .identity : .numericText(value: Double(minutesValue)))
                 .frame(width: 32, alignment: .leading)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("番茄专注默认时长")
+        .accessibilityValue("\(minutesValue) 分钟")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment:
+                minutesValue = min(range.upperBound, minutesValue + step)
+            case .decrement:
+                minutesValue = max(range.lowerBound, minutesValue - step)
+            @unknown default:
+                break
+            }
         }
     }
 }

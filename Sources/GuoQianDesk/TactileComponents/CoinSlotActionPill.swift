@@ -1,8 +1,8 @@
 import GuoQianDeskCore
 import SwiftUI
 
-/// 小红书 `@Z设计师` 灵感组件 02：「果币入槽」3D 鎏金铜钱滑入竖向窄槽胶囊（采纳高赞热评：入槽后窄槽平滑变形点亮为 `✓` 完成印记！）。
-/// 用于设置舱「单机数据一键合并上云」与日常「今日圆满收签」仪式，支持跟手拖动与单击自动滑入双触发。
+/// 小红书 `@Z设计师` 灵感组件 02：「果币入槽」3D 鎏金铜钱滑入竖向窄槽胶囊（入槽后窄槽弹性变形点亮为 `✓` 完成印记）。
+/// 轨道配色融合「四果铺」胡桃松烟墨漆质感，支持跟手拖动、单击自动滑入及无障碍按钮动作。
 public struct CoinSlotActionPill: View {
     public var promptText: String
     public var doneText: String
@@ -10,6 +10,7 @@ public struct CoinSlotActionPill: View {
     public var isBusy: Bool = false
     public var onTriggered: () async -> Bool
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var progress: CGFloat = 0
     @ViewState private var coinInserting: Bool = false
     @ViewState private var slotMorphedToCheck: Bool = false
@@ -40,13 +41,13 @@ public struct CoinSlotActionPill: View {
             let coinX = 5 + progress * travel
 
             ZStack(alignment: .leading) {
-                // 1. 深墨蓝 / 胡桃木内凹导轨胶囊（带上下反光斜角）
+                // 1. 胡桃松烟墨漆内凹导轨胶囊（契合「四果铺」宣纸与松烟墨暖调）
                 Capsule()
                     .fill(
                         LinearGradient(
                             colors: palette.isDark
-                                ? [Color(hex: "#151A24"), Color(hex: "#1E2636")]
-                                : [Color(hex: "#1E2738"), Color(hex: "#2B364B")],
+                                ? [Color(hex: "#211B16"), Color(hex: "#171310")]
+                                : [Color(hex: "#312820"), Color(hex: "#231C16")],
                             startPoint: .top,
                             endPoint: .bottom
                         )
@@ -55,15 +56,15 @@ public struct CoinSlotActionPill: View {
                         Capsule()
                             .strokeBorder(
                                 LinearGradient(
-                                    colors: [Color.white.opacity(0.24), Color.black.opacity(0.35)],
+                                    colors: [Color(hex: "#F6D57A").opacity(0.32), Color.black.opacity(0.42)],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 ),
-                                lineWidth: 1.1
+                                lineWidth: 1.05
                             )
                     )
 
-                // 2. 轨道中央文案（随果币向右推进被沿途遮蔽，入槽后居中显现完成文案）
+                // 2. 轨道中央文案
                 if slotMorphedToCheck {
                     Text(doneText)
                         .font(.system(size: 12, weight: .semibold))
@@ -74,7 +75,7 @@ public struct CoinSlotActionPill: View {
                 } else {
                     Text(isBusy ? "正在同步入云匣…" : promptText)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.88))
+                        .foregroundStyle(Color(hex: "#F5EFE4").opacity(0.92))
                         .frame(maxWidth: .infinity)
                         .padding(.leading, coinSize + 6)
                         .padding(.trailing, 28)
@@ -86,28 +87,28 @@ public struct CoinSlotActionPill: View {
                         )
                 }
 
-                // 3. 右侧金属切边竖向窄投币口 `|` ➔ 果币落入后弹性变形为翠金 `✓` 圆印！
+                // 3. 右侧黄铜切边竖向窄投币口 `|` ➔ 果币落入后弹性变形为青玉 `✓` 圆印
                 ZStack {
                     if slotMorphedToCheck {
                         Circle()
-                            .fill(Color(hex: "#36B37E"))
+                            .fill(Color(hex: "#4B8F52"))
                             .frame(width: 22, height: 22)
                             .overlay(
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color(hex: "#FBF8F1"))
                             )
-                            .shadow(color: Color(hex: "#36B37E").opacity(0.5), radius: 5)
+                            .shadow(color: Color(hex: "#4B8F52").opacity(0.45), radius: 5)
                             .transition(.scale(scale: 0.4).combined(with: .opacity))
                     } else {
                         ZStack {
                             Capsule()
-                                .fill(Color.black.opacity(0.82))
+                                .fill(Color.black.opacity(0.84))
                                 .frame(width: 4.5, height: 22)
                             Capsule()
                                 .strokeBorder(
                                     LinearGradient(
-                                        colors: [Color(hex: "#F6D57A").opacity(0.8), Color.white.opacity(0.3)],
+                                        colors: [Color(hex: "#F6D57A").opacity(0.85), Color.white.opacity(0.28)],
                                         startPoint: .top,
                                         endPoint: .bottom
                                     ),
@@ -120,11 +121,11 @@ public struct CoinSlotActionPill: View {
                 }
                 .position(x: slotX, y: pillHeight / 2)
 
-                // 4. 左侧浮雕鎏金四果铜钱（抵达竖槽时绕 Y 轴作 82° 3D 侧转滑入缝隙消失！）
+                // 4. 左侧浮雕鎏金四果铜钱
                 if !slotMorphedToCheck {
                     EmbossedFruitGoldCoin(size: coinSize)
                         .rotation3DEffect(
-                            .degrees(coinInserting ? 84 : Double(max(0, progress - 0.72) / 0.28) * 58),
+                            .degrees(reduceMotion ? 0 : (coinInserting ? 84 : Double(max(0, progress - 0.72) / 0.28) * 58)),
                             axis: (x: 0, y: 1, z: 0),
                             perspective: 0.55
                         )
@@ -148,46 +149,60 @@ public struct CoinSlotActionPill: View {
                                     if progress >= 0.78 {
                                         insertCoinAndRun()
                                     } else {
-                                        withAnimation(.spring(response: 0.34, dampingFraction: 0.76)) {
+                                        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.76)) {
                                             progress = 0
                                         }
                                     }
                                 }
                         )
                         .onTapGesture {
-                            guard !isBusy && !coinInserting else { return }
-                            withAnimation(.easeInOut(duration: 0.26)) {
-                                progress = 0.92
-                            }
-                            Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 240_000_000)
-                                insertCoinAndRun()
-                            }
+                            triggerAutoInsert()
                         }
                         .help("向右滑入投币口（或单击果币自动滑入）")
                 }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(promptText)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                triggerAutoInsert()
             }
         }
         .frame(height: pillHeight)
     }
 
+    private func triggerAutoInsert() {
+        guard !isBusy && !coinInserting else { return }
+        if reduceMotion {
+            insertCoinAndRun()
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.24)) {
+            progress = 0.92
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            insertCoinAndRun()
+        }
+    }
+
     private func insertCoinAndRun() {
         HapticsEngine.snap()
-        withAnimation(.easeIn(duration: 0.22)) {
+        withAnimation(reduceMotion ? nil : .easeIn(duration: 0.20)) {
             progress = 1.0
             coinInserting = true
         }
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 210_000_000)
+            try? await Task.sleep(nanoseconds: reduceMotion ? 60_000_000 : 200_000_000)
             let ok = await onTriggered()
             if ok {
                 HapticsEngine.stamp()
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.65)) {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.65)) {
                     slotMorphedToCheck = true
                 }
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                try? await Task.sleep(nanoseconds: 1_800_000_000)
             }
-            withAnimation(.spring(response: 0.36, dampingFraction: 0.8)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.8)) {
                 slotMorphedToCheck = false
                 coinInserting = false
                 progress = 0
@@ -216,9 +231,8 @@ private struct EmbossedFruitGoldCoin: View {
                 .strokeBorder(Color(hex: "#8E5E0B").opacity(0.55), lineWidth: 0.9)
                 .padding(3.5)
 
-            // 东方方孔圆钱微雕印记
             RoundedRectangle(cornerRadius: 1.8, style: .continuous)
-                .fill(Color(hex: "#212A3B"))
+                .fill(Color(hex: "#2A211A"))
                 .frame(width: size * 0.27, height: size * 0.27)
                 .overlay(
                     RoundedRectangle(cornerRadius: 1.8, style: .continuous)

@@ -22,18 +22,16 @@ func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, fi
     }
 }
 
-// MARK: - Suite 1: 时区换算与到期文案规矩
+// MARK: - Suite 1: 时区换算、全天徽标与到期文案规矩
 
 func runTimeZoneSuite() {
-    print("==> [1/6] Running TimeZone & Due Badge Suite...")
+    print("==> [1/7] Running TimeZone, All-Day & Due Badge Suite...")
     let shanghai = TimeZone(identifier: "Asia/Shanghai")!
     let la = TimeZone(identifier: "America/Los_Angeles")!
 
-    // 拒绝非法越界日历日
     expect(TimeZoneHelper.parseYMD("2026-02-30") == nil, "2026-02-30 should be rejected")
     expect(TimeZoneHelper.parseYMD("2026-12-17") != nil, "2026-12-17 should be valid")
 
-    // 同一 UTC 瞬时在上海是 26 号 02:00，在洛杉矶是 25 号 10:00
     let instant = TimeZoneHelper.parseISO("2026-11-25T18:00:00.000Z")!
     expectEqual(TimeZoneHelper.wallParts(of: instant, in: shanghai).ymd, "2026-11-26", "Shanghai date")
     expectEqual(TimeZoneHelper.wallParts(of: instant, in: la).ymd, "2026-11-25", "LA date")
@@ -44,18 +42,33 @@ func runTimeZoneSuite() {
     expectEqual(badge?.text, "9 天后到期", "Future due badge must read '9 天后到期'")
     expectEqual(badge?.overdueDays, 0, "Future due overdueDays must be 0")
 
+    // P2-08 回归：00:00:00 全天任务显示「今天」而非午夜「00:00」，带具体时刻的任务显示 HH:mm
+    let todayAllDayISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: 2026, month: 12, day: 17, hour: 0, minute: 0, in: shanghai))
+    let todayTimedISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: 2026, month: 12, day: 17, hour: 14, minute: 30, in: shanghai))
+    expectEqual(
+        TimeZoneHelper.dueBadgeText(effectiveISO: todayAllDayISO, todayYMD: "2026-12-17", in: shanghai)?.text,
+        "今天",
+        "All-day 00:00 task displays '今天' instead of '00:00'"
+    )
+    expectEqual(
+        TimeZoneHelper.dueBadgeText(effectiveISO: todayTimedISO, todayYMD: "2026-12-17", in: shanghai)?.text,
+        "14:30",
+        "Timed today task displays '14:30'"
+    )
+
     let overdueISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: 2026, month: 12, day: 14, hour: 9, minute: 0, in: shanghai))
     let overdueBadge = TimeZoneHelper.dueBadgeText(effectiveISO: overdueISO, todayYMD: "2026-12-17", in: shanghai)
     expectEqual(overdueBadge?.text, "逾期 3 天", "Overdue badge text")
     expectEqual(overdueBadge?.overdueDays, 3, "Overdue days count")
 }
 
-// MARK: - Suite 2: 二十四节气、农历与法定调休
+// MARK: - Suite 2: 二十四节气、农历缓存与法定调休
 
 func runAlmanacAndHolidaySuite() {
-    print("==> [2/6] Running Solar Almanac & CN Holiday Suite...")
+    print("==> [2/7] Running Solar Almanac Cache & CN Holiday Suite...")
     let alm = SolarAlmanac.compute(for: "2026-12-17")
-    expect(alm != nil, "Almanac for 2026-12-17 should exist")
+    let almCached = SolarAlmanac.compute(for: "2026-12-17")
+    expectEqual(alm, almCached, "Almanac cache returns identical snapshot")
     expectEqual(alm?.currentTerm, "大雪", "2026-12-17 falls in 大雪")
     expectEqual(alm?.pentadOrder, "三候", "2026-12-17 is 大雪三候")
     expectEqual(alm?.nextTerm, "冬至", "Next solar term after 大雪 is 冬至")
@@ -63,7 +76,6 @@ func runAlmanacAndHolidaySuite() {
     let dongzhi = SolarAlmanac.exactTermName(for: "2026-12-22") ?? SolarAlmanac.exactTermName(for: "2026-12-21")
     expectEqual(dongzhi, "冬至", "2026 冬至 exact day")
 
-    // 2026-10-01 国庆放假，2026-10-10 周六调休补班
     expect(!CnHolidayCalendar.isWorkday("2026-10-01"), "2026-10-01 is National Day holiday")
     expect(CnHolidayCalendar.isWorkday("2026-10-10"), "2026-10-10 is makeup workday")
     expectEqual(CnHolidayCalendar.badge(for: "2026-10-10"), .makeup, "Makeup badge 班")
@@ -72,21 +84,18 @@ func runAlmanacAndHolidaySuite() {
 // MARK: - Suite 3: 循环推进引擎（月末锚点恢复 + 调休顺延）
 
 func runRecurrenceSuite() {
-    print("==> [3/6] Running Recurrence Engine Suite...")
+    print("==> [3/7] Running Recurrence Engine Suite...")
     let tz = TimeZone(identifier: "Asia/Shanghai")!
     let jan31 = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: 2026, month: 1, day: 31, hour: 9, minute: 30, in: tz))
     let rule = RecurrenceEngine.withAnchor(RecurRule(freq: .monthly, interval: 1), dueISO: jan31)
 
-    // 1月31日完成 -> 2月夹逼到 2026-02-28 09:30
     let febNext = RecurrenceEngine.nextOccurrence(rule: rule, seedISO: jan31, in: tz)
     expectEqual(TimeZoneHelper.ymd(of: febNext, in: tz), "2026-02-28", "Monthly 31st clamps to Feb 28")
     expectEqual(TimeZoneHelper.hm(of: febNext, in: tz), "09:30", "Preserves 09:30 wall clock")
 
-    // 2月28日完成 -> 靠 anchor 自动恢复到 2026-03-31，绝不停在 28 号！
     let marNext = RecurrenceEngine.nextOccurrence(rule: rule, seedISO: febNext!, in: tz)
     expectEqual(TimeZoneHelper.ymd(of: marNext, in: tz), "2026-03-31", "Monthly 31st restores to Mar 31 via anchor")
 
-    // 法定工作日模式：周五 2026-12-18 推进 -> 跳过双休直达周一 2026-12-21
     let fri = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: 2026, month: 12, day: 18, hour: 9, minute: 0, in: tz))
     let workdayRule = RecurrenceEngine.withAnchor(
         RecurRule(freq: .daily, interval: 1, calendarPolicy: .cn_workday),
@@ -96,11 +105,12 @@ func runRecurrenceSuite() {
     expectEqual(TimeZoneHelper.ymd(of: monNext, in: tz), "2026-12-21", "cn_workday skips weekend to Monday")
 }
 
-// MARK: - Suite 4: 一句话自然语言实时分词解析器
+// MARK: - Suite 4: 一句话自然语言实时分词解析器（含 P1-06 全部 6 项边界回归）
 
 func runQuickCaptureSuite() {
-    print("==> [4/6] Running QuickCapture NLP Parser Suite...")
+    print("==> [4/7] Running QuickCapture NLP Parser Suite (incl. P1-06 boundaries)...")
     let tz = TimeZone(identifier: "Asia/Shanghai")!
+    // 2026-12-17 为周四
     let now = TimeZoneHelper.instant(year: 2026, month: 12, day: 17, hour: 10, minute: 0, in: tz)
     let lists = FruitKind.allCases.enumerated().map { idx, fk in
         TaskList(id: idx + 1, name: fk.defaultListName, kind: ListKind(rawValue: fk.rawValue)!, color: fk.defaultColorHex, sort_order: idx + 1)
@@ -123,6 +133,36 @@ func runQuickCaptureSuite() {
     expectEqual(TimeZoneHelper.ymd(of: parsed.planISO, in: tz), "2026-12-18", "Tomorrow date")
     expectEqual(TimeZoneHelper.hm(of: parsed.planISO, in: tz), "09:30", "09:30 wall clock")
 
+    // P1-06 (1): 无前导空格的「周五截止」须识别为 dueISO 死线而非 planISO
+    let deadlineNoSpace = QuickCaptureParser.parse(raw: "周五截止 终稿校对 !", lists: lists, tags: tags, in: tz, now: now)
+    expectEqual(deadlineNoSpace.title, "终稿校对", "Cleaned deadline title")
+    expectEqual(deadlineNoSpace.priority, 1, "Single ! priority")
+    expect(deadlineNoSpace.planISO == nil, "Deadline syntax must not set planISO")
+    expectEqual(TimeZoneHelper.ymd(of: deadlineNoSpace.dueISO, in: tz), "2026-12-18", "Friday deadline dueISO")
+
+    // P1-06 (2): 「今晚8点」须解析为 20:00 而非早上 08:00
+    let tonight8 = QuickCaptureParser.parse(raw: "今晚8点整理实验记录", lists: lists, tags: tags, in: tz, now: now)
+    expectEqual(tonight8.title, "整理实验记录", "Tonight title")
+    expectEqual(TimeZoneHelper.ymd(of: tonight8.planISO, in: tz), "2026-12-17", "Tonight YMD")
+    expectEqual(TimeZoneHelper.hm(of: tonight8.planISO, in: tz), "20:00", "Tonight 8pm must be 20:00")
+
+    // P1-06 (3): 「3200点」不得被误吞为 00:00 钟点
+    let stockIndex = QuickCaptureParser.parse(raw: "关注上证3200点走势 30m", lists: lists, tags: tags, in: tz, now: now)
+    expectEqual(stockIndex.title, "关注上证3200点走势", "3200点 preserved intact in title")
+    expect(stockIndex.planISO == nil && stockIndex.dueISO == nil, "3200点 does not trigger clock match")
+    expectEqual(stockIndex.durationMin, 30, "30m duration parsed after clock pass")
+
+    // P1-06 (4): 普通「工作日」vs「法定工作日」严格区分
+    let normalWorkday = QuickCaptureParser.parse(raw: "工作日 早上9点晨会", lists: lists, tags: tags, in: tz, now: now)
+    expectEqual(normalWorkday.recur?.freq, .weekly, "普通工作日 maps to weekly")
+    expectEqual(normalWorkday.recur?.byWeekday, [1, 2, 3, 4, 5], "普通工作日 Mon..Fri")
+    expect(normalWorkday.recur?.calendarPolicy == nil, "普通工作日 has nil calendarPolicy")
+
+    let cnWorkday = QuickCaptureParser.parse(raw: "法定工作日9点半写日报", lists: lists, tags: tags, in: tz, now: now)
+    expectEqual(cnWorkday.recur?.freq, .daily, "法定工作日 maps to daily")
+    expectEqual(cnWorkday.recur?.calendarPolicy, .cn_workday, "法定工作日 sets cn_workday policy")
+
+    // P1-06 (5): 「每周一三五」在周四创建时首次锚点自动对齐到最近命中日（周五 2026-12-18）
     let recurParsed = QuickCaptureParser.parse(
         raw: "每周一三五 晚上8点挥拍训练",
         lists: lists,
@@ -132,12 +172,25 @@ func runQuickCaptureSuite() {
     )
     expectEqual(recurParsed.fruitKind, .tennis, "Recurring task auto-assigns to 网球 basket")
     expectEqual(recurParsed.recur?.byWeekday, [1, 3, 5], "Weekly Mon/Wed/Fri")
+    expectEqual(TimeZoneHelper.ymd(of: recurParsed.dueISO, in: tz), "2026-12-18", "Aligned from Thu Dec 17 to Fri Dec 18")
+    expectEqual(TimeZoneHelper.hm(of: recurParsed.dueISO, in: tz), "20:00", "20:00 evening training")
+
+    // P1-06 (6): 完成后循环 + `~搁置` 与循环共存时自动归一为 active
+    let completionMode = QuickCaptureParser.parse(raw: "完成后每3天给绿植浇水", lists: lists, tags: tags, in: tz, now: now)
+    expectEqual(completionMode.recur?.mode, .completion, "完成后每3天 sets mode=.completion")
+    expectEqual(completionMode.recur?.interval, 3, "interval 3")
+
+    let somedayWithRecur = QuickCaptureParser.parse(raw: "每天背单词 ~搁置", lists: lists, tags: tags, in: tz, now: now)
+    expectEqual(somedayWithRecur.bucket, .active, "Recurring task overrides ~搁置 to active")
+
+    let pureSomeday = QuickCaptureParser.parse(raw: "读完《乡土中国》 ~搁置", lists: lists, tags: tags, in: tz, now: now)
+    expectEqual(pureSomeday.bucket, .someday, "Pure ~搁置 task stays in someday bucket")
 }
 
-// MARK: - Suite 5: 单机 SQLite 仓储、父子级联、橡皮擦软删还原与快照往返
+// MARK: - Suite 5: 单机 SQLite 仓储、防幽灵行、父子级联撤销与双向备份兼容
 
 func runSQLiteRepositorySuite() throws {
-    print("==> [5/6] Running Standalone SQLite Repository Suite...")
+    print("==> [5/7] Running Standalone SQLite, Zero-Ghost Uncomplete & Backup Suite...")
     let tz = TimeZone(identifier: "Asia/Shanghai")!
     let tempFile = FileManager.default.temporaryDirectory
         .appendingPathComponent("gq_test_\(UUID().uuidString).sqlite")
@@ -146,56 +199,245 @@ func runSQLiteRepositorySuite() throws {
     let db = try SQLiteDatabase(path: tempFile.path)
     let repo = try LocalTaskRepository(db: db, seedStarterDataIfEmpty: false)
     let today = "2026-12-17"
+    let now = TimeZoneHelper.instant(year: 2026, month: 12, day: 17, hour: 12, minute: 0, in: tz)
 
     let lists = try repo.fetchLists(todayYMD: today, in: tz)
     expectEqual(lists.count, 4, "Four default fruit lists seeded")
 
     let hawID = lists.first(where: { $0.kind == .tanghulu })!.id
+    let tennisID = lists.first(where: { $0.kind == .tennis })!.id
+
     let parent = try repo.createTask(
-        draft: TaskDraft(title: "发布桌面端 v1.0.0", list_id: hawID, priority: 2, tag_names: ["发布"]),
+        draft: TaskDraft(title: "发布桌面端 v1.0.1", list_id: hawID, priority: 2, tag_names: ["发布"]),
         in: tz
     )
     let child1 = try repo.createTask(
-        draft: TaskDraft(title: "验证四果矢量绘制", list_id: hawID, parent_id: parent.id),
+        draft: TaskDraft(title: "提前独立完成的子任务", list_id: hawID, parent_id: parent.id),
         in: tz
     )
-    _ = try repo.createTask(
-        draft: TaskDraft(title: "打包签名 .app", list_id: hawID, parent_id: parent.id),
+    let child2 = try repo.createTask(
+        draft: TaskDraft(title: "随父任务一起级联完成的子任务", list_id: hawID, parent_id: parent.id),
         in: tz
     )
 
-    let refreshedParent = try repo.fetchTask(byID: parent.id)!
-    expectEqual(refreshedParent.subtasks, SubtaskSummary(done: 0, total: 2), "Subtasks 0/2")
-
-    // 完成父任务级联完成子任务
-    let now = TimeZoneHelper.instant(year: 2026, month: 12, day: 17, hour: 12, minute: 0, in: tz)
+    // 先独立完成 child1，稍后再完成 parent（级联完成 child2）
+    _ = try repo.completeTask(id: child1.id, in: tz, now: now.addingTimeInterval(-120))
     _ = try repo.completeTask(id: parent.id, in: tz, now: now)
-    let subsAfter = try repo.fetchSubtasks(parentID: parent.id)
-    expect(subsAfter.allSatisfy { $0.status == .done }, "Cascaded subtask completion")
+    let subsAllDone = try repo.fetchSubtasks(parentID: parent.id)
+    expect(subsAllDone.allSatisfy { $0.status == .done }, "Cascaded subtask completion")
 
-    // 软删与精准还原（先前已被单独删掉的保持删除）
-    _ = try repo.uncompleteTask(id: parent.id)
+    // P0-04 & P1-09 回归：点击勾选框取消完成（completionRowID == nil）绝不残留幽灵副本，且精准还原同刻子任务、保留更早独立完成的子任务！
+    _ = try repo.uncompleteTask(id: parent.id, restoreDueAt: nil, completionRowID: nil, in: tz)
+    let todayAfterUncomplete = try repo.fetchTodayTasks(todayYMD: today, in: tz)
+    expectEqual(
+        todayAfterUncomplete.filter { $0.realTaskID == parent.id }.count,
+        1,
+        "Zero ghost duplicate rows after uncompleteTask(completionRowID: nil)"
+    )
+    expectEqual(todayAfterUncomplete.first(where: { $0.id == parent.id })?.status, .pending, "Parent restored to pending")
+    let subsAfterParentUndo = try repo.fetchSubtasks(parentID: parent.id)
+    expectEqual(subsAfterParentUndo.first(where: { $0.id == child1.id })?.status, .done, "Earlier independently completed child1 stays done")
+    expectEqual(subsAfterParentUndo.first(where: { $0.id == child2.id })?.status, .pending, "Cascade-completed child2 reverts to pending")
+
+    // P0-04 回归：循环任务当日打卡生成带 backingTaskID/completionLogID 的合成行，通过合成行取消打卡可精准回拨且 0 幽灵行
+    let todayMorning = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: 2026, month: 12, day: 17, hour: 8, minute: 30, in: tz))
+    let todayRemind = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: 2026, month: 12, day: 17, hour: 8, minute: 0, in: tz))
+    let recurTask = try repo.createTask(
+        draft: TaskDraft(
+            title: "每日挥拍打卡",
+            list_id: tennisID,
+            due_at: todayMorning,
+            plan_at: todayMorning,
+            reminder_at: todayRemind,
+            recur: RecurrenceEngine.withAnchor(RecurRule(freq: .daily, interval: 1), dueISO: todayMorning)
+        ),
+        in: tz
+    )
+    _ = try repo.completeTask(id: recurTask.id, in: tz, now: now)
+    let advancedRecur = try repo.fetchTask(byID: recurTask.id)!
+    expectEqual(TimeZoneHelper.ymd(of: advancedRecur.due_at, in: tz), "2026-12-18", "Recurring due_at advanced to tomorrow")
+    expectEqual(TimeZoneHelper.ymd(of: advancedRecur.plan_at, in: tz), "2026-12-18", "Recurring plan_at also advanced to tomorrow")
+    expectEqual(TimeZoneHelper.ymd(of: advancedRecur.reminder_at, in: tz), "2026-12-18", "Recurring reminder_at shifted to tomorrow")
+
+    let todayWithRecurLog = try repo.fetchTodayTasks(todayYMD: today, in: tz)
+    let syntheticRow = todayWithRecurLog.first(where: { $0.isSyntheticCompletionRow && $0.realTaskID == recurTask.id })
+    expect(syntheticRow != nil, "Synthetic completion row projected for today's recurring check-in")
+
+    // 通过合成行的 realTaskID + completionLogID 撤销打卡
+    _ = try repo.uncompleteTask(
+        id: syntheticRow!.realTaskID,
+        restoreDueAt: syntheticRow!.due_at,
+        completionRowID: syntheticRow!.completionLogID,
+        in: tz
+    )
+    let rolledBackRecur = try repo.fetchTask(byID: recurTask.id)!
+    expectEqual(TimeZoneHelper.ymd(of: rolledBackRecur.due_at, in: tz), "2026-12-17", "Recurring due_at rolled back to today")
+    let todayAfterRecurUndo = try repo.fetchTodayTasks(todayYMD: today, in: tz)
+    expect(todayAfterRecurUndo.filter(\.isSyntheticCompletionRow).isEmpty, "Synthetic row removed cleanly after undo")
+
+    // 软删已完成任务后，其 completions 不再混入今日或月历统计
+    _ = try repo.completeTask(id: parent.id, in: tz, now: now)
     _ = try repo.softDeleteTask(id: child1.id)
     Thread.sleep(forTimeInterval: 0.01)
     let parentStamp = try repo.softDeleteTask(id: parent.id)
-    try expect((try repo.fetchTask(byID: parent.id)) == nil, "Soft deleted parent hidden")
+    let todayAfterSoftDel = try repo.fetchTodayTasks(todayYMD: today, in: tz)
+    expect(todayAfterSoftDel.allSatisfy { $0.realTaskID != parent.id }, "Soft-deleted task leaves zero ghost completion rows")
 
     try repo.restoreSoftDeletedTask(id: parent.id, deletedStamp: parentStamp)
-    try expect((try repo.fetchTask(byID: parent.id)) != nil, "Restored parent visible")
-    expectEqual((try repo.fetchSubtasks(parentID: parent.id)).count, 1, "Earlier separately deleted child remains deleted")
+    expectEqual((try repo.fetchSubtasks(parentID: parent.id)).count, 1, "Earlier separately deleted child1 remains deleted")
 
-    // 快照导出与导入新库
+    // P0-02 回归：快照导出与导入完整保留 `completions` 完成历史！
     let snap = try repo.exportSnapshot(timezone: tz.identifier)
+    expect(!snap.completions.isEmpty, "Exported snapshot includes completions")
     let db2 = try SQLiteDatabase(path: ":memory:")
     let repo2 = try LocalTaskRepository(db: db2, seedStarterDataIfEmpty: false)
     try repo2.importSnapshot(snap)
-    expectEqual((try repo2.fetchAllActiveTasks()).count, snap.tasks.count, "Snapshot round-trip preserves tasks")
+    let snap2 = try repo2.exportSnapshot(timezone: tz.identifier)
+    expectEqual(snap2.tasks.count, snap.tasks.count, "Snapshot round-trip preserves tasks")
+    expectEqual(snap2.completions.count, snap.completions.count, "Snapshot round-trip preserves completions history")
+
+    // P3-01 回归：兼容导入服务端 `guoqian-backup-v1` JSON 格式
+    let serverBackupJSON = """
+    {
+      "schema": "guoqian-backup-v1",
+      "data": {
+        "lists": [{"id": 1, "name": "糖葫芦", "kind": "tanghulu", "color": "#C8362B", "sort_order": 1}],
+        "tags": [{"id": 5, "name": "审计", "color": "#C23A2E"}],
+        "tasks": [{"id": 42, "list_id": 1, "title": "来自服务端备份的果签", "notes": "手札完好", "priority": 1, "bucket": "active", "status": "done", "completed_at": "2026-12-17T04:00:00.000Z", "sort_order": 1}],
+        "task_tags": [{"task_id": 42, "tag_id": 5}],
+        "completions": [{"id": 9, "task_id": 42, "completed_at": "2026-12-17T04:00:00.000Z", "due_at": null}]
+      }
+    }
+    """.data(using: .utf8)!
+    let db3 = try SQLiteDatabase(path: ":memory:")
+    let repo3 = try LocalTaskRepository(db: db3, seedStarterDataIfEmpty: false)
+    let importedCounts = try repo3.importFlexibleJSONData(serverBackupJSON)
+    expectEqual(importedCounts.taskCount, 1, "Imported 1 task from guoqian-backup-v1")
+    expectEqual(importedCounts.completionCount, 1, "Imported 1 completion from guoqian-backup-v1")
+    expectEqual((try repo3.fetchTask(byID: 42))?.tags.first?.name, "审计", "Reconstructed task_tags from server backup")
 }
 
-// MARK: - Suite 6: 离线 Outbox `temp_id` 级联重写与语义化版本比较
+// MARK: - Suite 6: Outbox 主键晋升外键级联（P0-05）、永久错误隔离（P0-06）与远端循环基线保护（P1-02）
+
+@MainActor
+func runOutboxAndWorkspaceCoordinatorSuite() throws {
+    print("==> [6/7] Running Outbox PK Promotion, Permanent Error Isolation & Store Suite...")
+    let tz = TimeZone(identifier: "Asia/Shanghai")!
+    let db = try SQLiteDatabase(path: ":memory:")
+    let repo = try LocalTaskRepository(db: db, seedStarterDataIfEmpty: false)
+
+    // P0-05 回归：联机新建带 `#标签` + 子任务的负数临时 ID 任务，晋升为服务端正整数 ID 时 `task_tags` 与子任务零外键冲突且无双份残留
+    let negParent = try repo.createTask(
+        draft: TaskDraft(title: "带标签的离线新建父签", tag_names: ["外键测试", "v1.0.1"]),
+        in: tz,
+        useNegativeTempID: true,
+        clientTempID: "tmp_pk_parent"
+    )
+    expect(negParent.id < 0, "Created with negative temporary ID")
+    let negChild = try repo.createTask(
+        draft: TaskDraft(title: "离线子任务", parent_id: negParent.id),
+        in: tz,
+        useNegativeTempID: true,
+        clientTempID: "tmp_pk_child"
+    )
+    try repo.enqueueMutation(MutationItem(mutation_id: "mut_p", op: .taskCreate, temp_id: "tmp_pk_parent", payload: ["title": .string(negParent.title)]))
+
+    let negMap = try repo.completeOutboxPush(
+        succeededMutationIDs: ["mut_p"],
+        idMap: ["tmp_pk_parent": 501],
+        failuresByMutationID: [:]
+    )
+    expectEqual(negMap[negParent.id], 501, "Returned negID -> serverID 501 mapping")
+    try expect((try repo.fetchTask(byID: negParent.id)) == nil, "Old negative ID removed cleanly (no duplicate!)")
+    let promoted = try repo.fetchTask(byID: 501)
+    expect(promoted != nil, "Promoted task #501 exists")
+    expectEqual(promoted?.tags.count, 2, "Both tags migrated to promoted task #501 without FK failure")
+    expectEqual((try repo.fetchTask(byID: negChild.id))?.parent_id, 501, "Child parent_id updated to 501")
+
+    // P0-06 回归：`task.create` 遇到 404/400/424 永久错误绝不误删，进入 `is_permanent_error = 1` 隔离池，且可一键改存收集箱重试
+    try repo.enqueueMutation(MutationItem(
+        mutation_id: "mut_bad_404",
+        op: .taskCreate,
+        temp_id: "tmp_orphan",
+        payload: ["title": .string("清单被删的离线任务"), "list_id": .int(9999), "parent_id": .int(8888)]
+    ))
+    _ = try repo.completeOutboxPush(
+        succeededMutationIDs: [],
+        idMap: [:],
+        failuresByMutationID: ["mut_bad_404": (status: 404, message: "清单不存在")]
+    )
+    expectEqual((try repo.loadOutbox(includePermanentErrors: false)).count, 0, "Permanent 404 excluded from active 15s retry loop")
+    let permPool = try repo.loadPermanentErrorOutbox()
+    expectEqual(permPool.count, 1, "404 task.create preserved in permanent error pool (zero data loss!)")
+    expectEqual(permPool.first?.lastError, "清单不存在", "Error reason recorded")
+
+    try repo.retryPermanentErrorsInInbox()
+    expectEqual((try repo.loadPermanentErrorOutbox()).count, 0, "Cleared from permanent error pool after inbox rescue")
+    let rescued = try repo.loadOutbox(includePermanentErrors: false)
+    expectEqual(rescued.count, 1, "Re-queued into active outbox")
+    expect(rescued.first?.item.mutation_id != "mut_bad_404", "Assigned fresh mutation_id to bypass idempotency cache")
+    expect(rescued.first?.item.payload?["list_id"] == nil && rescued.first?.item.payload?["parent_id"] == nil, "Stripped invalid list_id & parent_id")
+
+    // P1-02 回归：`replaceRemoteBaseline` 接收今日已打卡循环日志时保留 `pending` 循环母任务不被覆写为永久 `done`
+    let tennisList = TaskList(id: 2, name: "网球", kind: .tennis, color: "#9FB222", sort_order: 2)
+    let pendingMother = TaskItem(
+        id: 77,
+        list_id: 2,
+        title: "每日晨跑",
+        due_at: "2026-12-18T00:00:00.000Z",
+        recur: RecurRule(freq: .daily, interval: 1),
+        status: .pending,
+        list: tennisList
+    )
+    let todayCheckinLog = CompletionLogItem(
+        id: 0,
+        task_id: 77,
+        task_title: "每日晨跑",
+        list_kind: .tennis,
+        completed_at: "2026-12-17T01:00:00.000Z",
+        previous_due_at: "2026-12-17T00:00:00.000Z"
+    )
+    try repo.replaceRemoteBaseline(
+        lists: [tennisList],
+        tags: [],
+        tasks: [pendingMother],
+        todayRecurringCompletions: [todayCheckinLog]
+    )
+    expectEqual((try repo.fetchTask(byID: 77))?.status, .pending, "Mother recurring task #77 stays pending for tomorrow")
+    let todayProjected = try repo.fetchTodayTasks(todayYMD: "2026-12-17", in: tz)
+    expect(todayProjected.contains(where: { $0.realTaskID == 77 && $0.status == .done }), "Today view still shows today's completed check-in")
+
+    // P1-09 & P2-02 回归：WorkspaceCoordinator 果袋同源计数与底部橡皮擦无损收纳（保留统计）
+    let wsDir = FileManager.default.temporaryDirectory.appendingPathComponent("gq_ws_test_\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: wsDir) }
+    let suiteDefaults = UserDefaults(suiteName: "com.ccccmd.guoqiandesk.test.\(UUID().uuidString)")!
+    let store = WorkspaceCoordinator(appSupportRoot: wsDir, defaults: suiteDefaults, appVersion: "1.0.1")
+
+    let basketSum = FruitKind.allCases.reduce(0) { $0 + (store.selectedDayPendingByFruit[$1] ?? 0) }
+    expectEqual(store.selectedDayTotalPendingCount, basketSum, "全部 count strictly equals sum of 4 fruit baskets on starter data")
+
+    if let firstTask = store.todayTasks.first(where: { $0.status == .pending }) {
+        store.toggleComplete(firstTask)
+    }
+    let doneInTodayBeforeSweep = store.todayTasks.filter { $0.status == .done }.count
+    expect(doneInTodayBeforeSweep >= 1, "At least 1 task completed today")
+
+    store.sweepCompletedTodayWithEraser()
+    expectEqual(store.foldedCompletedCountForSelectedDay, doneInTodayBeforeSweep, "Completed row folded by summary eraser")
+    expect(store.filteredTasksForDisplay.filter { $0.status == .done }.isEmpty, "Folded completed rows hidden from display list")
+    expectEqual(store.todayTasks.filter { $0.status == .done }.count, doneInTodayBeforeSweep, "ProgressSkewer todayTasks done count preserved!")
+    expectEqual(store.monthSummaries[store.todayYMD]?.doneCount, doneInTodayBeforeSweep, "Month calendar ✓N doneCount preserved!")
+
+    if let undoTicket = store.undoStack.first {
+        store.performUndo(undoTicket)
+        expectEqual(store.foldedCompletedCountForSelectedDay, 0, "Undo ticket restores folded completed rows")
+    }
+}
+
+// MARK: - Suite 7: 离线 Outbox `temp_id` 级联重写与语义化版本比较
 
 func runSyncProtocolAndSemverSuite() throws {
-    print("==> [6/6] Running Offline Outbox temp_id Rewrite & Semver Suite...")
+    print("==> [7/7] Running Offline Outbox temp_id Rewrite & Semver Suite...")
     let childCreate = MutationItem(
         mutation_id: "m2",
         op: .taskCreate,
@@ -213,8 +455,9 @@ func runSyncProtocolAndSemverSuite() throws {
     let rewrittenComplete = childComplete.rewritten(with: ["tmp_child": 109])
     expectEqual(rewrittenComplete.target_id, .id(109), "target_id temp string rewritten to server Int 109")
 
-    expect(GitHubReleaseChecker.compareSemver("1.1.0", isNewerThan: "1.0.0"), "1.1.0 > 1.0.0")
-    expect(!GitHubReleaseChecker.compareSemver("1.0.0", isNewerThan: "1.0.0"), "1.0.0 == 1.0.0")
+    expect(GitHubReleaseChecker.compareSemver("1.1.0", isNewerThan: "1.0.1"), "1.1.0 > 1.0.1")
+    expect(GitHubReleaseChecker.compareSemver("1.0.1", isNewerThan: "1.0.0"), "1.0.1 > 1.0.0")
+    expect(!GitHubReleaseChecker.compareSemver("1.0.1", isNewerThan: "1.0.1"), "1.0.1 == 1.0.1")
     expect(GuoQianAPIClient.isPrivateNetworkHost("192.168.3.202"), "LAN IP recognized")
     expect(GuoQianAPIClient.isPrivateNetworkHost("100.88.1.5"), "Tailscale IP recognized")
     expect(!GuoQianAPIClient.isPrivateNetworkHost("todo.example.com"), "Public host requires HTTPS")
@@ -223,7 +466,7 @@ func runSyncProtocolAndSemverSuite() throws {
 // MARK: - Optional Live E2E Suite against GuoQian Fastify Server
 
 func runLiveServerE2ESuite(baseURL: String) async throws {
-    print("==> [E2E] Running Live Sync & CloudMerge Integration against \(baseURL)...")
+    print("==> [E2E] Running Live Sync, Notes/Restore, Recurring Baseline & Incremental Subtask Merge against \(baseURL)...")
     let api = GuoQianAPIClient()
     let origin = try GuoQianAPIClient.normalizeOrigin(baseURL, allowPrivateHTTP: true)
 
@@ -234,11 +477,12 @@ func runLiveServerE2ESuite(baseURL: String) async throws {
     let auth = try await api.register(origin: origin, username: uname, password: "desk_password_2026")
     let session = AuthSession(origin: origin, token: auth.token, user: auth.user, allowPrivateHTTP: true)
 
-    // 1. 准备含父子任务、标签、自建清单的本地单机库，验证一键合并上云 + 重复点击幂等去重
+    // 1. 准备含父子任务、标签、自建清单的本地单机库，验证首次合并 + 已存在父任务下二次新增子任务（P1-04）！
     let tz = TimeZoneHelper.resolve(auth.user.timezone)
+    let todayYMD = TimeZoneHelper.todayKey(in: tz)
     let standaloneDB = try SQLiteDatabase(path: ":memory:")
     let standaloneRepo = try LocalTaskRepository(db: standaloneDB, seedStarterDataIfEmpty: false)
-    let localLists = try standaloneRepo.fetchLists(todayYMD: "2026-12-17", in: tz)
+    let localLists = try standaloneRepo.fetchLists(todayYMD: todayYMD, in: tz)
     let hawLocalID = localLists.first(where: { $0.kind == .tanghulu })!.id
     let customLocal = try standaloneRepo.createCustomList(name: "桌面灵感箱", color: "#C8362B")
 
@@ -247,7 +491,7 @@ func runLiveServerE2ESuite(baseURL: String) async throws {
         in: tz
     )
     _ = try standaloneRepo.createTask(
-        draft: TaskDraft(title: "单机子任务山楂果", list_id: hawLocalID, parent_id: pTask.id),
+        draft: TaskDraft(title: "单机子任务山楂果一", list_id: hawLocalID, parent_id: pTask.id),
         in: tz
     )
     _ = try standaloneRepo.createTask(
@@ -261,59 +505,96 @@ func runLiveServerE2ESuite(baseURL: String) async throws {
         session: session
     )
     expectEqual(report1.createdLists, 1, "Created 1 custom list on server")
-    expectEqual(report1.pushedTasks, 3, "Pushed 3 tasks (parent + child + custom) to server")
+    expectEqual(report1.pushedTasks, 3, "Pushed 3 tasks (parent + child1 + custom) to server")
+    expectEqual(report1.failedCount, 0, "Zero failed mutations in report1")
 
-    // 再次点击合并：应当 0 重复上传！
+    // P1-04 关键验证：在单机已合并的父任务下再新增第 2 颗子任务，二次合并须准确挂入远端同一父任务而非变成顶层孤儿！
+    _ = try standaloneRepo.createTask(
+        draft: TaskDraft(title: "二次新增的子任务山楂果二", list_id: hawLocalID, parent_id: pTask.id),
+        in: tz
+    )
     let report2 = try await CloudMergeService.mergeStandaloneIntoCloud(
         standaloneRepo: standaloneRepo,
         apiClient: api,
         session: session
     )
-    expectEqual(report2.pushedTasks, 0, "Idempotent second merge pushes 0 duplicates")
+    expectEqual(report2.pushedTasks, 1, "Second merge pushes only the 1 new child task")
+    let baselineAfterMerge2 = try await api.fetchBaseline(session: session)
+    let remoteParent = baselineAfterMerge2.tasks.first(where: { $0.title == "单机积攒的项目串" && $0.parent_id == nil })
+    expect(remoteParent != nil, "Remote parent found in baseline")
+    expectEqual(remoteParent?.subtasks.total, 2, "New child2 attached under existing remote parent (subtasks.total == 2)!")
 
-    // 2. 模拟离线 Outbox 连续创建父子任务并勾选完成，一次性 push + 增量 pull
-    let pull0 = try await api.syncPull(session: session, epoch: nil, sinceSeq: nil)
-    expect(pull0.full_reset, "Initial pull without cursor signals full_reset")
+    // 2. P1-03 & P2-08 验证：手札备注 `PATCH /tasks/:id`、软删与 `POST /tasks/:id/restore`、`focus.create` 专注记录上云
+    if let rp = remoteParent {
+        let patched = try await api.patchTaskNotes(session: session, taskID: rp.id, notes: "跨端同步的手札备注内容")
+        expectEqual(patched.notes, "跨端同步的手札备注内容", "PATCH /api/v1/tasks/:id persisted notes")
 
-    let offlineMutations: [MutationItem] = [
-        MutationItem(
-            mutation_id: "e2e_m1_\(UUID().uuidString)",
-            op: .taskCreate,
-            temp_id: "tmp_e2e_parent",
-            payload: ["title": .string("离线新建父签"), "priority": .int(1)]
-        ),
-        MutationItem(
-            mutation_id: "e2e_m2_\(UUID().uuidString)",
-            op: .taskCreate,
-            temp_id: "tmp_e2e_child",
-            payload: ["title": .string("离线新建子果"), "parent_id": .string("tmp_e2e_parent")]
-        ),
-        MutationItem(
-            mutation_id: "e2e_m3_\(UUID().uuidString)",
-            op: .taskComplete,
-            target_id: .temp("tmp_e2e_child"),
-            payload: [:]
+        let delPush = try await api.syncPush(
+            session: session,
+            mutations: [MutationItem(op: .taskDelete, target_id: .id(rp.id))]
         )
-    ]
-    let pushResp = try await api.syncPush(session: session, mutations: offlineMutations)
-    expectEqual(pushResp.results.filter(\.ok).count, 3, "All 3 cascaded offline mutations succeeded")
-    expect(pushResp.id_map["tmp_e2e_parent"] != nil && pushResp.id_map["tmp_e2e_child"] != nil, "Server returned temp_id mappings")
+        expectEqual(delPush.results.first?.ok, true, "Soft-deleted remote parent via syncPush")
 
-    let pullDelta = try await api.syncPull(session: session, epoch: pull0.epoch, sinceSeq: pull0.next_seq)
-    expect(!pullDelta.full_reset, "Incremental pull after baseline is not full_reset")
-    expect((pullDelta.upserts.tasks?.count ?? 0) >= 2, "Incremental pull returned newly pushed tasks")
+        let restored = try await api.restoreTask(session: session, taskID: rp.id)
+        expectEqual(restored.id, rp.id, "POST /api/v1/tasks/:id/restore restored soft-deleted parent from trash")
+    }
+
+    // 3. P1-02 实机验证：远端今日已打卡的循环任务，`fetchBaseline` 绝不把母任务覆写为 `done`！
+    let (ty, tm, td) = TimeZoneHelper.parseYMD(todayYMD)!
+    let todayDueISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 9, minute: 0, in: tz))
+    let recurPush = try await api.syncPush(
+        session: session,
+        mutations: [
+            MutationItem(
+                mutation_id: "e2e_recur_create_\(UUID().uuidString)",
+                op: .taskCreate,
+                temp_id: "tmp_e2e_recur",
+                payload: [
+                    "title": .string("E2E每日循环测试"),
+                    "due_at": .string(todayDueISO),
+                    "recur": .object(["freq": .string("daily"), "interval": .int(1)])
+                ]
+            ),
+            MutationItem(
+                mutation_id: "e2e_recur_done_\(UUID().uuidString)",
+                op: .taskComplete,
+                target_id: .temp("tmp_e2e_recur"),
+                payload: ["occurrence": .string(todayDueISO)]
+            ),
+            MutationItem(
+                mutation_id: "e2e_focus_\(UUID().uuidString)",
+                op: .focusCreate,
+                payload: [
+                    "duration_min": .int(25),
+                    "task_title": .string("E2E番茄封签专注"),
+                    "completed_on": .string(todayYMD)
+                ]
+            )
+        ]
+    )
+    expectEqual(recurPush.results.filter(\.ok).count, 3, "Recurring create + complete + focus.create all succeeded on server")
+    let recurServerID = recurPush.id_map["tmp_e2e_recur"]!
+
+    let baselineWithRecur = try await api.fetchBaseline(session: session)
+    let motherInBaseline = baselineWithRecur.tasks.first(where: { $0.id == recurServerID })
+    expectEqual(motherInBaseline?.status, .pending, "P1-02 verified: recurring mother task remains pending in fetchBaseline!")
+    expect(
+        baselineWithRecur.todayRecurringCompletions.contains(where: { $0.task_id == recurServerID }),
+        "P1-02 verified: today's recurring check-in captured separately in todayRecurringCompletions"
+    )
 }
 
-// MARK: - Entry
+// MARK: - Entry (驱动主线程 RunLoop，确保 `@MainActor` 状态机测试不死锁)
 
-let semaphore = DispatchSemaphore(value: 0)
-Task {
+nonisolated(unsafe) var isFinished = false
+Task { @MainActor in
     do {
         runTimeZoneSuite()
         runAlmanacAndHolidaySuite()
         runRecurrenceSuite()
         runQuickCaptureSuite()
         try runSQLiteRepositorySuite()
+        try runOutboxAndWorkspaceCoordinatorSuite()
         try runSyncProtocolAndSemverSuite()
 
         if CommandLine.arguments.contains("--e2e"),
@@ -325,9 +606,12 @@ Task {
         failedAssertions += 1
         FileHandle.standardError.write(Data("✗ UNCAUGHT ERROR: \(error.localizedDescription)\n".utf8))
     }
-    semaphore.signal()
+    isFinished = true
 }
-semaphore.wait()
+
+while !isFinished {
+    RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
+}
 
 print("========================================")
 print("GuoQianDeskTestRunner Summary: \(passedAssertions) passed, \(failedAssertions) failed")

@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-/// 单机本地模式与联机增量同步模式的统一工作区状态机（桌面贴纸与菜单栏签匣共用同一实例）。
+/// 单机本地模式与联机增量同步模式的统一工作区状态机（桌面贴纸与菜单栏签匣共用同一实例，各自持有独立折笺阶段）。
 @MainActor
 public final class WorkspaceCoordinator: ObservableObject {
     // MARK: - 主题、驻留与折笺阶段枚举
@@ -39,9 +39,9 @@ public final class WorkspaceCoordinator: ObservableObject {
     }
 
     public enum CardStage: String, Equatable, Sendable {
-        case edgeRibbon // 18pt 贴边竹签呼吸感应条
-        case compact    // 336×296 紧凑桌面贴纸
-        case expanded   // 368×628 展卷全览笺
+        case edgeRibbon // 26×192 贴边竹签呼吸感应条
+        case compact    // 368×364 紧凑桌面贴纸
+        case expanded   // 404×736 展卷全览笺
     }
 
     public enum BasketFilter: Equatable, Hashable, Sendable {
@@ -53,12 +53,25 @@ public final class WorkspaceCoordinator: ObservableObject {
     public struct UndoTicket: Identifiable, Equatable, Sendable {
         public enum ActionKind: Equatable, Sendable {
             case completed(taskID: Int, prevDueAt: String?, completionRowID: Int?)
-            case softDeleted(taskIDs: [Int], deletedStamp: String)
+            case softDeleted(taskIDs: [Int], deletedStamp: String, onlineTargets: [TargetRef])
+            case foldedCompleted(dayYMD: String, previousKeys: Set<String>)
+
+            public func remapped(with idMap: [Int: Int]) -> ActionKind {
+                switch self {
+                case .completed(let tid, let prevDue, let logID):
+                    return .completed(taskID: idMap[tid] ?? tid, prevDueAt: prevDue, completionRowID: logID)
+                case .softDeleted(let tids, let stamp, let targets):
+                    let mappedIDs = tids.map { idMap[$0] ?? $0 }
+                    return .softDeleted(taskIDs: mappedIDs, deletedStamp: stamp, onlineTargets: targets)
+                case .foldedCompleted:
+                    return self
+                }
+            }
         }
 
         public let id: String
-        public let message: String
-        public let kind: ActionKind
+        public var message: String
+        public var kind: ActionKind
         public let createdAt: Date
     }
 
@@ -81,13 +94,25 @@ public final class WorkspaceCoordinator: ObservableObject {
     @Published public var pinMode: WindowPinMode {
         didSet { defaults.set(pinMode.rawValue, forKey: Keys.pinMode) }
     }
-    @Published public var cardStage: CardStage = .compact
+    @Published public var globalHotkeysEnabled: Bool {
+        didSet { defaults.set(globalHotkeysEnabled, forKey: Keys.globalHotkeysEnabled) }
+    }
+
+    /// 桌面悬浮贴纸与菜单栏弹窗各自独立持有折笺阶段，避免菜单栏切换导致桌面贴纸尺寸错位
+    @Published public var desktopStage: CardStage = .compact
+    @Published public var popoverStage: CardStage = .compact
+
+    public var cardStage: CardStage {
+        get { desktopStage }
+        set { desktopStage = newValue }
+    }
 
     @Published public var selectedDayYMD: String
     @Published public var viewingYear: Int
     @Published public var viewingMonth: Int
     @Published public var basketFilter: BasketFilter = .all
     @Published public var expandedSubtaskParentIDs: Set<Int> = []
+    @Published public var isShowingFoldedCompleted: Bool = false
 
     @Published public private(set) var todayYMD: String
     @Published public private(set) var almanac: SolarAlmanac.AlmanacSnapshot?
@@ -99,11 +124,20 @@ public final class WorkspaceCoordinator: ObservableObject {
     @Published public private(set) var monthGridDays: [String] = []
     @Published public private(set) var monthSummaries: [String: LocalTaskRepository.DaySummary] = [:]
 
+    /// 内存预计算果袋预览与当日分篮待办计数（杜绝悬停 60–120Hz 同步查 SQLite，且严守 `全部` == 分项之和）
+    @Published public private(set) var previewTasksByFruit: [FruitKind: [TaskItem]] = [:]
+    @Published public private(set) var selectedDayPendingByFruit: [FruitKind: Int] = [:]
+    @Published public private(set) var selectedDayTotalPendingCount: Int = 0
+    @Published public private(set) var foldedCompletedCountForSelectedDay: Int = 0
+    private var foldedDoneKeysForSelectedDay: Set<String> = []
+
     // 联机与存储状态
     @Published public private(set) var authSession: AuthSession?
     @Published public private(set) var standaloneDBPath: String
     @Published public private(set) var isSyncing: Bool = false
     @Published public private(set) var pendingOutboxCount: Int = 0
+    @Published public private(set) var failedOutboxCount: Int = 0
+    @Published public private(set) var failedOutboxFirstError: String?
     @Published public private(set) var lastSyncText: String = "单机本地实时落盘"
     @Published public private(set) var syncErrorBanner: String?
 
@@ -117,6 +151,7 @@ public final class WorkspaceCoordinator: ObservableObject {
     @Published public var focusDurationMinutes: Int = 25
     @Published public private(set) var focusRemainingSeconds: Int = 25 * 60
     @Published public var focusBoundTaskTitle: String?
+    @Published public var focusBoundTaskID: Int?
 
     // MARK: - 内部成员
 
@@ -136,20 +171,20 @@ public final class WorkspaceCoordinator: ObservableObject {
         static let themeStyle = "gq.desk.themeStyle"
         static let paperOpacity = "gq.desk.paperOpacity"
         static let pinMode = "gq.desk.pinMode"
+        static let globalHotkeysEnabled = "gq.desk.globalHotkeysEnabled"
     }
 
     public init(
         appSupportRoot: URL? = nil,
         defaults: UserDefaults = .standard,
-        appVersion: String = "1.0.0"
+        appVersion: String = "1.0.1"
     ) {
         self.defaults = defaults
         self.appVersion = appVersion
 
-        let baseDir = appSupportRoot ?? (
-            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-                .appendingPathComponent("GuoQianDesk", isDirectory: true)
-        )
+        let fallbackSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let baseDir = appSupportRoot ?? fallbackSupport.appendingPathComponent("GuoQianDesk", isDirectory: true)
         self.appSupportRoot = baseDir
 
         let savedTheme = defaults.string(forKey: Keys.themeStyle).flatMap(ThemeStyle.init(rawValue:)) ?? .solarPaper
@@ -161,18 +196,26 @@ public final class WorkspaceCoordinator: ObservableObject {
         let savedPin = defaults.string(forKey: Keys.pinMode).flatMap(WindowPinMode.init(rawValue:)) ?? .desktopWallpaper
         self.pinMode = savedPin
 
-        // 解析单机数据库路径（默认目录或用户自定义目录）
-        let customDir = defaults.string(forKey: Keys.customStandaloneDir)
-        let standaloneFile: URL
-        if let dir = customDir, !dir.isEmpty {
-            standaloneFile = URL(fileURLWithPath: dir, isDirectory: true).appendingPathComponent("guoqian_local.sqlite")
+        if defaults.object(forKey: Keys.globalHotkeysEnabled) == nil {
+            self.globalHotkeysEnabled = true
         } else {
-            standaloneFile = baseDir.appendingPathComponent("standalone/guoqian_local.sqlite")
+            self.globalHotkeysEnabled = defaults.bool(forKey: Keys.globalHotkeysEnabled)
         }
-        self.standaloneDBPath = standaloneFile.path
 
-        let sDB = try! SQLiteDatabase(path: standaloneFile.path)
-        self.standaloneRepo = try! LocalTaskRepository(db: sDB, seedStarterDataIfEmpty: true)
+        // 安全解析单机数据库路径（绝不使用 `try!`，遇外接盘未挂载或权限受限时自动回退默认目录）
+        let defaultStandaloneFile = baseDir.appendingPathComponent("standalone/guoqian_local.sqlite")
+        let customDir = defaults.string(forKey: Keys.customStandaloneDir)
+        let preferredFile: URL
+        if let dir = customDir, !dir.isEmpty {
+            preferredFile = URL(fileURLWithPath: dir, isDirectory: true).appendingPathComponent("guoqian_local.sqlite")
+        } else {
+            preferredFile = defaultStandaloneFile
+        }
+
+        let opened = Self.openStandaloneRepositorySafely(preferred: preferredFile, fallback: defaultStandaloneFile)
+        self.standaloneRepo = opened.repo
+        self.standaloneDBPath = opened.actualPath
+        let startupBanner = opened.warningMessage
 
         let savedSession = KeychainStore.loadSession()
         self.authSession = savedSession
@@ -187,6 +230,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             self.onlineRepo = nil
         }
         self.storageMode = initialMode
+        self.syncErrorBanner = startupBanner
 
         let tz = Self.resolveActiveTimeZone(mode: initialMode, session: savedSession)
         let nowParts = TimeZoneHelper.wallParts(of: Date(), in: tz)
@@ -201,6 +245,30 @@ public final class WorkspaceCoordinator: ObservableObject {
         if initialMode == .online {
             Task { await triggerSyncNow() }
         }
+    }
+
+    private static func openStandaloneRepositorySafely(
+        preferred: URL,
+        fallback: URL
+    ) -> (repo: LocalTaskRepository, actualPath: String, warningMessage: String?) {
+        if let db = try? SQLiteDatabase(path: preferred.path),
+           let repo = try? LocalTaskRepository(db: db, seedStarterDataIfEmpty: true) {
+            return (repo, preferred.path, nil)
+        }
+        if preferred.path != fallback.path,
+           let db = try? SQLiteDatabase(path: fallback.path),
+           let repo = try? LocalTaskRepository(db: db, seedStarterDataIfEmpty: true) {
+            return (
+                repo,
+                fallback.path,
+                "原自定义数据目录暂不可访问（可能未挂载或无权限），已安全回退至本地默认目录"
+            )
+        }
+        // 终极内存兜底，确保应用在极端磁盘故障下也绝不闪退
+        let memDB = (try? SQLiteDatabase(path: ":memory:"))
+            ?? (try? SQLiteDatabase(path: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("gq_emergency.sqlite").path))!
+        let memRepo = (try? LocalTaskRepository(db: memDB, seedStarterDataIfEmpty: true))!
+        return (memRepo, ":memory:", "本地磁盘目录只读或受限，当前以临时保护库运行，请在设置中更换数据目录")
     }
 
     public var activeTimeZone: TimeZone {
@@ -234,7 +302,39 @@ public final class WorkspaceCoordinator: ObservableObject {
         return try? LocalTaskRepository(db: db, seedStarterDataIfEmpty: false)
     }
 
-    // MARK: - 界面数据重算与筛选
+    // MARK: - 界面数据重算与筛选（单一果篮归属口径）
+
+    /// 计算任务在四果篮中的唯一归属：待办且已逾期统一归入 `.lemon`，其余按所属清单果子归属（绝不双计）
+    public func effectiveBasketFruit(for task: TaskItem, tz: TimeZone) -> FruitKind? {
+        if task.status == .pending,
+           let effYMD = TimeZoneHelper.ymd(of: task.effectiveISO, in: tz),
+           effYMD < todayYMD {
+            return .lemon
+        }
+        return task.list?.kind.fruit
+    }
+
+    private static func completedRowHideKey(for task: TaskItem) -> String {
+        "done:\(task.realTaskID):\(task.completionLogID ?? 0):\(task.completed_at ?? "")"
+    }
+
+    private func loadFoldedDoneKeys(for dayYMD: String, repo: LocalTaskRepository) -> Set<String> {
+        guard let raw = repo.getMeta("folded_done_\(dayYMD)"),
+              let data = raw.data(using: .utf8),
+              let arr = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return Set(arr)
+    }
+
+    private func saveFoldedDoneKeys(_ keys: Set<String>, for dayYMD: String, repo: LocalTaskRepository) {
+        if keys.isEmpty {
+            try? repo.setMeta("folded_done_\(dayYMD)", value: nil)
+        } else if let data = try? JSONEncoder().encode(Array(keys).sorted()),
+                  let json = String(data: data, encoding: .utf8) {
+            try? repo.setMeta("folded_done_\(dayYMD)", value: json)
+        }
+    }
 
     public func reloadAllFromActiveRepo() {
         let tz = activeTimeZone
@@ -255,7 +355,7 @@ public final class WorkspaceCoordinator: ObservableObject {
         selectedDayTasks = (try? repo.fetchTasksForDay(selectedDayYMD, todayYMD: todayYMD, in: tz)) ?? []
 
         var subMap: [Int: [TaskItem]] = [:]
-        for task in selectedDayTasks where task.subtasks.total > 0 || expandedSubtaskParentIDs.contains(task.id) {
+        for task in selectedDayTasks where !task.isSyntheticCompletionRow && (task.subtasks.total > 0 || expandedSubtaskParentIDs.contains(task.id)) {
             subMap[task.id] = (try? repo.fetchSubtasks(parentID: task.id)) ?? []
         }
         subtasksByParent = subMap
@@ -265,7 +365,31 @@ public final class WorkspaceCoordinator: ObservableObject {
             monthSummaries = map
         }
 
-        pendingOutboxCount = (try? repo.loadOutbox().count) ?? 0
+        // 预计算选中日的四果待办计数与悬停扇形探卡预览（与 `filteredTasksForDisplay` 同源同口径）
+        let pendingOnDay = selectedDayTasks.filter { $0.status == .pending }
+        selectedDayTotalPendingCount = pendingOnDay.count
+        var countsMap: [FruitKind: Int] = [:]
+        var previewsMap: [FruitKind: [TaskItem]] = [:]
+        for fk in FruitKind.allCases {
+            let matched = pendingOnDay.filter { effectiveBasketFruit(for: $0, tz: tz) == fk }
+            countsMap[fk] = matched.count
+            previewsMap[fk] = Array(matched.prefix(3))
+        }
+        selectedDayPendingByFruit = countsMap
+        previewTasksByFruit = previewsMap
+
+        // 统计选中日已被底部汇总橡皮擦收纳折叠的已完成数
+        let foldedKeys = loadFoldedDoneKeys(for: selectedDayYMD, repo: repo)
+        foldedDoneKeysForSelectedDay = foldedKeys
+        foldedCompletedCountForSelectedDay = selectedDayTasks.filter {
+            $0.status == .done && foldedKeys.contains(Self.completedRowHideKey(for: $0))
+        }.count
+
+        pendingOutboxCount = (try? repo.loadOutbox(includePermanentErrors: false).count) ?? 0
+        let permFailed = (try? repo.loadPermanentErrorOutbox()) ?? []
+        failedOutboxCount = permFailed.count
+        failedOutboxFirstError = permFailed.first?.lastError
+
         if storageMode == .standalone {
             lastSyncText = "单机本地 · 实时保存"
         }
@@ -274,42 +398,23 @@ public final class WorkspaceCoordinator: ObservableObject {
     public var filteredTasksForDisplay: [TaskItem] {
         let tz = activeTimeZone
         return selectedDayTasks.filter { task in
+            if task.status == .done && !isShowingFoldedCompleted && foldedDoneKeysForSelectedDay.contains(Self.completedRowHideKey(for: task)) {
+                return false
+            }
             switch basketFilter {
             case .all:
                 return true
             case .fruit(let fk):
-                if fk == .lemon {
-                    if task.status == .pending,
-                       let effYMD = TimeZoneHelper.ymd(of: task.effectiveISO, in: tz),
-                       effYMD < todayYMD {
-                        return true
-                    }
-                    return task.list?.kind == .lemon
-                }
-                return task.list?.kind.fruit == fk
+                return effectiveBasketFruit(for: task, tz: tz) == fk
             case .customList(let lid):
                 return task.list_id == lid
             }
         }
     }
 
-    /// 供「磨砂果袋悬停扇形探卡」读取指定果篮的前 3 条待办预览
+    /// 供「磨砂果袋悬停扇形探卡」O(1) 读取内存中预计算的待办预览（零 SQLite 同步阻塞）
     public func previewTasks(for fruit: FruitKind, limit: Int = 3) -> [TaskItem] {
-        let tz = activeTimeZone
-        let all = (try? activeRepo.fetchAllActiveTasks()) ?? []
-        return Array(
-            all.filter { t in
-                guard t.parent_id == nil, t.status == .pending else { return false }
-                if fruit == .lemon {
-                    if let effYMD = TimeZoneHelper.ymd(of: t.effectiveISO, in: tz), effYMD < todayYMD {
-                        return true
-                    }
-                    return t.list?.kind == .lemon
-                }
-                return t.list?.kind.fruit == fruit
-            }
-            .prefix(limit)
-        )
+        Array((previewTasksByFruit[fruit] ?? []).prefix(limit))
     }
 
     /// 菜单栏顶部紧凑摘要文字（如 `2/5` 或专注剩余时间 `18:42`）
@@ -327,6 +432,7 @@ public final class WorkspaceCoordinator: ObservableObject {
 
     public func selectDay(_ ymd: String) {
         selectedDayYMD = ymd
+        isShowingFoldedCompleted = false
         if let (y, m, _) = TimeZoneHelper.parseYMD(ymd) {
             if y != viewingYear || m != viewingMonth {
                 viewingYear = y
@@ -342,6 +448,7 @@ public final class WorkspaceCoordinator: ObservableObject {
         viewingYear = p.year
         viewingMonth = p.month
         selectedDayYMD = p.ymd
+        isShowingFoldedCompleted = false
         reloadAllFromActiveRepo()
     }
 
@@ -376,16 +483,27 @@ public final class WorkspaceCoordinator: ObservableObject {
         if chosenListID == nil, let df = defaultFruit {
             chosenListID = lists.first(where: { $0.kind.fruit == df })?.id
         }
-        if chosenListID == nil, case .fruit(let fk) = basketFilter, fk != .lemon {
-            chosenListID = lists.first(where: { $0.kind.fruit == fk })?.id
+        if chosenListID == nil {
+            switch basketFilter {
+            case .fruit(let fk) where fk != .lemon:
+                chosenListID = lists.first(where: { $0.kind.fruit == fk })?.id
+            case .customList(let lid):
+                chosenListID = lid
+            default:
+                break
+            }
         }
 
-        // 如果用户正在浏览非今天的某一天且输入里没带任何日期，默认计划到当前选中的那一天
+        // 如果用户正在浏览非今天的某一天且输入里没带任何日期，默认计划到当前选中的那一天（搁置桶除外）
         var planISO = parsed.planISO
-        if planISO == nil && parsed.dueISO == nil && selectedDayYMD != todayYMD,
+        if parsed.bucket != .someday && planISO == nil && parsed.dueISO == nil && selectedDayYMD != todayYMD,
            let (y, m, d) = TimeZoneHelper.parseYMD(selectedDayYMD) {
             planISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: 9, minute: 0, in: tz))
         }
+
+        let effectiveBucket: TaskBucket = (parsed.recur != nil || parsed.dueISO != nil || planISO != nil)
+            ? .active
+            : parsed.bucket
 
         let draft = TaskDraft(
             title: parsed.title,
@@ -394,7 +512,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             plan_at: planISO,
             priority: parsed.priority,
             duration_min: parsed.durationMin,
-            bucket: parsed.bucket,
+            bucket: effectiveBucket,
             recur: parsed.recur,
             tag_ids: parsed.matchedTagIds.isEmpty ? nil : parsed.matchedTagIds,
             tag_names: parsed.newTagNames.isEmpty ? nil : parsed.newTagNames
@@ -417,10 +535,13 @@ public final class WorkspaceCoordinator: ObservableObject {
         ) else { return nil }
 
         if isOnline, let tid = tempID {
+            let safeBucket: TaskBucket = (created.recur != nil || created.due_at != nil || created.plan_at != nil)
+                ? .active
+                : (draft.bucket ?? .active)
             var payload: [String: JSONValue] = [
                 "title": .string(draft.title),
                 "priority": .int(draft.priority),
-                "bucket": .string((draft.bucket ?? .active).rawValue)
+                "bucket": .string(safeBucket.rawValue)
             ]
             if let notes = draft.notes, !notes.isEmpty { payload["notes"] = .string(notes) }
             if let lid = draft.list_id, lid > 0 { payload["list_id"] = .int(lid) }
@@ -440,7 +561,10 @@ public final class WorkspaceCoordinator: ObservableObject {
                 payload["recur"] = JSONValue.encodeModel(r)
             }
             if let tIDs = draft.tag_ids, !tIDs.isEmpty {
-                payload["tag_ids"] = .array(tIDs.filter { $0 > 0 }.map { .int($0) })
+                let positiveTagIDs = tIDs.filter { $0 > 0 }
+                if !positiveTagIDs.isEmpty {
+                    payload["tag_ids"] = .array(positiveTagIDs.map { .int($0) })
+                }
             }
             if let tNames = draft.tag_names, !tNames.isEmpty {
                 payload["tag_names"] = .array(tNames.map { .string($0) })
@@ -459,16 +583,20 @@ public final class WorkspaceCoordinator: ObservableObject {
         if task.virtualOccurrence { return }
 
         if task.status == .done {
-            undoComplete(taskID: task.id, restoreDueAt: nil, completionRowID: nil)
+            undoComplete(
+                taskID: task.realTaskID,
+                restoreDueAt: task.isSyntheticCompletionRow ? task.due_at : nil,
+                completionRowID: task.completionLogID
+            )
             return
         }
 
         let tz = activeTimeZone
         let repo = activeRepo
-        guard let outcome = try? repo.completeTask(id: task.id, in: tz) else { return }
+        guard let outcome = try? repo.completeTask(id: task.realTaskID, in: tz) else { return }
 
         // 触发飞果入签抛物线动画（在途期间签尾槽位先占位，380ms 落地那一刻才点亮计数）
-        let key = "t-\(task.id)"
+        let key = "t-\(task.realTaskID)"
         arrivingKeys.insert(key)
         activeFlight = FlyingFruitEvent(
             id: UUID().uuidString,
@@ -480,7 +608,7 @@ public final class WorkspaceCoordinator: ObservableObject {
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
             message: "已点亮「\(task.title)」",
-            kind: .completed(taskID: task.id, prevDueAt: outcome.previousDueAt, completionRowID: outcome.completionRowID),
+            kind: .completed(taskID: task.realTaskID, prevDueAt: outcome.previousDueAt, completionRowID: outcome.completionRowID),
             createdAt: Date()
         ))
 
@@ -525,6 +653,7 @@ public final class WorkspaceCoordinator: ObservableObject {
         dueAt: String?? = nil,
         reminderAt: String?? = nil
     ) {
+        if task.isSyntheticCompletionRow { return }
         let repo = activeRepo
         let patch = LocalTaskRepository.TaskPatch(
             title: title,
@@ -535,10 +664,10 @@ public final class WorkspaceCoordinator: ObservableObject {
             plan_at: planAt,
             reminder_at: reminderAt
         )
-        guard let updated = try? repo.updateTask(id: task.id, patch: patch) else { return }
+        guard let updated = try? repo.updateTask(id: task.realTaskID, patch: patch) else { return }
 
         if storageMode == .online && authSession != nil {
-            // 注意：`offlineTaskPatch` 使用 `.strict()` 且不含 `notes`
+            // `offlineTaskPatch` 使用 `.strict()` 且不含 `notes`，因此 `notes` 走持久化待发手札字典经 `PATCH /tasks/:id` 同步
             var payload: [String: JSONValue] = [:]
             if let t = title { payload["title"] = .string(t) }
             if let lidOpt = listID {
@@ -556,6 +685,11 @@ public final class WorkspaceCoordinator: ObservableObject {
             }
             if !payload.isEmpty {
                 try? repo.enqueueMutation(MutationItem(op: .taskUpdate, target_id: targetRef(for: updated), payload: payload))
+            }
+            if let n = notes {
+                recordPendingOnlineNotesPatch(for: updated, notes: n, repo: repo)
+            }
+            if !payload.isEmpty || notes != nil {
                 Task { await flushOutboxAndPull() }
             }
         }
@@ -563,10 +697,11 @@ public final class WorkspaceCoordinator: ObservableObject {
     }
 
     public func rescheduleTask(_ task: TaskItem, dayOffsetFromToday: Int) {
+        if task.isSyntheticCompletionRow { return }
         let tz = activeTimeZone
         let targetYMD = TimeZoneHelper.shiftYMD(todayYMD, days: dayOffsetFromToday)
         guard let (y, m, d) = TimeZoneHelper.parseYMD(targetYMD) else { return }
-        // 保留原有时刻（无时刻则默认 09:00）
+        // 保留原有墙钟时刻（全天 `00:00` 保持 `00:00`，无时刻则默认 `09:00`）
         var hh = 9, mm = 0
         if let curISO = task.effectiveISO, let dt = TimeZoneHelper.parseISO(curISO, defaultTimeZone: tz) {
             let wp = TimeZoneHelper.wallParts(of: dt, in: tz)
@@ -582,44 +717,64 @@ public final class WorkspaceCoordinator: ObservableObject {
     }
 
     public func deleteTaskWithEraser(_ task: TaskItem) {
+        // 合成循环打卡日志行不对应独立服务端任务，点擦除等价于撤销该次打卡，绝不将合成负数 ID 发往服务端 `task.delete`
+        if task.isSyntheticCompletionRow {
+            undoComplete(taskID: task.realTaskID, restoreDueAt: task.due_at, completionRowID: task.completionLogID)
+            return
+        }
+
         let repo = activeRepo
-        guard let stamp = try? repo.softDeleteTask(id: task.id) else { return }
+        let target = targetRef(for: task)
+        guard let stamp = try? repo.softDeleteTask(id: task.realTaskID) else { return }
 
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
             message: "已抹去「\(task.title)」",
-            kind: .softDeleted(taskIDs: [task.id], deletedStamp: stamp),
+            kind: .softDeleted(taskIDs: [task.realTaskID], deletedStamp: stamp, onlineTargets: [target]),
             createdAt: Date()
         ))
 
         if storageMode == .online && authSession != nil {
-            try? repo.enqueueMutation(MutationItem(op: .taskDelete, target_id: targetRef(for: task)))
+            try? repo.enqueueMutation(MutationItem(op: .taskDelete, target_id: target))
             Task { await flushOutboxAndPull() }
         }
         reloadAllFromActiveRepo()
     }
 
+    /// 展卷态底部汇总橡皮擦：「收纳折叠选中日已完成列表」（不删库、不发 `task.delete`、完整保留竹签与月历 `✓N` 统计）
     public func sweepCompletedTodayWithEraser() {
         let repo = activeRepo
-        let tz = activeTimeZone
-        let toDelete = todayTasks.filter { $0.status == .done }
-        guard !toDelete.isEmpty,
-              let (ids, stamp) = try? repo.softDeleteCompletedToday(todayYMD: todayYMD, in: tz),
-              !ids.isEmpty else { return }
+        let prevKeys = loadFoldedDoneKeys(for: selectedDayYMD, repo: repo)
+        let visibleDone = selectedDayTasks.filter {
+            $0.status == .done && !prevKeys.contains(Self.completedRowHideKey(for: $0))
+        }
+        guard !visibleDone.isEmpty else { return }
+
+        var updatedKeys = prevKeys
+        for item in visibleDone {
+            updatedKeys.insert(Self.completedRowHideKey(for: item))
+        }
+        saveFoldedDoneKeys(updatedKeys, for: selectedDayYMD, repo: repo)
+        isShowingFoldedCompleted = false
 
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
-            message: "已擦净今日 \(ids.count) 项已完成",
-            kind: .softDeleted(taskIDs: ids, deletedStamp: stamp),
+            message: "已收纳 \(visibleDone.count) 项已完成（统计保留）",
+            kind: .foldedCompleted(dayYMD: selectedDayYMD, previousKeys: prevKeys),
             createdAt: Date()
         ))
 
-        if storageMode == .online && authSession != nil {
-            for item in toDelete {
-                try? repo.enqueueMutation(MutationItem(op: .taskDelete, target_id: targetRef(for: item)))
-            }
-            Task { await flushOutboxAndPull() }
-        }
+        reloadAllFromActiveRepo()
+    }
+
+    public func toggleShowFoldedCompleted() {
+        isShowingFoldedCompleted.toggle()
+    }
+
+    public func restoreFoldedCompletedForSelectedDay() {
+        let repo = activeRepo
+        saveFoldedDoneKeys([], for: selectedDayYMD, repo: repo)
+        isShowingFoldedCompleted = false
         reloadAllFromActiveRepo()
     }
 
@@ -629,10 +784,35 @@ public final class WorkspaceCoordinator: ObservableObject {
         switch ticket.kind {
         case .completed(let taskID, let prevDueAt, let completionRowID):
             undoComplete(taskID: taskID, restoreDueAt: prevDueAt, completionRowID: completionRowID)
-        case .softDeleted(let taskIDs, let stamp):
+
+        case .softDeleted(let taskIDs, let stamp, let onlineTargets):
             for tid in taskIDs {
                 try? repo.restoreSoftDeletedTask(id: tid, deletedStamp: stamp)
             }
+            reloadAllFromActiveRepo()
+
+            if storageMode == .online, let session = authSession {
+                var serverIDsToRestore: [Int] = []
+                for (idx, tid) in taskIDs.enumerated() {
+                    let target: TargetRef = idx < onlineTargets.count ? onlineTargets[idx] : .id(tid)
+                    let cancelledLocal = (try? repo.cancelQueuedDeleteIfPresent(for: target)) ?? false
+                    if !cancelledLocal && tid > 0 {
+                        serverIDsToRestore.append(tid)
+                    }
+                }
+                if !serverIDsToRestore.isEmpty {
+                    Task {
+                        for sid in serverIDsToRestore {
+                            _ = try? await self.apiClient.restoreTask(session: session, taskID: sid)
+                        }
+                        await self.triggerSyncNow()
+                    }
+                }
+            }
+
+        case .foldedCompleted(let dayYMD, let previousKeys):
+            saveFoldedDoneKeys(previousKeys, for: dayYMD, repo: repo)
+            isShowingFoldedCompleted = false
             reloadAllFromActiveRepo()
         }
     }
@@ -644,14 +824,20 @@ public final class WorkspaceCoordinator: ObservableObject {
     private func undoComplete(taskID: Int, restoreDueAt: String?, completionRowID: Int?) {
         let repo = activeRepo
         let existing = try? repo.fetchTask(byID: taskID)
-        _ = try? repo.uncompleteTask(id: taskID, restoreDueAt: restoreDueAt, completionRowID: completionRowID)
+        _ = try? repo.uncompleteTask(id: taskID, restoreDueAt: restoreDueAt, completionRowID: completionRowID, in: activeTimeZone)
 
-        if storageMode == .online && authSession != nil, let item = existing {
+        if storageMode == .online && authSession != nil {
+            let ref: TargetRef
             var payload: [String: JSONValue] = [:]
-            if let cAt = item.completed_at {
-                payload["completed_at"] = .string(cAt)
+            if let item = existing {
+                ref = targetRef(for: item)
+                if item.recur == nil, let cAt = item.completed_at {
+                    payload["completed_at"] = .string(cAt)
+                }
+            } else {
+                ref = .id(taskID)
             }
-            try? repo.enqueueMutation(MutationItem(op: .taskUncomplete, target_id: targetRef(for: item), payload: payload))
+            try? repo.enqueueMutation(MutationItem(op: .taskUncomplete, target_id: ref, payload: payload))
             Task { await flushOutboxAndPull() }
         }
         reloadAllFromActiveRepo()
@@ -665,15 +851,124 @@ public final class WorkspaceCoordinator: ObservableObject {
     }
 
     private func targetRef(for task: TaskItem) -> TargetRef {
-        if task.id > 0 {
-            return .id(task.id)
+        let rid = task.realTaskID
+        if rid > 0 {
+            return .id(rid)
         }
-        return .temp(task.clientTempID ?? "tmp_\(abs(task.id))")
+        return .temp(task.clientTempID ?? "tmp_\(abs(rid))")
     }
 
-    // MARK: - 拉链番茄专注封签舱
+    private func remapPromotedTaskIDs(_ negToServer: [Int: Int]) {
+        guard !negToServer.isEmpty else { return }
+        undoStack = undoStack.map { ticket in
+            var copy = ticket
+            copy.kind = ticket.kind.remapped(with: negToServer)
+            return copy
+        }
+        var nextExpanded = Set<Int>()
+        for pid in expandedSubtaskParentIDs {
+            nextExpanded.insert(negToServer[pid] ?? pid)
+        }
+        expandedSubtaskParentIDs = nextExpanded
 
-    public func toggleFocusZipper(locked: Bool, taskTitle: String? = nil) {
+        var nextArriving = Set<String>()
+        for key in arrivingKeys {
+            if key.hasPrefix("t-"), let oldID = Int(key.dropFirst(2)), let mapped = negToServer[oldID] {
+                nextArriving.insert("t-\(mapped)")
+            } else {
+                nextArriving.insert(key)
+            }
+        }
+        arrivingKeys = nextArriving
+
+        if let fID = focusBoundTaskID, let mapped = negToServer[fID] {
+            focusBoundTaskID = mapped
+        }
+    }
+
+    // MARK: - 联机待发手札备注缓冲（兼容离线编辑备注、重连后自动 PATCH）
+
+    private func loadPendingOnlineNotesPatches(repo: LocalTaskRepository) -> [String: String] {
+        guard let raw = repo.getMeta("pending_notes_patches"),
+              let data = raw.data(using: .utf8),
+              let dict = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return [:]
+        }
+        return dict
+    }
+
+    private func savePendingOnlineNotesPatches(_ dict: [String: String], repo: LocalTaskRepository) {
+        if dict.isEmpty {
+            try? repo.setMeta("pending_notes_patches", value: nil)
+        } else if let data = try? JSONEncoder().encode(dict),
+                  let json = String(data: data, encoding: .utf8) {
+            try? repo.setMeta("pending_notes_patches", value: json)
+        }
+    }
+
+    private func recordPendingOnlineNotesPatch(for task: TaskItem, notes: String, repo: LocalTaskRepository) {
+        var dict = loadPendingOnlineNotesPatches(repo: repo)
+        let key: String
+        if task.realTaskID > 0 {
+            key = "id:\(task.realTaskID)"
+        } else if let t = task.clientTempID {
+            key = "temp:\(t)"
+        } else {
+            key = "id:\(task.realTaskID)"
+        }
+        dict[key] = notes
+        savePendingOnlineNotesPatches(dict, repo: repo)
+    }
+
+    private func flushPendingOnlineNotesPatches(
+        session: AuthSession,
+        repo: LocalTaskRepository,
+        idMap: [String: Int]
+    ) async throws {
+        let dict = loadPendingOnlineNotesPatches(repo: repo)
+        guard !dict.isEmpty else { return }
+
+        var remaining: [String: String] = [:]
+        for (key, notesText) in dict {
+            var resolvedServerID: Int?
+            if key.hasPrefix("id:"), let idVal = Int(key.dropFirst(3)), idVal > 0 {
+                resolvedServerID = idVal
+            } else if key.hasPrefix("temp:") {
+                let tempKey = String(key.dropFirst(5))
+                if let mapped = idMap[tempKey] {
+                    resolvedServerID = mapped
+                }
+            }
+
+            if let sid = resolvedServerID {
+                do {
+                    _ = try await apiClient.patchTaskNotes(session: session, taskID: sid, notes: notesText)
+                } catch let apiErr as GuoQianAPIClient.APIError where apiErr.status == 404 {
+                    // 远端任务已被删除，丢弃过期备注补丁
+                } catch {
+                    remaining["id:\(sid)"] = notesText
+                    savePendingOnlineNotesPatches(remaining, repo: repo)
+                    throw error
+                }
+            } else {
+                remaining[key] = notesText
+            }
+        }
+        savePendingOnlineNotesPatches(remaining, repo: repo)
+    }
+
+    private func reapplyUnsentNotesPatchesLocally(repo: LocalTaskRepository) {
+        let dict = loadPendingOnlineNotesPatches(repo: repo)
+        for (key, notesText) in dict {
+            if key.hasPrefix("id:"), let idVal = Int(key.dropFirst(3)) {
+                _ = try? repo.updateTask(id: idVal, patch: .init(notes: notesText))
+            }
+        }
+    }
+
+    // MARK: - 拉链番茄专注封签舱（自然结束时自动同步 `focus.create`）
+
+    public func toggleFocusZipper(locked: Bool, taskTitle: String? = nil, taskID: Int? = nil) {
         isFocusLocked = locked
         focusTimer?.invalidate()
         focusTimer = nil
@@ -682,6 +977,9 @@ public final class WorkspaceCoordinator: ObservableObject {
             if let title = taskTitle {
                 focusBoundTaskTitle = title
             }
+            if let tid = taskID {
+                focusBoundTaskID = tid
+            }
             focusRemainingSeconds = max(60, focusDurationMinutes * 60)
             focusTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
                 Task { @MainActor [weak self] in
@@ -689,20 +987,45 @@ public final class WorkspaceCoordinator: ObservableObject {
                     if self.focusRemainingSeconds > 1 {
                         self.focusRemainingSeconds -= 1
                     } else {
-                        self.focusRemainingSeconds = 0
-                        self.isFocusLocked = false
-                        self.focusTimer?.invalidate()
-                        self.focusTimer = nil
-                        self.celebrationSealVisible = true
-                        try? await Task.sleep(nanoseconds: 2_200_000_000)
-                        self.celebrationSealVisible = false
+                        self.completeFocusSessionNaturally()
                     }
                 }
             }
         }
     }
 
-    // MARK: - 单机自定义存储路径与 JSON 备份
+    private func completeFocusSessionNaturally() {
+        focusRemainingSeconds = 0
+        isFocusLocked = false
+        focusTimer?.invalidate()
+        focusTimer = nil
+
+        let completedDay = TimeZoneHelper.todayKey(in: activeTimeZone)
+        let durMin = max(1, min(240, focusDurationMinutes))
+        if storageMode == .online && authSession != nil {
+            var payload: [String: JSONValue] = [
+                "duration_min": .int(durMin),
+                "completed_on": .string(completedDay)
+            ]
+            if let title = focusBoundTaskTitle, !title.isEmpty {
+                payload["task_title"] = .string(title)
+            }
+            if let tid = focusBoundTaskID, tid > 0 {
+                payload["task_id"] = .int(tid)
+            }
+            try? activeRepo.enqueueMutation(MutationItem(op: .focusCreate, payload: payload))
+            reloadAllFromActiveRepo()
+            Task { await flushOutboxAndPull() }
+        }
+
+        celebrationSealVisible = true
+        Task {
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            self.celebrationSealVisible = false
+        }
+    }
+
+    // MARK: - 单机自定义存储路径与双向兼容 JSON 备份
 
     public func switchStorageMode(_ nextMode: StorageMode) {
         if nextMode == .online && authSession == nil {
@@ -718,26 +1041,58 @@ public final class WorkspaceCoordinator: ObservableObject {
         }
     }
 
-    public func changeStandaloneDirectory(to newFolderURL: URL, copyCurrentData: Bool) throws {
+    /// 检查目标文件夹下是否已存在非空的 `guoqian_local.sqlite`（且与当前路径不同），供 UI 弹窗询问「加载现有库 / 备份后覆盖」
+    public func standaloneDatabaseExists(in folderURL: URL) -> Bool {
+        let targetDBFile = folderURL.appendingPathComponent("guoqian_local.sqlite")
+        guard targetDBFile.path != standaloneDBPath else { return false }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: targetDBFile.path),
+              let size = attrs[.size] as? UInt64,
+              size > 0 else {
+            return false
+        }
+        return true
+    }
+
+    public func changeStandaloneDirectory(
+        to newFolderURL: URL,
+        copyCurrentData: Bool,
+        backupExistingFirst: Bool = true
+    ) throws {
         try FileManager.default.createDirectory(at: newFolderURL, withIntermediateDirectories: true)
         let targetDBFile = newFolderURL.appendingPathComponent("guoqian_local.sqlite")
 
-        if copyCurrentData && targetDBFile.path != standaloneDBPath {
-            let snapshot = try standaloneRepo.exportSnapshot(timezone: TimeZone.current.identifier)
-            let newDB = try SQLiteDatabase(path: targetDBFile.path)
-            let newRepo = try LocalTaskRepository(db: newDB, seedStarterDataIfEmpty: false)
-            try newRepo.importSnapshot(snapshot)
-            standaloneRepo.db.close()
-            standaloneRepo = newRepo
-        } else if targetDBFile.path != standaloneDBPath {
-            let newDB = try SQLiteDatabase(path: targetDBFile.path)
-            let newRepo = try LocalTaskRepository(db: newDB, seedStarterDataIfEmpty: true)
-            standaloneRepo.db.close()
-            standaloneRepo = newRepo
+        if targetDBFile.path != standaloneDBPath {
+            if copyCurrentData {
+                if backupExistingFirst && FileManager.default.fileExists(atPath: targetDBFile.path) {
+                    let fmt = DateFormatter()
+                    fmt.dateFormat = "yyyyMMdd-HHmmss"
+                    let backupURL = newFolderURL.appendingPathComponent("guoqian_local.bak-\(fmt.string(from: Date())).sqlite")
+                    if let oldDB = try? SQLiteDatabase(path: targetDBFile.path) {
+                        try? oldDB.atomicCopyDatabase(to: backupURL.path)
+                        oldDB.close()
+                    } else {
+                        try? FileManager.default.copyItem(at: targetDBFile, to: backupURL)
+                    }
+                }
+                // 使用 `VACUUM INTO` 原子级完整复制全表（含 `completions`、`merged_fingerprints`、`kv_meta`）
+                try standaloneRepo.db.atomicCopyDatabase(to: targetDBFile.path)
+                let newDB = try SQLiteDatabase(path: targetDBFile.path)
+                let newRepo = try LocalTaskRepository(db: newDB, seedStarterDataIfEmpty: false)
+                standaloneRepo.db.close()
+                standaloneRepo = newRepo
+            } else {
+                let newDB = try SQLiteDatabase(path: targetDBFile.path)
+                let newRepo = try LocalTaskRepository(db: newDB, seedStarterDataIfEmpty: true)
+                standaloneRepo.db.close()
+                standaloneRepo = newRepo
+            }
         }
 
         standaloneDBPath = targetDBFile.path
         defaults.set(newFolderURL.path, forKey: Keys.customStandaloneDir)
+        if syncErrorBanner?.contains("原自定义数据目录") == true {
+            syncErrorBanner = nil
+        }
         reloadAllFromActiveRepo()
     }
 
@@ -749,10 +1104,28 @@ public final class WorkspaceCoordinator: ObservableObject {
         try data.write(to: fileURL, options: .atomic)
     }
 
-    public func importStandaloneJSON(from fileURL: URL) throws {
+    @discardableResult
+    public func importStandaloneJSON(from fileURL: URL) throws -> (taskCount: Int, completionCount: Int) {
         let data = try Data(contentsOf: fileURL)
-        let snap = try JSONDecoder().decode(StandaloneBackupSnapshot.self, from: data)
-        try standaloneRepo.importSnapshot(snap)
+        let result = try standaloneRepo.importFlexibleJSONData(data)
+        reloadAllFromActiveRepo()
+        return result
+    }
+
+    // MARK: - Outbox 永久错误恢复动作
+
+    public func retryFailedOutboxInInbox() async {
+        guard let repo = onlineRepo else { return }
+        try? repo.retryPermanentErrorsInInbox()
+        syncErrorBanner = nil
+        reloadAllFromActiveRepo()
+        await triggerSyncNow()
+    }
+
+    public func discardFailedOutbox() {
+        guard let repo = onlineRepo else { return }
+        try? repo.discardPermanentErrorOutbox()
+        syncErrorBanner = nil
         reloadAllFromActiveRepo()
     }
 
@@ -810,11 +1183,13 @@ public final class WorkspaceCoordinator: ObservableObject {
         activeFlight = nil
         celebrationSealVisible = false
         expandedSubtaskParentIDs.removeAll()
+        isShowingFoldedCompleted = false
         basketFilter = .all
         if isFocusLocked {
             toggleFocusZipper(locked: false)
         }
         focusBoundTaskTitle = nil
+        focusBoundTaskID = nil
     }
 
     public func mergeLocalDataToCloud() async throws -> CloudMergeService.MergeReport {
@@ -843,7 +1218,7 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         let usedToken = session.token
         do {
-            // 1. 先冲刷本地 Outbox 离线变更队列
+            // 1. 先冲刷本地 Outbox 离线变更队列与待发手札备注补丁
             try await drainOutbox(session: session, repo: repo)
 
             // 2. 读取 workspace/state 校验用户时区与业务版本
@@ -855,13 +1230,14 @@ public final class WorkspaceCoordinator: ObservableObject {
                 try? KeychainStore.saveSession(updatedSession)
             }
 
-            // 3. 增量拉取 /sync/pull（首次或 full_reset 时拉取完整基线）
+            // 3. 增量拉取 /sync/pull（首次或 full_reset 时拉取完整基线，绝不让循环打卡覆盖 pending 母任务）
             let savedEpoch = repo.getMeta("sync_epoch").flatMap(Int.init)
             let savedSeq = repo.getMeta("sync_seq").flatMap(Int.init)
 
             var curEpoch = savedEpoch
             var curSeq = savedSeq
             var page = 0
+            var baselineTruncated = false
             while page < 5 {
                 page += 1
                 let pull = try await apiClient.syncPull(session: session, epoch: curEpoch, sinceSeq: curSeq)
@@ -872,10 +1248,18 @@ public final class WorkspaceCoordinator: ObservableObject {
 
                 if pull.full_reset || (forceBaselineIfEmpty && savedSeq == nil) {
                     let baseline = try await apiClient.fetchBaseline(session: session)
-                    try repo.replaceRemoteBaseline(lists: baseline.lists, tags: baseline.tags, tasks: baseline.tasks)
+                    baselineTruncated = baseline.truncated
+                    try repo.replaceRemoteBaseline(
+                        lists: baseline.lists,
+                        tags: baseline.tags,
+                        tasks: baseline.tasks,
+                        todayRecurringCompletions: baseline.todayRecurringCompletions
+                    )
+                    reapplyUnsentNotesPatchesLocally(repo: repo)
                     break
                 } else {
                     try repo.applyIncrementalDelta(pull)
+                    reapplyUnsentNotesPatchesLocally(repo: repo)
                     if !pull.has_more { break }
                 }
             }
@@ -883,16 +1267,25 @@ public final class WorkspaceCoordinator: ObservableObject {
             lastKnownRemoteTaskRev = state.revisions["tasks"]
             let fmt = DateFormatter()
             fmt.dateFormat = "HH:mm:ss"
-            lastSyncText = "已同步 \(fmt.string(from: Date()))"
-            syncErrorBanner = nil
+            lastSyncText = baselineTruncated
+                ? "已同步 \(fmt.string(from: Date()))（活跃待办超 500 条已截断显示）"
+                : "已同步 \(fmt.string(from: Date()))"
+
+            let permErrors = (try? repo.loadPermanentErrorOutbox()) ?? []
+            if let firstPerm = permErrors.first {
+                syncErrorBanner = "有 \(permErrors.count) 项离线变更被服务端拒绝：\(firstPerm.lastError ?? "校验未通过")（可在设置页处理）"
+            } else {
+                syncErrorBanner = nil
+            }
         } catch let apiErr as GuoQianAPIClient.APIError {
             // 仅当发起请求时的令牌仍是当前活跃令牌时，才将 401 session_expired 当作会话失效（遵守 `AGENTS.md`）
             if apiErr.isSessionExpired && authSession?.token == usedToken {
-                syncErrorBanner = "登录会话已过期，请重新登录"
                 logoutOnlineAccount()
+                syncErrorBanner = "登录会话已过期，请重新登录"
             } else {
                 syncErrorBanner = apiErr.message
-                lastSyncText = "离线缓存运行中（待发 \(pendingOutboxCount) 项）"
+                let pending = (try? repo.loadOutbox(includePermanentErrors: false).count) ?? 0
+                lastSyncText = "离线缓存运行中（待发 \(pending) 项）"
             }
         } catch {
             syncErrorBanner = error.localizedDescription
@@ -905,31 +1298,49 @@ public final class WorkspaceCoordinator: ObservableObject {
     }
 
     private func drainOutbox(session: AuthSession, repo: LocalTaskRepository) async throws {
-        let rows = try repo.loadOutbox()
-        if rows.isEmpty { return }
-
+        let rows = try repo.loadOutbox(includePermanentErrors: false)
         var crossIDMap: [String: Int] = [:]
-        let batchSize = 50
-        var idx = 0
-        while idx < rows.count {
-            let end = min(rows.count, idx + batchSize)
-            let batchItems = rows[idx..<end].map { $0.item.rewritten(with: crossIDMap) }
-            let resp = try await apiClient.syncPush(session: session, mutations: batchItems)
-            for (k, v) in resp.id_map {
-                crossIDMap[k] = v
-            }
-            var succeeded = Set<String>()
-            var errs: [String: String] = [:]
-            for res in resp.results {
-                if res.ok || res.status == 404 {
-                    succeeded.insert(res.mutation_id)
-                } else if let e = res.error {
-                    errs[res.mutation_id] = e
+
+        if !rows.isEmpty {
+            let batchSize = 50
+            var idx = 0
+            while idx < rows.count {
+                let end = min(rows.count, idx + batchSize)
+                let batchItems = rows[idx..<end].map { $0.item.rewritten(with: crossIDMap) }
+                let itemByMutID = Dictionary(uniqueKeysWithValues: batchItems.map { ($0.mutation_id, $0) })
+                let resp = try await apiClient.syncPush(session: session, mutations: batchItems)
+                for (k, v) in resp.id_map {
+                    crossIDMap[k] = v
                 }
+
+                var succeeded = Set<String>()
+                var failures: [String: (status: Int, message: String)] = [:]
+                for res in resp.results {
+                    let origItem = itemByMutID[res.mutation_id]
+                    // 仅 `res.ok == true` 或幂等删除遇到远端已不存在（`task.delete` + `404`）可出队；
+                    // `task.create` 等遇到 404/400/409/424 绝不误删，转入永久错误隔离池供用户救回！
+                    if res.ok || (origItem?.op == .taskDelete && res.status == 404) {
+                        succeeded.insert(res.mutation_id)
+                    } else {
+                        failures[res.mutation_id] = (
+                            status: res.status,
+                            message: res.error ?? "同步失败（HTTP \(res.status)）"
+                        )
+                    }
+                }
+
+                let negToServer = try repo.completeOutboxPush(
+                    succeededMutationIDs: succeeded,
+                    idMap: resp.id_map,
+                    failuresByMutationID: failures
+                )
+                remapPromotedTaskIDs(negToServer)
+                idx = end
             }
-            try repo.completeOutboxPush(succeededMutationIDs: succeeded, idMap: resp.id_map, errorsByMutationID: errs)
-            idx = end
         }
+
+        // 冲刷待发手札备注（`PATCH /api/v1/tasks/:id`）
+        try await flushPendingOnlineNotesPatches(session: session, repo: repo, idMap: crossIDMap)
     }
 
     private func configureBackgroundSyncTimer() {
@@ -937,6 +1348,7 @@ public final class WorkspaceCoordinator: ObservableObject {
         syncTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self = self, self.storageMode == .online, let session = self.authSession else { return }
+                // 注意：`pendingOutboxCount` 仅统计 `is_permanent_error == 0` 的可重试项，永久错误已被隔离不会引发 15s 死循环重放
                 if self.pendingOutboxCount > 0 {
                     await self.triggerSyncNow()
                     return

@@ -77,33 +77,69 @@ public enum SolarAlmanac {
         return nil
     }
 
-    /// 计算月历格子短标签：优先节气名 -> 传统节日 -> 初一显示农历月名 -> 其余显示农历日名
+    private static let cacheLock = NSLock()
+    private static var subLabelCache: [String: (text: String, isSolarTermOrFestival: Bool)] = [:]
+    private static var snapshotCache: [String: AlmanacSnapshot] = [:]
+    private static let sharedChineseCalendar: Calendar = {
+        var cal = Calendar(identifier: .chinese)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        return cal
+    }()
+    private static let shanghaiTZ: TimeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+
+    /// 计算月历格子短标签：优先节气名 -> 传统节日 -> 初一显示农历月名 -> 其余显示农历日名（内置线程安全缓存，消除重绘期日历分配开销）
     public static func calendarSubLabel(for ymd: String) -> (text: String, isSolarTermOrFestival: Bool) {
-        if let term = exactTermName(for: ymd) {
-            return (term, true)
+        cacheLock.lock()
+        if let hit = subLabelCache[ymd] {
+            cacheLock.unlock()
+            return hit
         }
-        let (_, m, d, isLeap) = lunarComponents(for: ymd)
-        if !isLeap {
-            switch (m, d) {
-            case (1, 1): return ("春节", true)
-            case (1, 15): return ("元宵", true)
-            case (5, 5): return ("端午", true)
-            case (7, 7): return ("七夕", true)
-            case (8, 15): return ("中秋", true)
-            case (9, 9): return ("重阳", true)
-            case (12, 8): return ("腊八", true)
-            default: break
+        cacheLock.unlock()
+
+        let computed: (String, Bool)
+        if let term = exactTermName(for: ymd) {
+            computed = (term, true)
+        } else {
+            let (_, m, d, isLeap) = lunarComponents(for: ymd)
+            var fest: String?
+            if !isLeap {
+                switch (m, d) {
+                case (1, 1): fest = "春节"
+                case (1, 15): fest = "元宵"
+                case (5, 5): fest = "端午"
+                case (7, 7): fest = "七夕"
+                case (8, 15): fest = "中秋"
+                case (9, 9): fest = "重阳"
+                case (12, 8): fest = "腊八"
+                default: break
+                }
+            }
+            if let f = fest {
+                computed = (f, true)
+            } else if d == 1 {
+                let mName = lunarMonths[max(0, min(11, m - 1))]
+                computed = (isLeap ? "闰\(mName)" : mName, false)
+            } else {
+                let dName = lunarDays[max(0, min(29, d - 1))]
+                computed = (dName, false)
             }
         }
-        if d == 1 {
-            let mName = lunarMonths[max(0, min(11, m - 1))]
-            return (isLeap ? "闰\(mName)" : mName, false)
-        }
-        let dName = lunarDays[max(0, min(29, d - 1))]
-        return (dName, false)
+
+        cacheLock.lock()
+        if subLabelCache.count > 1000 { subLabelCache.removeAll(keepingCapacity: true) }
+        subLabelCache[ymd] = computed
+        cacheLock.unlock()
+        return computed
     }
 
     public static func compute(for ymd: String) -> AlmanacSnapshot? {
+        cacheLock.lock()
+        if let hit = snapshotCache[ymd] {
+            cacheLock.unlock()
+            return hit
+        }
+        cacheLock.unlock()
+
         guard let (year, _, _) = TimeZoneHelper.parseYMD(ymd),
               year >= 2000, year <= 2099 else { return nil }
 
@@ -139,7 +175,7 @@ public enum SolarAlmanac {
         let mStr = (isLeap ? "闰" : "") + lunarMonths[max(0, min(11, lm - 1))]
         let dStr = lunarDays[max(0, min(29, ld - 1))]
 
-        return AlmanacSnapshot(
+        let result = AlmanacSnapshot(
             currentTerm: cur.spec.name,
             isExactTermDay: cur.ymd == ymd,
             pentadOrder: pentadOrder,
@@ -149,15 +185,20 @@ public enum SolarAlmanac {
             daysToNext: max(1, TimeZoneHelper.diffDays(from: ymd, to: next.ymd)),
             lunarText: "\(mStr)\(dStr)"
         )
+
+        cacheLock.lock()
+        if snapshotCache.count > 400 { snapshotCache.removeAll(keepingCapacity: true) }
+        snapshotCache[ymd] = result
+        cacheLock.unlock()
+        return result
     }
 
     private static func lunarComponents(for ymd: String) -> (year: Int, month: Int, day: Int, isLeap: Bool) {
         guard let (y, m, d) = TimeZoneHelper.parseYMD(ymd) else { return (2026, 1, 1, false) }
-        let tz = TimeZone(identifier: "Asia/Shanghai") ?? .current
-        let noon = TimeZoneHelper.instant(year: y, month: m, day: d, hour: 12, in: tz)
-        var chineseCal = Calendar(identifier: .chinese)
-        chineseCal.timeZone = tz
-        let comps = chineseCal.dateComponents([.year, .month, .day, .isLeapMonth], from: noon)
+        let noon = TimeZoneHelper.instant(year: y, month: m, day: d, hour: 12, in: shanghaiTZ)
+        cacheLock.lock()
+        let comps = sharedChineseCalendar.dateComponents([.year, .month, .day, .isLeapMonth], from: noon)
+        cacheLock.unlock()
         return (
             comps.year ?? 1,
             comps.month ?? 1,

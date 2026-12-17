@@ -212,22 +212,21 @@ public enum TimeZoneHelper {
         return weekday0Sun(forDays: d)
     }
 
-    /// 符合 `AGENTS.md` 规矩的到期状态文案：未来统一写「N 天后到期」，绝不写「还剩 N 天」
+    /// 符合 `AGENTS.md` 与服务端全天任务（`00:00:00` 约定）的到期状态文案：
+    /// - 未来统一写「N 天后到期」，绝不写「还剩 N 天」；
+    /// - 全天无时刻任务（墙钟 `00:00:00`）隐藏午夜 `00:00`，显示「今天」或「明天到期」。
     public static func dueBadgeText(effectiveISO: String?, todayYMD: String, in tz: TimeZone) -> (text: String, overdueDays: Int)? {
-        guard let targetYMD = ymd(of: effectiveISO, in: tz) else { return nil }
+        guard let d = parseISO(effectiveISO, defaultTimeZone: tz) else { return nil }
+        let wp = wallParts(of: d, in: tz)
+        let targetYMD = wp.ymd
+        let hasExplicitClock = !(wp.hour == 0 && wp.minute == 0 && wp.second == 0)
         let delta = diffDays(from: todayYMD, to: targetYMD)
         if delta < 0 {
             return ("逾期 \(-delta) 天", -delta)
         } else if delta == 0 {
-            if let hmStr = hm(of: effectiveISO, in: tz) {
-                return (hmStr, 0)
-            }
-            return ("今天", 0)
+            return (hasExplicitClock ? wp.hm : "今天", 0)
         } else if delta == 1 {
-            if let hmStr = hm(of: effectiveISO, in: tz) {
-                return ("明天 \(hmStr)", 0)
-            }
-            return ("明天到期", 0)
+            return (hasExplicitClock ? "明天 \(wp.hm)" : "明天到期", 0)
         } else {
             return ("\(delta) 天后到期", 0)
         }

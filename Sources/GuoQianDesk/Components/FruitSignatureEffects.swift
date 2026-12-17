@@ -1,72 +1,84 @@
 import GuoQianDeskCore
 import SwiftUI
 
-/// 四果招牌物理交互小件集（1:1 对齐 `FruitBits.tsx` 与四果招牌交互规范，纯矢量零 Emoji）：
-/// 1. `FlyingFruitArcOverlay`：任务完成瞬间果子沿抛物线飞入顶部竹签签尾；
-/// 2. `BreadToastRackBadge`：面包日常任务连击吐司片架（满 7 片散开扇形并冒出双 S 热气）；
+/// 四果招牌物理交互小件集（1:1 对齐 `FruitBits.tsx`、`AGENTS.md` 与四果招牌交互规范，纯矢量零 Emoji）：
+/// 1. `FlyingFruitArcOverlay`：任务完成瞬间果子沿抛物线飞入顶部竹签签尾（支持系统「减弱动态效果」自动降级）；
+/// 2. `BreadToastRackBadge`：面包日常任务连击吐司片架（满 7 片散开扇形）；
 /// 3. `TennisRallyBadge`：网球循环任务「连打 N 回合」小球（≥10 带残影）；
-/// 4. `MiniSubtaskSkewerBadge`：糖葫芦子任务迷你竹签串进度（`◎●○ 2/3`）；
+/// 4. `MiniSubtaskSkewerBadge`：子任务迷你竹签串进度（竹签只穿果子那一段，分数接在签尖后，绝不给果子或分数垫面板色胶囊底，严守 `AGENTS.md`）；
 /// 5. `TodayClearedSealOverlay`：今日待办全部清零时落下的朱砂方篆印「今日收签」。
 public struct FlyingFruitArcOverlay: View {
     public let event: WorkspaceCoordinator.FlyingFruitEvent
     public let palette: OrchardPalette
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var t: CGFloat = 0
 
     public var body: some View {
-        GeometryReader { geo in
-            let start = CGPoint(x: 34, y: min(geo.size.height - 64, geo.size.height * 0.64))
-            let end = CGPoint(x: max(120, geo.size.width - 78), y: 58)
-            let ctrl = CGPoint(x: (start.x + end.x) * 0.45, y: max(12, min(start.y, end.y) - 62))
+        if !reduceMotion {
+            GeometryReader { geo in
+                let start = CGPoint(x: 34, y: min(geo.size.height - 64, geo.size.height * 0.64))
+                let end = CGPoint(x: max(120, geo.size.width - 78), y: 58)
+                let ctrl = CGPoint(x: (start.x + end.x) * 0.45, y: max(12, min(start.y, end.y) - 62))
 
-            // 二阶贝塞尔抛物弧线采样
-            let u = 1 - t
-            let px = u * u * start.x + 2 * u * t * ctrl.x + t * t * end.x
-            let py = u * u * start.y + 2 * u * t * ctrl.y + t * t * end.y
+                // 二阶贝塞尔抛物弧线采样
+                let u = 1 - t
+                let px = u * u * start.x + 2 * u * t * ctrl.x + t * t * end.x
+                let py = u * u * start.y + 2 * u * t * ctrl.y + t * t * end.y
 
-            Group {
-                if let fk = event.fruit {
-                    FruitEmblemCanvas(kind: fk, size: 22, mode: .flat, solo: true, palette: palette)
-                } else {
-                    PlainRingOrStampView(size: 20, isDone: true, customColorHex: event.colorHex, palette: palette)
+                Group {
+                    if let fk = event.fruit {
+                        FruitEmblemCanvas(kind: fk, size: 22, mode: .flat, solo: true, palette: palette)
+                    } else {
+                        PlainRingOrStampView(size: 20, isDone: true, customColorHex: event.colorHex, palette: palette)
+                    }
+                }
+                .scaleEffect(1.0 + 0.22 * sin(.pi * t))
+                .rotationEffect(.degrees(Double(t) * 26))
+                .shadow(color: palette.brand.opacity(0.28), radius: 6, y: 3)
+                .position(x: px, y: py)
+                .opacity(t < 0.98 ? 1 : 0)
+                .onAppear {
+                    t = 0
+                    withAnimation(.timingCurve(0.22, 0.9, 0.32, 1.0, duration: 0.39)) {
+                        t = 1
+                    }
                 }
             }
-            .scaleEffect(1.0 + 0.22 * sin(.pi * t))
-            .rotationEffect(.degrees(Double(t) * 26))
-            .shadow(color: palette.brand.opacity(0.28), radius: 6, y: 3)
-            .position(x: px, y: py)
-            .opacity(t < 0.98 ? 1 : 0)
-            .onAppear {
-                t = 0
-                withAnimation(.timingCurve(0.22, 0.9, 0.32, 1.0, duration: 0.39)) {
-                    t = 1
-                }
-            }
+            .allowsHitTesting(false)
         }
-        .allowsHitTesting(false)
     }
 }
 
 public struct MiniSubtaskSkewerBadge: View {
     public let done: Int
     public let total: Int
+    public var fruit: FruitKind = .tanghulu
     public let palette: OrchardPalette
+
+    public init(done: Int, total: Int, fruit: FruitKind = .tanghulu, palette: OrchardPalette) {
+        self.done = done
+        self.total = total
+        self.fruit = fruit
+        self.palette = palette
+    }
 
     public var body: some View {
         let count = min(total, 5)
-        HStack(spacing: 3) {
+        // 严守 `AGENTS.md`：迷你签的竹签只穿果子那一段，分数接在签尖后面，果子不透明盖在签上，不套粉色/面板色外底胶囊！
+        HStack(spacing: 3.5) {
             ZStack {
-                Rectangle()
+                Capsule()
                     .fill(palette.stickCore)
                     .frame(width: CGFloat(count) * 9.5 + 4, height: 1.8)
                 HStack(spacing: 2) {
                     ForEach(0..<count, id: \.self) { idx in
                         let isLit = idx < done
                         Circle()
-                            .fill(isLit ? palette.fruitFill(.tanghulu) : palette.card)
+                            .fill(isLit ? palette.fruitFill(fruit) : palette.fruitTone(fruit))
                             .overlay(
                                 Circle().strokeBorder(
-                                    isLit ? palette.fruitLine : palette.fruitCat(.tanghulu),
+                                    isLit ? (palette.isDark ? palette.fruitDeep(fruit) : palette.fruitLine) : palette.fruitCat(fruit),
                                     lineWidth: 1.2
                                 )
                             )
@@ -78,9 +90,7 @@ public struct MiniSubtaskSkewerBadge: View {
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                 .foregroundStyle(palette.inkSoft)
         }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 1.5)
-        .background(palette.fruitTone(.tanghulu).opacity(0.55), in: Capsule())
+        .padding(.horizontal, 2)
     }
 }
 
@@ -108,7 +118,7 @@ public struct BreadToastRackBadge: View {
                     .foregroundStyle(palette.fruitCat(.bread))
             }
         }
-        .help("连续出炉 \(streak) 天")
+        .help("连续完成 \(streak) 天")
     }
 }
 
@@ -134,12 +144,14 @@ public struct TennisRallyBadge: View {
         .padding(.horizontal, 5)
         .padding(.vertical, 1)
         .background(palette.fruitTone(.tennis).opacity(0.65), in: Capsule())
+        .help("连续完成 \(streak) 次")
     }
 }
 
 /// 今日待办全部完成时盖下的朱砂方篆印「今日收签」
 public struct TodayClearedSealOverlay: View {
     public let palette: OrchardPalette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var stamped: Bool = false
 
     public var body: some View {
@@ -162,13 +174,19 @@ public struct TodayClearedSealOverlay: View {
                 .strokeBorder(palette.brand.opacity(0.45), lineWidth: 1)
         )
         .rotationEffect(.degrees(-6))
-        .scaleEffect(stamped ? 1.0 : 1.48)
+        .scaleEffect(stamped ? 1.0 : (reduceMotion ? 1.0 : 1.48))
         .opacity(stamped ? 1.0 : 0.0)
         .shadow(color: palette.brand.opacity(0.25), radius: 10, y: 4)
         .onAppear {
             HapticsEngine.stamp()
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.62)) {
-                stamped = true
+            if reduceMotion {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    stamped = true
+                }
+            } else {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.62)) {
+                    stamped = true
+                }
             }
         }
     }

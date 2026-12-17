@@ -2,11 +2,12 @@ import GuoQianDeskCore
 import SwiftUI
 
 /// 小红书 `@Z设计师` 灵感组件 01：「抹去」朱砂软胶橡皮擦掉屑擦除胶囊。
-/// - 向右拖动带 3D 倒角高光的软胶橡皮块（或双击一键自动擦过），橡皮前缘实时擦掉黑色墨字；
-/// - 擦除路径动态剥落微小橡皮屑粒子，受重力与纸面摩擦散落消散；
-/// - 擦到底触发触控板段落震动并执行软删回调（配合底部弹簧小笺可随时摘回）。
+/// - 向右拖动带 3D 倒角高光的软胶橡皮块（或单击/双击橡皮滑块一键自动擦过），橡皮前缘实时擦掉黑色墨字；
+/// - 擦除路径动态剥落微小橡皮屑粒子（系统开启「减弱动态效果」时自动省略粒子循环）；
+/// - 完整支持键盘与 VoiceOver 读屏无障碍动作触发。
 public struct EraserDeletePill: View {
     public var label: String
+    public var doneLabel: String
     public let palette: OrchardPalette
     public var height: CGFloat = 34
     public var onErased: () -> Void
@@ -22,18 +23,21 @@ public struct EraserDeletePill: View {
         public var life: Double
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var dragProgress: CGFloat = 0
     @ViewState private var isCommitted: Bool = false
     @ViewState private var crumbs: [CrumbParticle] = []
     @ViewState private var lastTickStep: Int = 0
 
     public init(
-        label: String = "滑动橡皮擦 · 抹净今日已完成",
+        label: String = "滑动橡皮擦 · 收纳本页已完成",
+        doneLabel: String = "已收纳折叠",
         palette: OrchardPalette,
         height: CGFloat = 34,
         onErased: @escaping () -> Void
     ) {
         self.label = label
+        self.doneLabel = doneLabel
         self.palette = palette
         self.height = height
         self.onErased = onErased
@@ -56,7 +60,7 @@ public struct EraserDeletePill: View {
                             .strokeBorder(palette.lineStrong.opacity(0.8), lineWidth: 1)
                     )
 
-                // 2. 待被擦除的墨字（橡皮擦滑过之处通过前缘遮罩实时被抹白）
+                // 2. 待被擦除的墨字
                 if !isCommitted {
                     Text(label)
                         .font(.system(size: 11.5, weight: .medium))
@@ -75,7 +79,7 @@ public struct EraserDeletePill: View {
                     HStack(spacing: 5) {
                         Image(systemName: "sparkles")
                             .font(.system(size: 11, weight: .semibold))
-                        Text("已擦净归档")
+                        Text(doneLabel)
                             .font(.system(size: 11.5, weight: .semibold))
                     }
                     .foregroundStyle(palette.brand)
@@ -83,8 +87,8 @@ public struct EraserDeletePill: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 }
 
-                // 3. 散落的软胶橡皮屑微粒子层（仅在产生碎屑时挂载）
-                if !crumbs.isEmpty {
+                // 3. 散落的软胶橡皮屑微粒子层
+                if !crumbs.isEmpty && !reduceMotion {
                     Canvas { ctx, _ in
                         let pink = Color(hex: "#E88B84")
                         let deepPink = Color(hex: "#C96A63")
@@ -103,7 +107,7 @@ public struct EraserDeletePill: View {
                     .allowsHitTesting(false)
                 }
 
-                // 4. 3D 倒角软胶橡皮块（刻小字「抹去」，双击也可直接自动擦过）
+                // 4. 3D 倒角软胶橡皮块（支持拖动与点击一键自动擦过）
                 if !isCommitted {
                     EraserBlockKnob(width: knobWidth, height: height - 8)
                         .offset(x: currentX, y: 0)
@@ -111,7 +115,7 @@ public struct EraserDeletePill: View {
                             DragGesture(minimumDistance: 2)
                                 .onChanged { value in
                                     let p = min(1, max(0, value.translation.width / travel))
-                                    if p > dragProgress + 0.025 {
+                                    if !reduceMotion && p > dragProgress + 0.025 {
                                         spawnCrumbs(atX: currentX + knobWidth * 0.8, midY: height * 0.56)
                                     }
                                     dragProgress = p
@@ -122,26 +126,33 @@ public struct EraserDeletePill: View {
                                     }
                                 }
                                 .onEnded { _ in
-                                    if dragProgress >= 0.80 {
+                                    if dragProgress >= 0.78 {
                                         commitErase(travel: travel)
                                     } else {
-                                        withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                                        withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78)) {
                                             dragProgress = 0
                                         }
                                     }
                                 }
                         )
-                        .onTapGesture(count: 2) {
+                        .onTapGesture {
                             autoPlayErase(travel: travel)
                         }
-                        .help("向右拖动橡皮擦抹去（或双击滑块一键自动擦净）")
+                        .help("向右拖动橡皮擦（或点击滑块一键擦过）")
                 }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                autoPlayErase(travel: travel)
             }
         }
         .frame(height: height)
     }
 
     private func spawnCrumbs(atX x: CGFloat, midY: CGFloat) {
+        guard !reduceMotion else { return }
         let added = (0..<3).map { _ in
             CrumbParticle(
                 x: x + CGFloat.random(in: -5...4),
@@ -178,29 +189,33 @@ public struct EraserDeletePill: View {
 
     private func autoPlayErase(travel: CGFloat) {
         guard !isCommitted else { return }
+        if reduceMotion {
+            commitErase(travel: travel)
+            return
+        }
         Task { @MainActor in
-            for step in 1...8 {
-                dragProgress = CGFloat(step) / 8.0
+            for step in 1...7 {
+                dragProgress = CGFloat(step) / 7.0
                 spawnCrumbs(atX: 4 + dragProgress * travel + knobWidth * 0.6, midY: height * 0.55)
                 if step.isMultiple(of: 2) { HapticsEngine.tick() }
-                try? await Task.sleep(nanoseconds: 34_000_000)
+                try? await Task.sleep(nanoseconds: 32_000_000)
             }
             commitErase(travel: travel)
         }
     }
 
     private func commitErase(travel: CGFloat) {
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.82)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.82)) {
             dragProgress = 1.0
             isCommitted = true
         }
         HapticsEngine.snap()
         spawnCrumbs(atX: 4 + travel, midY: height * 0.55)
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 340_000_000)
+            try? await Task.sleep(nanoseconds: reduceMotion ? 120_000_000 : 320_000_000)
             onErased()
-            try? await Task.sleep(nanoseconds: 380_000_000)
-            withAnimation(.easeOut(duration: 0.2)) {
+            try? await Task.sleep(nanoseconds: 320_000_000)
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                 isCommitted = false
                 dragProgress = 0
                 crumbs.removeAll()
@@ -215,12 +230,10 @@ private struct EraserBlockKnob: View {
 
     var body: some View {
         ZStack {
-            // 底部橡皮厚度暗面
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(Color(hex: "#B95850"))
                 .offset(y: 1.8)
 
-            // 顶层柔粉朱砂橡皮主面（斜切双色纸套感）
             HStack(spacing: 0) {
                 UnevenRoundedRectangle(
                     topLeadingRadius: 7,

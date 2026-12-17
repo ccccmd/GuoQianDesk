@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import GuoQianDeskCore
 import SwiftUI
 
@@ -10,6 +11,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
     private var quickCapturePanel: SpotlightQuickCapturePanel!
     private var menuBarController: MenuBarController!
     private var hotkeyManager: GlobalHotkeyManager!
+    private var cancellables = Set<AnyCancellable>()
 
     public static func main() {
         let app = NSApplication.shared
@@ -21,10 +23,13 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        // 挂载标准隐藏式主菜单，确保 `.accessory` 模式下全局输入框 `⌘C / ⌘V / ⌘X / ⌘A / ⌘Z` 沿 Responder Chain 正常派发
+        installStandardMainMenu()
+
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.1"
         let args = CommandLine.arguments
 
-        // 支持构建验收自动化快照模式：`--render-preview <compact.png> <expanded.png>`
+        // 支持构建验收自动化快照模式：`--render-preview <compact.png> <expanded.png> [dark.png]`
         if let idx = args.firstIndex(of: "--render-preview"), idx + 2 < args.count {
             let compactOut = args[idx + 1]
             let expandedOut = args[idx + 2]
@@ -41,6 +46,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
             quickCapturePanel: quickCapturePanel
         )
         hotkeyManager = GlobalHotkeyManager(
+            initiallyEnabled: store.globalHotkeysEnabled,
             onToggleSticker: { [weak self] in
                 self?.stickerPanel.toggleVisibility()
             },
@@ -49,20 +55,61 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
             }
         )
 
+        store.$globalHotkeysEnabled
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] enabled in
+                self?.hotkeyManager.setEnabled(enabled)
+            }
+            .store(in: &cancellables)
+
         if store.pinMode != .menuBarOnly {
             stickerPanel.orderFrontRegardless()
         }
     }
 
+    private func installStandardMainMenu() {
+        let mainMenu = NSMenu()
+
+        // 1. 应用菜单（⌘Q 退出）
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu(title: "果签桌面端")
+        appMenu.addItem(
+            withTitle: "退出果签桌面端",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        appMenuItem.submenu = appMenu
+
+        // 2. 标准编辑菜单（恢复 NSTextView Field Editor 剪贴板与撤销快捷键）
+        let editMenuItem = NSMenuItem()
+        mainMenu.addItem(editMenuItem)
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "重做", action: Selector(("redo:")), keyEquivalent: "z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+
+        NSApp.mainMenu = mainMenu
+    }
+
     private func renderPreviewSnapshotsAndExit(compactPath: String, expandedPath: String, version: String) {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("gq-preview-\(UUID().uuidString)")
+        let previewDefaults = UserDefaults(suiteName: "com.ccccmd.guoqiandesk.preview.\(UUID().uuidString)") ?? .standard
         let previewStore = WorkspaceCoordinator(
             appSupportRoot: tempDir,
-            defaults: UserDefaults(suiteName: "com.ccccmd.guoqiandesk.preview") ?? .standard,
+            defaults: previewDefaults,
             appVersion: version
         )
         previewStore.themeStyle = .solarPaper
-        // 点亮其中一项以展示竹签亮果与橡皮擦抹净条
+        // 点亮其中一项以展示竹签亮果与橡皮擦收纳条
         if let breadTask = previewStore.todayTasks.first(where: { $0.fruitKind == .bread }) {
             previewStore.toggleComplete(breadTask)
             previewStore.dismissUndo(previewStore.undoStack.first?.id ?? "")
@@ -70,7 +117,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
         RunLoop.current.run(until: Date().addingTimeInterval(0.48))
 
         // 1. 紧凑贴纸渲染
-        previewStore.cardStage = .compact
+        previewStore.desktopStage = .compact
         let compactSize = FloatingStickerPanel.size(for: .compact)
         saveViewPNG(
             StickerRootView(store: previewStore).frame(width: compactSize.width, height: compactSize.height),
@@ -79,8 +126,8 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
             to: compactPath
         )
 
-        // 2. 展卷全览笺渲染（含拉链专注舱、6×7 节气月历、四果磨砂果袋、任务流与橡皮擦抹净条）
-        previewStore.cardStage = .expanded
+        // 2. 展卷全览笺渲染（含拉链专注舱、6×7 节气月历、四果磨砂果袋、任务流与橡皮擦收纳条）
+        previewStore.desktopStage = .expanded
         previewStore.toggleFocusZipper(locked: true)
         let expandedSize = FloatingStickerPanel.size(for: .expanded)
         saveViewPNG(

@@ -3,10 +3,18 @@ import Combine
 import GuoQianDeskCore
 import SwiftUI
 
+/// 窗口交互抬升与模态文件选择器协调通知（确保壁纸层贴纸在输入中文或弹出二级面板时不丢焦点、菜单栏弹窗在选目录时不意外收起）。
+public extension Notification.Name {
+    static let gqBeginInteractiveElevation = Notification.Name("com.ccccmd.guoqiandesk.beginElevation")
+    static let gqEndInteractiveElevation = Notification.Name("com.ccccmd.guoqiandesk.endElevation")
+    static let gqBeginModalFilePanel = Notification.Name("com.ccccmd.guoqiandesk.beginModalFilePanel")
+    static let gqEndModalFilePanel = Notification.Name("com.ccccmd.guoqiandesk.endModalFilePanel")
+}
+
 /// 无边框透明圆角桌面贴纸 `NSPanel`：
 /// - 支持「钉在桌面壁纸层（`kCGDesktopIconWindowLevel + 1`，写代码看文档零遮挡）」与「全局悬浮置顶（`.floating`）」；
-/// - 支持拖拽靠近屏幕左/右缘 `42pt` 自动磁吸贴边，并平滑变形为 `26pt` 宽竹签呼吸感应条；
-/// - 附带全局快捷键呼出的屏幕中央独立「一句话速记胶囊窗」。
+/// - 输入框获焦或打开编辑抽屉/设置面板时自动激活应用并临时抬升至 `.floating`，确保中文输入法候选窗与弹层稳定响应；
+/// - 支持拖拽靠近屏幕左/右缘自动磁吸记录停靠边，拖至屏幕中部自动归位 `.none`，兼容 13 寸矮屏高度自适应钳制。
 @MainActor
 public final class FloatingStickerPanel: NSPanel {
     public enum DockSide {
@@ -19,6 +27,11 @@ public final class FloatingStickerPanel: NSPanel {
     private var cancellables = Set<AnyCancellable>()
     private var dockedSide: DockSide = .right
     private var isAnimatingFrame: Bool = false
+    private var interactiveElevationDepth: Int = 0
+    private var isTextEditingElevated: Bool = false
+    private nonisolated(unsafe) var didMoveObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var beginElevObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var endElevObserver: NSObjectProtocol?
 
     public static func size(for stage: WorkspaceCoordinator.CardStage) -> NSSize {
         switch stage {
@@ -33,8 +46,12 @@ public final class FloatingStickerPanel: NSPanel {
 
     public init(store: WorkspaceCoordinator) {
         self.store = store
-        let initialSize = Self.size(for: store.cardStage)
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let rawSize = Self.size(for: store.desktopStage)
+        let initialSize = NSSize(
+            width: rawSize.width,
+            height: min(rawSize.height, max(240, screenFrame.height - 20))
+        )
         let initialOrigin = NSPoint(
             x: screenFrame.maxX - initialSize.width - 22,
             y: screenFrame.maxY - initialSize.height - 24
@@ -78,7 +95,16 @@ public final class FloatingStickerPanel: NSPanel {
             }
             .store(in: &cancellables)
 
-        NotificationCenter.default.addObserver(
+        store.$desktopStage
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] stage in
+                self?.morphWindowFrame(to: stage)
+            }
+            .store(in: &cancellables)
+
+        didMoveObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didMoveNotification,
             object: self,
             queue: .main
@@ -87,16 +113,91 @@ public final class FloatingStickerPanel: NSPanel {
                 self?.checkMagneticEdgeSnapAfterDrag()
             }
         }
+
+        beginElevObserver = NotificationCenter.default.addObserver(
+            forName: .gqBeginInteractiveElevation,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.pushInteractiveElevation()
+            }
+        }
+
+        endElevObserver = NotificationCenter.default.addObserver(
+            forName: .gqEndInteractiveElevation,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.popInteractiveElevation()
+            }
+        }
+    }
+
+    deinit {
+        if let obs = didMoveObserver { NotificationCenter.default.removeObserver(obs) }
+        if let obs = beginElevObserver { NotificationCenter.default.removeObserver(obs) }
+        if let obs = endElevObserver { NotificationCenter.default.removeObserver(obs) }
     }
 
     public override var canBecomeKey: Bool { true }
     public override var canBecomeMain: Bool { false }
 
+    /// 当贴纸内任意 `TextField` / `SecureField` / `TextEditor` 进入输入焦点时，自动激活应用并临时抬升窗口层级，保障中文输入法候选框与快捷键正常
+    public override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let ok = super.makeFirstResponder(responder)
+        if ok {
+            let isEditingText = (responder is NSTextView) || (responder is NSTextField)
+            if isEditingText {
+                if !isTextEditingElevated {
+                    isTextEditingElevated = true
+                    refreshEffectiveWindowLevel(activateIfNeeded: true)
+                }
+            } else if isTextEditingElevated {
+                isTextEditingElevated = false
+                refreshEffectiveWindowLevel(activateIfNeeded: false)
+            }
+        }
+        return ok
+    }
+
+    public override func resignKey() {
+        super.resignKey()
+        if isTextEditingElevated {
+            isTextEditingElevated = false
+            refreshEffectiveWindowLevel(activateIfNeeded: false)
+        }
+    }
+
+    private func pushInteractiveElevation() {
+        interactiveElevationDepth += 1
+        refreshEffectiveWindowLevel(activateIfNeeded: isVisible)
+    }
+
+    private func popInteractiveElevation() {
+        interactiveElevationDepth = max(0, interactiveElevationDepth - 1)
+        refreshEffectiveWindowLevel(activateIfNeeded: false)
+    }
+
+    private func refreshEffectiveWindowLevel(activateIfNeeded: Bool) {
+        guard store.pinMode != .menuBarOnly else { return }
+        if store.pinMode == .floatingTop || interactiveElevationDepth > 0 || isTextEditingElevated {
+            self.level = .floating
+            if activateIfNeeded && isVisible {
+                NSApp.activate(ignoringOtherApps: true)
+                makeKeyAndOrderFront(nil)
+            }
+        } else {
+            let desktopLevel = Int(CGWindowLevelForKey(.desktopIconWindow)) + 1
+            self.level = NSWindow.Level(rawValue: desktopLevel)
+        }
+    }
+
     public func applyPinMode(_ mode: WorkspaceCoordinator.WindowPinMode) {
         switch mode {
         case .desktopWallpaper:
-            let desktopLevel = Int(CGWindowLevelForKey(.desktopIconWindow)) + 1
-            self.level = NSWindow.Level(rawValue: desktopLevel)
+            refreshEffectiveWindowLevel(activateIfNeeded: false)
             if !isVisible { orderFrontRegardless() }
         case .floatingTop:
             self.level = .floating
@@ -113,6 +214,7 @@ public final class FloatingStickerPanel: NSPanel {
             if store.pinMode == .menuBarOnly {
                 store.pinMode = .floatingTop
             }
+            NSApp.activate(ignoringOtherApps: true)
             makeKeyAndOrderFront(nil)
         }
     }
@@ -120,8 +222,16 @@ public final class FloatingStickerPanel: NSPanel {
     public func morphWindowFrame(to stage: WorkspaceCoordinator.CardStage) {
         guard let screen = self.screen ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
-        let targetSize = Self.size(for: stage)
+        let rawSize = Self.size(for: stage)
+        // 对 13 寸等矮屏幕自动钳制高度，避免底部沉入 Dock 之下被截断
+        let targetSize = NSSize(
+            width: rawSize.width,
+            height: min(rawSize.height, max(192, visible.height - 20))
+        )
         let oldFrame = self.frame
+        if abs(oldFrame.width - targetSize.width) < 1 && abs(oldFrame.height - targetSize.height) < 1 && stage != .edgeRibbon {
+            return
+        }
 
         var newX: CGFloat
         var newY = oldFrame.maxY - targetSize.height
@@ -137,12 +247,13 @@ public final class FloatingStickerPanel: NSPanel {
             }
             newY = min(visible.maxY - targetSize.height - 20, max(visible.minY + 40, oldFrame.maxY - targetSize.height))
         } else {
-            if dockedSide == .left || abs(oldFrame.minX - visible.minX) < 40 {
+            if dockedSide == .left {
                 newX = visible.minX + 16
-            } else if dockedSide == .right || abs(visible.maxX - oldFrame.maxX) < 40 {
+            } else if dockedSide == .right {
                 newX = visible.maxX - targetSize.width - 18
             } else {
-                newX = oldFrame.maxX - targetSize.width
+                // 自由停放在屏幕中间时，以卡片中心/上沿锚定原地展开或收拢
+                newX = oldFrame.midX - targetSize.width / 2
             }
             newX = min(visible.maxX - targetSize.width - 10, max(visible.minX + 10, newX))
             newY = min(visible.maxY - targetSize.height - 10, max(visible.minY + 12, newY))
@@ -168,19 +279,21 @@ public final class FloatingStickerPanel: NSPanel {
     }
 
     private func checkMagneticEdgeSnapAfterDrag() {
-        guard !isAnimatingFrame, store.cardStage != .edgeRibbon,
+        guard !isAnimatingFrame, store.desktopStage != .edgeRibbon,
               let screen = self.screen ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
-        let snapThreshold: CGFloat = 22
-        if frame.minX - visible.minX < snapThreshold && frame.minX > visible.minX + 2 {
+        let snapThreshold: CGFloat = 28
+        if frame.minX - visible.minX <= snapThreshold {
             dockedSide = .left
-        } else if visible.maxX - frame.maxX < snapThreshold && frame.maxX < visible.maxX - 2 {
+        } else if visible.maxX - frame.maxX <= snapThreshold {
             dockedSide = .right
+        } else {
+            dockedSide = .none
         }
     }
 }
 
-/// 全局快捷键呼出的屏幕中央独立「一句话灵动速记胶囊窗」（记完回车自动隐去，不打断当前全屏编码心流）。
+/// 全局快捷键（`⌃⌥K`）呼出的当前鼠标所在屏幕中央独立「一句话灵动速记胶囊窗」（记完回车或按 `Esc` 立即隐去）。
 @MainActor
 public final class SpotlightQuickCapturePanel: NSPanel {
     private let store: WorkspaceCoordinator
@@ -188,7 +301,7 @@ public final class SpotlightQuickCapturePanel: NSPanel {
     public init(store: WorkspaceCoordinator) {
         self.store = store
         let size = NSSize(width: 440, height: 84)
-        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let screen = Self.activeCursorScreenVisibleFrame()
         let origin = NSPoint(
             x: screen.midX - size.width / 2,
             y: screen.minY + screen.height * 0.64
@@ -211,15 +324,35 @@ public final class SpotlightQuickCapturePanel: NSPanel {
 
     public override var canBecomeKey: Bool { true }
 
+    /// 支持按 `Esc`（`cancelOperation:`）随时收起速记弹窗
+    public override func cancelOperation(_ sender: Any?) {
+        orderOut(nil)
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { // Escape
+            orderOut(nil)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    private static func activeCursorScreenVisibleFrame() -> NSRect {
+        let mouseLoc = NSEvent.mouseLocation
+        if let hit = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) }) {
+            return hit.visibleFrame
+        }
+        return NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+
     public func togglePopup() {
         if isVisible {
             orderOut(nil)
         } else {
             rebuildContent()
-            if let screen = NSScreen.main?.visibleFrame {
-                let origin = NSPoint(x: screen.midX - frame.width / 2, y: screen.minY + screen.height * 0.64)
-                setFrameOrigin(origin)
-            }
+            let screen = Self.activeCursorScreenVisibleFrame()
+            let origin = NSPoint(x: screen.midX - frame.width / 2, y: screen.minY + screen.height * 0.64)
+            setFrameOrigin(origin)
             NSApp.activate(ignoringOtherApps: true)
             makeKeyAndOrderFront(nil)
         }
@@ -248,6 +381,9 @@ public final class SpotlightQuickCapturePanel: NSPanel {
             .padding(.vertical, 10)
         }
         .frame(width: 440, height: 84)
+        .onExitCommand { [weak self] in
+            self?.orderOut(nil)
+        }
 
         self.contentView = NSHostingView(rootView: view)
     }

@@ -15,9 +15,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "==> [1/4] Building GuoQianDesk v${VERSION} (Release)..."
-swift build -c release --product GuoQianDesk
-BIN_DIR="$(swift build -c release --show-bin-path)"
+echo "==> [1/4] Building GuoQianDesk v${VERSION} (Release arm64)..."
+swift build -c release --arch arm64 --product GuoQianDesk
+BIN_DIR="$(swift build -c release --arch arm64 --show-bin-path)"
 
 APP_DIR="$ROOT_DIR/dist/GuoQianDesk.app"
 ZIP_PATH="$ROOT_DIR/dist/GuoQianDesk-macOS-arm64.zip"
@@ -189,6 +189,11 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+    </dict>
 </dict>
 </plist>
 EOF

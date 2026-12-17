@@ -3,8 +3,7 @@ import SQLite3
 
 private let SQLITE_TRANSIENT_DESTRUCTOR = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-/// 基于系统内置 `libsqlite3` 的轻量线程安全数据库引擎（WAL 模式、外键约束、版本化 Schema 迁移）。
-/// 同时服务于「单机本地存储库」与「联机账号本地离线缓存 + Outbox 队列库」。
+/// 基于系统内置 `libsqlite3` 的轻量线程安全数据库引擎（WAL 模式、外键约束、版本化增量 Schema 迁移）。
 public final class SQLiteDatabase: @unchecked Sendable {
     public enum DBError: LocalizedError {
         case openFailed(String)
@@ -88,6 +87,26 @@ public final class SQLiteDatabase: @unchecked Sendable {
         }
     }
 
+    /// 原子导出完整 SQLite 库副本（保留全部任务、清单、标签、完成日志、合并指纹与键值配置，零数据丢失）
+    public func atomicCopyDatabase(to targetPath: String) throws {
+        try performSync { conn in
+            try Self.execRaw(conn, sql: "PRAGMA wal_checkpoint(TRUNCATE);")
+            let fm = FileManager.default
+            let dir = (targetPath as NSString).deletingLastPathComponent
+            if !dir.isEmpty {
+                try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            }
+            if fm.fileExists(atPath: targetPath) {
+                try fm.removeItem(atPath: targetPath)
+            }
+            try? fm.removeItem(atPath: targetPath + "-wal")
+            try? fm.removeItem(atPath: targetPath + "-shm")
+
+            let escaped = targetPath.replacingOccurrences(of: "'", with: "''")
+            try Self.execRaw(conn, sql: "VACUUM INTO '\(escaped)';")
+        }
+    }
+
     public static func execRaw(_ conn: OpaquePointer, sql: String) throws {
         var errMsg: UnsafeMutablePointer<CChar>?
         let rc = sqlite3_exec(conn, sql, nil, nil, &errMsg)
@@ -106,6 +125,15 @@ public final class SQLiteDatabase: @unchecked Sendable {
             throw DBError.prepareFailed("SQL 预编译失败：\(msg) [\(sql)]")
         }
         return s
+    }
+
+    /// 统一校验写语句返回码 `SQLITE_DONE`，任何磁盘满 / 只读 / 外键约束错误均立即抛错触发事务回滚
+    public static func stepDone(_ stmt: OpaquePointer, _ conn: OpaquePointer, context: String = "写入") throws {
+        let rc = sqlite3_step(stmt)
+        guard rc == SQLITE_DONE else {
+            let msg = String(cString: sqlite3_errmsg(conn))
+            throw DBError.stepFailed("SQL \(context)失败（rc=\(rc)）：\(msg)")
+        }
     }
 
     public static func bindText(_ stmt: OpaquePointer, index: Int32, _ value: String?) {
@@ -148,7 +176,32 @@ public final class SQLiteDatabase: @unchecked Sendable {
         return sqlite3_column_double(stmt, col)
     }
 
-    // MARK: - 版本化 Schema 迁移
+    // MARK: - 版本化 Schema 迁移（兼容 v1.0.0 老库平滑升级至 v2）
+
+    private static func hasColumn(_ conn: OpaquePointer, table: String, column: String) -> Bool {
+        guard let stmt = try? prepare(conn, sql: "PRAGMA table_info(\(table));") else { return false }
+        defer { sqlite3_finalize(stmt) }
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if colString(stmt, 1) == column { return true }
+        }
+        return false
+    }
+
+    private static func currentVersion(_ conn: OpaquePointer) -> Int {
+        guard let stmt = try? prepare(conn, sql: "SELECT COALESCE(MAX(version), 0) FROM schema_migrations;") else {
+            return 0
+        }
+        defer { sqlite3_finalize(stmt) }
+        return sqlite3_step(stmt) == SQLITE_ROW ? (colInt(stmt, 0) ?? 0) : 0
+    }
+
+    private static func recordVersion(_ conn: OpaquePointer, version: Int) throws {
+        let stmt = try prepare(conn, sql: "INSERT OR REPLACE INTO schema_migrations (version, applied_at) VALUES (?, ?);")
+        defer { sqlite3_finalize(stmt) }
+        bindInt(stmt, index: 1, version)
+        bindText(stmt, index: 2, TimeZoneHelper.formatISO(Date()))
+        try stepDone(stmt, conn, context: "记录迁移版本 v\(version)")
+    }
 
     private static func migrate(_ conn: OpaquePointer) throws {
         try execRaw(conn, sql: """
@@ -182,7 +235,7 @@ public final class SQLiteDatabase: @unchecked Sendable {
                 id INTEGER PRIMARY KEY,
                 client_temp_id TEXT,
                 list_id INTEGER REFERENCES lists(id) ON DELETE SET NULL,
-                parent_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+                parent_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE ON UPDATE CASCADE,
                 prev_id INTEGER,
                 title TEXT NOT NULL,
                 notes TEXT NOT NULL DEFAULT '',
@@ -207,8 +260,8 @@ public final class SQLiteDatabase: @unchecked Sendable {
             CREATE INDEX IF NOT EXISTS idx_tasks_list ON tasks(list_id, deleted_at);
 
             CREATE TABLE IF NOT EXISTS task_tags (
-                task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-                tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE ON UPDATE CASCADE,
+                tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE ON UPDATE CASCADE,
                 PRIMARY KEY (task_id, tag_id)
             );
 
@@ -217,10 +270,12 @@ public final class SQLiteDatabase: @unchecked Sendable {
                 task_id INTEGER NOT NULL,
                 task_title TEXT NOT NULL,
                 list_kind TEXT NOT NULL DEFAULT 'none',
-                completed_at TEXT NOT NULL
+                completed_at TEXT NOT NULL,
+                previous_due_at TEXT
             );
 
             CREATE INDEX IF NOT EXISTS idx_completions_at ON completions(completed_at);
+            CREATE INDEX IF NOT EXISTS idx_completions_task ON completions(task_id);
 
             CREATE TABLE IF NOT EXISTS outbox_mutations (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -230,13 +285,54 @@ public final class SQLiteDatabase: @unchecked Sendable {
                 target_ref_json TEXT,
                 payload_json TEXT,
                 created_at REAL NOT NULL,
-                last_error TEXT
+                last_error TEXT,
+                is_permanent_error INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS merged_fingerprints (
                 fingerprint TEXT PRIMARY KEY,
-                merged_at TEXT NOT NULL
+                merged_at TEXT NOT NULL,
+                remote_entity_id INTEGER
             );
         """)
+
+        let ver = currentVersion(conn)
+        if ver < 2 {
+            // 为 v1.0.0 老库补齐新增列并升级 `task_tags` 为 `ON UPDATE CASCADE`
+            if !hasColumn(conn, table: "completions", column: "previous_due_at") {
+                try execRaw(conn, sql: "ALTER TABLE completions ADD COLUMN previous_due_at TEXT;")
+            }
+            if !hasColumn(conn, table: "outbox_mutations", column: "is_permanent_error") {
+                try execRaw(conn, sql: "ALTER TABLE outbox_mutations ADD COLUMN is_permanent_error INTEGER NOT NULL DEFAULT 0;")
+            }
+            if !hasColumn(conn, table: "merged_fingerprints", column: "remote_entity_id") {
+                try execRaw(conn, sql: "ALTER TABLE merged_fingerprints ADD COLUMN remote_entity_id INTEGER;")
+            }
+
+            try execRaw(conn, sql: "PRAGMA foreign_keys = OFF;")
+            try execRaw(conn, sql: "BEGIN IMMEDIATE;")
+            do {
+                try execRaw(conn, sql: """
+                    CREATE TABLE task_tags_v2 (
+                        task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE ON UPDATE CASCADE,
+                        tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE ON UPDATE CASCADE,
+                        PRIMARY KEY (task_id, tag_id)
+                    );
+                    INSERT OR IGNORE INTO task_tags_v2 (task_id, tag_id)
+                    SELECT tt.task_id, tt.tag_id FROM task_tags tt
+                    JOIN tasks k ON k.id = tt.task_id
+                    JOIN tags g ON g.id = tt.tag_id;
+                    DROP TABLE task_tags;
+                    ALTER TABLE task_tags_v2 RENAME TO task_tags;
+                """)
+                try recordVersion(conn, version: 2)
+                try execRaw(conn, sql: "COMMIT;")
+            } catch {
+                try? execRaw(conn, sql: "ROLLBACK;")
+                try? execRaw(conn, sql: "PRAGMA foreign_keys = ON;")
+                throw error
+            }
+            try execRaw(conn, sql: "PRAGMA foreign_keys = ON;")
+        }
     }
 }

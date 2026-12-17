@@ -219,24 +219,28 @@ public struct RecurRule: Codable, Equatable, Sendable {
         if calendarPolicy == .cn_workday && freq == .daily && interval == 1 {
             return "法定工作日"
         }
+        let prefix = (mode == .completion) ? "完成后" : ""
         switch freq {
         case .daily:
-            return interval == 1 ? "每天" : "每 \(interval) 天"
+            return prefix + (interval == 1 ? "每天" : "每 \(interval) 天")
         case .weekly:
             if let days = byWeekday, !days.isEmpty {
+                if interval == 1 && days.sorted() == [1, 2, 3, 4, 5] {
+                    return prefix + "工作日"
+                }
                 let names = ["日", "一", "二", "三", "四", "五", "六"]
                 let joined = days.sorted().map { names[max(0, min(6, $0))] }.joined()
-                return interval == 1 ? "每周\(joined)" : "每 \(interval) 周(\(joined))"
+                return prefix + (interval == 1 ? "每周\(joined)" : "每 \(interval) 周(\(joined))")
             }
-            return interval == 1 ? "每周" : "每 \(interval) 周"
+            return prefix + (interval == 1 ? "每周" : "每 \(interval) 周")
         case .monthly:
             if let md = byMonthday, !md.isEmpty {
                 let desc = md.map { $0 == -1 ? "月末" : "\($0)号" }.joined(separator: "、")
-                return interval == 1 ? "每月\(desc)" : "每 \(interval) 月(\(desc))"
+                return prefix + (interval == 1 ? "每月\(desc)" : "每 \(interval) 月(\(desc))")
             }
-            return interval == 1 ? "每月" : "每 \(interval) 月"
+            return prefix + (interval == 1 ? "每月" : "每 \(interval) 月")
         case .yearly:
-            return interval == 1 ? "每年" : "每 \(interval) 年"
+            return prefix + (interval == 1 ? "每年" : "每 \(interval) 年")
         }
     }
 }
@@ -276,9 +280,12 @@ public struct ChainInfo: Codable, Equatable, Sendable {
 }
 
 public struct TaskItem: Codable, Equatable, Identifiable, Sendable {
-    /// 本地与远端统一正整数 ID；离线暂存未分配服务端正整数前使用负数本地 ID，并把 temp_id 记在 clientTempID
     public var id: Int
     public var clientTempID: String?
+    /// 合成完成日志行关联的真实底层任务 ID（仅内存态，不向服务端编码）
+    public var backingTaskID: Int?
+    /// 合成完成日志行关联的本地 `completions.id`（用于精准撤销循环任务当次打卡）
+    public var completionLogID: Int?
     public var list_id: Int?
     public var parent_id: Int?
     public var prev_id: Int?
@@ -306,6 +313,8 @@ public struct TaskItem: Codable, Equatable, Identifiable, Sendable {
     public init(
         id: Int,
         clientTempID: String? = nil,
+        backingTaskID: Int? = nil,
+        completionLogID: Int? = nil,
         list_id: Int? = nil,
         parent_id: Int? = nil,
         prev_id: Int? = nil,
@@ -332,6 +341,8 @@ public struct TaskItem: Codable, Equatable, Identifiable, Sendable {
     ) {
         self.id = id
         self.clientTempID = clientTempID
+        self.backingTaskID = backingTaskID
+        self.completionLogID = completionLogID
         self.list_id = list_id
         self.parent_id = parent_id
         self.prev_id = prev_id
@@ -355,6 +366,14 @@ public struct TaskItem: Codable, Equatable, Identifiable, Sendable {
         self.tags = tags
         self.streak = streak
         self.virtualOccurrence = virtualOccurrence
+    }
+
+    public var isSyntheticCompletionRow: Bool {
+        completionLogID != nil
+    }
+
+    public var realTaskID: Int {
+        backingTaskID ?? id
     }
 
     public var effectiveISO: String? {
@@ -382,6 +401,8 @@ public struct TaskItem: Codable, Equatable, Identifiable, Sendable {
             self.id = -abs(UUID().hashValue % 1_000_000) - 1
         }
         self.clientTempID = try? c.decodeIfPresent(String.self, forKey: .clientTempID)
+        self.backingTaskID = nil
+        self.completionLogID = nil
         self.list_id = try? c.decodeIfPresent(Int.self, forKey: .list_id)
         self.parent_id = try? c.decodeIfPresent(Int.self, forKey: .parent_id)
         self.prev_id = try? c.decodeIfPresent(Int.self, forKey: .prev_id)
@@ -506,9 +527,9 @@ public enum MutationOp: String, Codable, Equatable, Sendable {
     case taskUncomplete = "task.uncomplete"
     case taskSnooze = "task.snooze"
     case taskDelete = "task.delete"
+    case focusCreate = "focus.create"
 }
 
-/// 跨端通用 JSON 任意值封装（用于 `MutationItem.payload` 灵活传输整数或 temp_id 字符串）
 public enum JSONValue: Codable, Equatable, Sendable {
     case string(String)
     case int(Int)
@@ -598,7 +619,6 @@ public struct MutationItem: Codable, Equatable, Sendable {
         self.created_at = created_at
     }
 
-    /// 1:1 对齐 `shared/sync.ts` 的 `rewriteMutationWithIdMap`
     public func rewritten(with idMap: [String: Int]) -> MutationItem {
         var copy = self
         if case .temp(let t) = copy.target_id, let mapped = idMap[t] {
@@ -652,7 +672,7 @@ public struct SyncPullResponse: Codable, Equatable, Sendable {
     public var deletes: [SyncDeleteRecord]
 }
 
-// MARK: - 单机快照导入导出模型
+// MARK: - 单机快照与服务端 `guoqian-backup-v1` 双向兼容备份模型
 
 public struct CompletionLogItem: Codable, Equatable, Sendable {
     public var id: Int
@@ -660,13 +680,22 @@ public struct CompletionLogItem: Codable, Equatable, Sendable {
     public var task_title: String
     public var list_kind: ListKind
     public var completed_at: String
+    public var previous_due_at: String?
 
-    public init(id: Int, task_id: Int, task_title: String, list_kind: ListKind, completed_at: String) {
+    public init(
+        id: Int,
+        task_id: Int,
+        task_title: String,
+        list_kind: ListKind,
+        completed_at: String,
+        previous_due_at: String? = nil
+    ) {
         self.id = id
         self.task_id = task_id
         self.task_title = task_title
         self.list_kind = list_kind
         self.completed_at = completed_at
+        self.previous_due_at = previous_due_at
     }
 }
 

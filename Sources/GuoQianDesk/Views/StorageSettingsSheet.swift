@@ -3,7 +3,7 @@ import GuoQianDeskCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 双模存储（单机本地自定义路径 ↔ 联机自托管同步）、3D 鎏金果币一键合并上云、主题氛围与版本更新设置舱。
+/// 双模存储（单机本地自定义路径安全切换 ↔ 联机自托管同步与失败队列恢复）、3D 鎏金果币一键合并上云、主题氛围与全局热键设置舱。
 public struct StorageSettingsSheet: View {
     @ObservedObject public var store: WorkspaceCoordinator
     public let palette: OrchardPalette
@@ -17,6 +17,8 @@ public struct StorageSettingsSheet: View {
 
     @ViewState private var probeText: String?
     @ViewState private var authStatusMessage: String?
+    @ViewState private var backupStatusMessage: String?
+    @ViewState private var backupIsError: Bool = false
     @ViewState private var isAuthenticating: Bool = false
     @ViewState private var mergeReportMessage: String?
     @ViewState private var versionCheckMessage: String?
@@ -48,8 +50,27 @@ public struct StorageSettingsSheet: View {
                 .buttonStyle(.plain)
             }
 
-            ScrollView(.vertical, showsIndicators: false) {
+            ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 12) {
+                    if let banner = store.syncErrorBanner {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(palette.fruitCat(.lemon))
+                            Text(banner)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(palette.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(palette.fruitTone(.lemon), in: RoundedRectangle(cornerRadius: OrchardRadius.s))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: OrchardRadius.s)
+                                .strokeBorder(palette.fruitCat(.lemon).opacity(0.55), lineWidth: 1)
+                        )
+                    }
+
                     // 1. 外观氛围三态胶囊 + 通透度滑杆 + 专注旋钮
                     sectionBox(title: "宣纸琉璃氛围与专注棘轮") {
                         VStack(alignment: .leading, spacing: 9) {
@@ -138,18 +159,24 @@ public struct StorageSettingsSheet: View {
                                     .buttonStyle(.bordered)
                                     .controlSize(.small)
                                 }
+
+                                if let bMsg = backupStatusMessage {
+                                    Text(bMsg)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(backupIsError ? palette.brand : palette.fruitCat(.tennis))
+                                }
                             }
                             .padding(8)
                             .background(palette.trayBg, in: RoundedRectangle(cornerRadius: OrchardRadius.s))
 
                             Divider().overlay(palette.line)
 
-                            // B. 联机自托管服务连接与 3D 鎏金果币合并滑轨
+                            // B. 联机自托管服务连接、永久失败队列恢复与 3D 鎏金果币合并滑轨
                             if let session = store.authSession {
                                 VStack(alignment: .leading, spacing: 8) {
                                     HStack {
                                         Circle()
-                                            .fill(Color(hex: "#36B37E"))
+                                            .fill(store.failedOutboxCount > 0 ? palette.fruitFill(.lemon) : Color(hex: "#36B37E"))
                                             .frame(width: 7, height: 7)
                                         Text("\(session.user.username) @ \(session.origin)")
                                             .font(.system(size: 11, weight: .semibold))
@@ -174,7 +201,32 @@ public struct StorageSettingsSheet: View {
                                         .font(.system(size: 10))
                                         .foregroundStyle(palette.inkFaint)
 
-                                    // 小红书爆款：3D 鎏金果币滑入竖向窄槽变 ✅ 一键合并单机数据上云！
+                                    if store.failedOutboxCount > 0 {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            Text("有 \(store.failedOutboxCount) 项离线变更被服务端拒绝：\(store.failedOutboxFirstError ?? "关联实体已失效")")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(palette.brand)
+                                            HStack(spacing: 8) {
+                                                Button("改存至收集箱重试") {
+                                                    Task { await store.retryFailedOutboxInInbox() }
+                                                }
+                                                .buttonStyle(.borderedProminent)
+                                                .tint(palette.brand)
+                                                .controlSize(.mini)
+
+                                                Button("放弃失败项") {
+                                                    store.discardFailedOutbox()
+                                                }
+                                                .buttonStyle(.bordered)
+                                                .controlSize(.mini)
+                                            }
+                                        }
+                                        .padding(8)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: OrchardRadius.s))
+                                    }
+
+                                    // 3D 鎏金果币滑入竖向窄槽变 ✓ 一键合并单机数据上云
                                     CoinSlotActionPill(
                                         promptText: "推动果币入匣 · 将单机数据合并上云",
                                         doneText: "单机果签已并入云匣",
@@ -183,7 +235,11 @@ public struct StorageSettingsSheet: View {
                                     ) {
                                         do {
                                             let report = try await store.mergeLocalDataToCloud()
-                                            mergeReportMessage = "合并完成：上传 \(report.pushedTasks) 项任务、新建 \(report.createdLists) 个清单（跳过已存在 \(report.skippedAlreadyMerged) 项）"
+                                            if report.failedCount > 0 {
+                                                mergeReportMessage = "合并完成：上传 \(report.pushedTasks) 项、新建 \(report.createdLists) 清单，\(report.failedCount) 项未通过（\(report.firstError ?? "")）"
+                                            } else {
+                                                mergeReportMessage = "合并完成：上传 \(report.pushedTasks) 项任务、新建 \(report.createdLists) 个清单（跳过已存在 \(report.skippedAlreadyMerged) 项）"
+                                            }
                                             return true
                                         } catch {
                                             mergeReportMessage = "合并失败：\(error.localizedDescription)"
@@ -214,7 +270,7 @@ public struct StorageSettingsSheet: View {
                                     }
 
                                     HStack(spacing: 6) {
-                                        TextField("例如 https://todo.example.com 或 http://192.168.3.x:8787", text: $serverURLInput)
+                                        TextField("例如 https://todo.example.com 或 http://100.64.x.x:8787", text: $serverURLInput)
                                             .textFieldStyle(.roundedBorder)
                                             .font(.system(size: 11))
 
@@ -262,7 +318,7 @@ public struct StorageSettingsSheet: View {
                         }
                     }
 
-                    // 3. 桌面驻留、全局快捷键与 GitHub 多版本检查
+                    // 3. 桌面驻留、无冲突全局快捷键开关与 GitHub 多版本检查
                     sectionBox(title: "桌面驻留与多版本维护") {
                         VStack(alignment: .leading, spacing: 7) {
                             HStack(spacing: 6) {
@@ -284,7 +340,12 @@ public struct StorageSettingsSheet: View {
                                 }
                             }
 
-                            Text("全局热键：⌘⇧G 显隐桌面贴纸  ·  ⌘⇧K 屏幕中央速记  ·  ⌘E 展卷/折叠月历")
+                            Toggle("启用全局快捷键（⌃⌥G 显隐贴纸 · ⌃⌥K 屏幕速记）", isOn: $store.globalHotkeysEnabled)
+                                .toggleStyle(.checkbox)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(palette.inkSoft)
+
+                            Text("窗口内快捷键：⌘E 展卷/折叠月历  ·  ⌘, 打开设置  ·  ⌘C/⌘V/⌘Z 标准编辑")
                                 .font(.system(size: 10))
                                 .foregroundStyle(palette.inkFaint)
 
@@ -311,7 +372,7 @@ public struct StorageSettingsSheet: View {
             }
         }
         .padding(14)
-        .frame(width: 356, height: 500)
+        .frame(width: 360, height: 520)
         .background(palette.bg)
         .onAppear {
             if let existingOrigin = store.authSession?.origin {
@@ -374,43 +435,94 @@ public struct StorageSettingsSheet: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - 文件面板与网络探测动作
+    // MARK: - 文件面板（附带菜单栏防收起保护与网盘已有库防误覆盖弹窗）
 
     private func pickCustomStandaloneDirectory() {
+        NotificationCenter.default.post(name: .gqBeginModalFilePanel, object: nil)
+        defer { NotificationCenter.default.post(name: .gqEndModalFilePanel, object: nil) }
+
         let panel = NSOpenPanel()
         panel.title = "选择果签单机本地数据库存储目录（可选择 iCloud Drive / 坚果云同步文件夹）"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.prompt = "迁入此目录"
-        if panel.runModal() == .OK, let folder = panel.url {
-            do {
-                try store.changeStandaloneDirectory(to: folder, copyCurrentData: true)
-                authStatusMessage = nil
-            } catch {
-                authStatusMessage = "切换目录失败：\(error.localizedDescription)"
+        panel.prompt = "选择此目录"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+
+        var shouldCopyCurrent = true
+        if store.standaloneDatabaseExists(in: folder) {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "所选目录中已存在果签单机数据库"
+            alert.informativeText = "检测到「\(folder.lastPathComponent)/guoqian_local.sqlite」已有数据。若您正在多设备间通过网盘共享目录，请选择「加载该目录现有数据」；若选择覆盖，系统会先自动备份旧文件。"
+            alert.addButton(withTitle: "加载该目录现有数据")
+            alert.addButton(withTitle: "自动备份旧库后用当前数据覆盖")
+            alert.addButton(withTitle: "取消")
+
+            let resp = alert.runModal()
+            if resp == .alertFirstButtonReturn {
+                shouldCopyCurrent = false
+            } else if resp == .alertSecondButtonReturn {
+                shouldCopyCurrent = true
+            } else {
+                return
             }
+        }
+
+        do {
+            try store.changeStandaloneDirectory(
+                to: folder,
+                copyCurrentData: shouldCopyCurrent,
+                backupExistingFirst: true
+            )
+            backupIsError = false
+            backupStatusMessage = shouldCopyCurrent
+                ? "✓ 已将当前单机数据库完整迁移至 \(folder.lastPathComponent)"
+                : "✓ 已切换并加载 \(folder.lastPathComponent) 中的现有数据库"
+        } catch {
+            backupIsError = true
+            backupStatusMessage = "切换目录失败：\(error.localizedDescription)"
         }
     }
 
     private func exportBackupFile() {
+        NotificationCenter.default.post(name: .gqBeginModalFilePanel, object: nil)
+        defer { NotificationCenter.default.post(name: .gqEndModalFilePanel, object: nil) }
+
         let panel = NSSavePanel()
-        panel.title = "导出果签 JSON 备份"
+        panel.title = "导出果签 JSON 备份（含完整完成历史）"
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "guoqian-desk-backup-\(store.todayYMD).json"
-        if panel.runModal() == .OK, let url = panel.url {
-            try? store.exportStandaloneJSON(to: url)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            try store.exportStandaloneJSON(to: url)
+            backupIsError = false
+            backupStatusMessage = "✓ 已导出 JSON 备份至 \(url.lastPathComponent)"
+        } catch {
+            backupIsError = true
+            backupStatusMessage = "导出备份失败：\(error.localizedDescription)"
         }
     }
 
     private func importBackupFile() {
+        NotificationCenter.default.post(name: .gqBeginModalFilePanel, object: nil)
+        defer { NotificationCenter.default.post(name: .gqEndModalFilePanel, object: nil) }
+
         let panel = NSOpenPanel()
-        panel.title = "导入果签 JSON 备份至单机库"
+        panel.title = "导入果签 JSON 备份至单机库（兼容桌面快照与服务端 guoqian-backup-v1）"
         panel.allowedContentTypes = [.json]
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url {
-            try? store.importStandaloneJSON(from: url)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            let counts = try store.importStandaloneJSON(from: url)
+            backupIsError = false
+            backupStatusMessage = "✓ 已恢复 \(counts.taskCount) 项任务与 \(counts.completionCount) 条完成记录"
+        } catch {
+            backupIsError = true
+            backupStatusMessage = "导入备份失败：\(error.localizedDescription)"
         }
     }
 

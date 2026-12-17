@@ -5,17 +5,28 @@ import Foundation
 /// - 按 `kind` 自动对齐四果默认清单（糖葫芦 / 网球 / 面包 / 柠檬）；
 /// - 按名称对齐或自动远端补建自建颜色清单；
 /// - 将单机未合并的顶层任务与子任务按父子拓扑顺序构建带确定性 `mutation_id` 的离线变更批次（≤ 80 条/批），推送到 `/api/v1/sync/push`；
-/// - 本地记录合并指纹，重复点击不会制造双份任务。
+/// - 已合并或远端同名已存在的父任务保留 `localParentID -> remoteTaskID` 映射，确保后续新增子任务准确挂入原父任务；
+/// - 仅对服务端确认 `ok == true` 的条目记录合并指纹，避免校验失败项被误标记跳过。
 public enum CloudMergeService {
     public struct MergeReport: Equatable, Sendable {
         public let createdLists: Int
         public let pushedTasks: Int
         public let skippedAlreadyMerged: Int
+        public let failedCount: Int
+        public let firstError: String?
 
-        public init(createdLists: Int, pushedTasks: Int, skippedAlreadyMerged: Int) {
+        public init(
+            createdLists: Int,
+            pushedTasks: Int,
+            skippedAlreadyMerged: Int,
+            failedCount: Int = 0,
+            firstError: String? = nil
+        ) {
             self.createdLists = createdLists
             self.pushedTasks = pushedTasks
             self.skippedAlreadyMerged = skippedAlreadyMerged
+            self.failedCount = failedCount
+            self.firstError = firstError
         }
     }
 
@@ -54,10 +65,14 @@ public enum CloudMergeService {
             }
         }
 
-        // 2. 拓扑排序：顶层任务在前，子任务在后；跳过已合并指纹或远端同名同日已存在项
-        let remoteSignatures = Set(remoteBaseline.tasks.map { r in
-            "\(r.title)|\(r.list?.kind.rawValue ?? "none")|\(r.due_at ?? "")|\(r.plan_at ?? "")"
-        })
+        // 2. 拓扑排序：顶层任务在前，子任务在后；建立远端同名签名 -> 远端实体 ID 映射
+        var remoteTopSigToID: [String: Int] = [:]
+        for r in remoteBaseline.tasks where r.parent_id == nil {
+            let sig = "\(r.title)|\(r.list?.kind.rawValue ?? "none")|\(r.due_at ?? "")|\(r.plan_at ?? "")"
+            if remoteTopSigToID[sig] == nil {
+                remoteTopSigToID[sig] = r.id
+            }
+        }
 
         let orderedLocal = localTasks.sorted { a, b in
             let aIsChild = a.parent_id != nil
@@ -67,8 +82,10 @@ public enum CloudMergeService {
         }
 
         var mutations: [MutationItem] = []
-        var pendingFingerprints: [String] = []
+        var verifiedFingerprints: [(fingerprint: String, remoteEntityID: Int?)] = []
+        var mutIDToTaskInfo: [String: (localID: Int, tempID: String, fingerprint: String)] = [:]
         var localIDToTempID: [Int: String] = [:]
+        var localParentToRemoteID: [Int: Int] = [:]
         var skipped = 0
 
         for task in orderedLocal {
@@ -76,7 +93,21 @@ public enum CloudMergeService {
             let fp = sha256Hex(fpSource)
             let sig = "\(task.title)|\(task.list?.kind.rawValue ?? "none")|\(task.due_at ?? "")|\(task.plan_at ?? "")"
 
-            if standaloneRepo.hasMergedFingerprint(fp) || (task.parent_id == nil && remoteSignatures.contains(sig)) {
+            let fpRecord = standaloneRepo.mergedRemoteID(forFingerprint: fp)
+            if fpRecord.exists {
+                if let rid = fpRecord.remoteID {
+                    localParentToRemoteID[task.id] = rid
+                } else if task.parent_id == nil, let rid = remoteTopSigToID[sig] {
+                    localParentToRemoteID[task.id] = rid
+                    verifiedFingerprints.append((fingerprint: fp, remoteEntityID: rid))
+                }
+                skipped += 1
+                continue
+            }
+
+            if task.parent_id == nil, let existingRemoteID = remoteTopSigToID[sig] {
+                localParentToRemoteID[task.id] = existingRemoteID
+                verifiedFingerprints.append((fingerprint: fp, remoteEntityID: existingRemoteID))
                 skipped += 1
                 continue
             }
@@ -87,7 +118,7 @@ public enum CloudMergeService {
             var payload: [String: JSONValue] = [
                 "title": .string(task.title),
                 "priority": .int(task.priority),
-                "bucket": .string(task.bucket.rawValue)
+                "bucket": .string((task.recur != nil || task.due_at != nil || task.plan_at != nil) ? TaskBucket.active.rawValue : task.bucket.rawValue)
             ]
             if !task.notes.isEmpty {
                 payload["notes"] = .string(task.notes)
@@ -95,8 +126,12 @@ public enum CloudMergeService {
             if let lid = task.list_id, let mappedLid = listIDMap[lid] {
                 payload["list_id"] = .int(mappedLid)
             }
-            if let pid = task.parent_id, let parentTemp = localIDToTempID[pid] {
-                payload["parent_id"] = .string(parentTemp)
+            if let pid = task.parent_id {
+                if let parentTemp = localIDToTempID[pid] {
+                    payload["parent_id"] = .string(parentTemp)
+                } else if let remotePID = localParentToRemoteID[pid] {
+                    payload["parent_id"] = .int(remotePID)
+                }
             }
             if let due = task.due_at {
                 payload["due_at"] = .string(due)
@@ -119,6 +154,7 @@ public enum CloudMergeService {
             }
 
             let createMutID = "m_create_\(fp.prefix(24))"
+            mutIDToTaskInfo[createMutID] = (localID: task.id, tempID: tempID, fingerprint: fp)
             mutations.append(MutationItem(
                 mutation_id: createMutID,
                 op: .taskCreate,
@@ -135,13 +171,13 @@ public enum CloudMergeService {
                     payload: [:]
                 ))
             }
-
-            pendingFingerprints.append(fp)
         }
 
-        // 3. 分批推送（单批上限 80 条，严守服务端 ≤ 100 条约束，并跨批传递 id_map）
+        // 3. 分批推送（单批上限 80 条，严守服务端 ≤ 100 条约束，跨批传递 id_map，并仅对 `ok == true` 项记录指纹）
         var crossBatchIDMap: [String: Int] = [:]
         var pushedTaskCount = 0
+        var failedCount = 0
+        var firstError: String?
         let batchSize = 80
         var idx = 0
         while idx < mutations.count {
@@ -151,19 +187,36 @@ public enum CloudMergeService {
             for (k, v) in resp.id_map {
                 crossBatchIDMap[k] = v
             }
-            let createdOK = resp.results.filter { $0.ok && $0.mutation_id.hasPrefix("m_create_") }.count
-            pushedTaskCount += createdOK
+            for res in resp.results where res.mutation_id.hasPrefix("m_create_") {
+                if res.ok {
+                    pushedTaskCount += 1
+                    if let info = mutIDToTaskInfo[res.mutation_id] {
+                        let remoteID = res.entity_id ?? crossBatchIDMap[info.tempID]
+                        if let rid = remoteID {
+                            localParentToRemoteID[info.localID] = rid
+                        }
+                        verifiedFingerprints.append((fingerprint: info.fingerprint, remoteEntityID: remoteID))
+                    }
+                } else {
+                    failedCount += 1
+                    if firstError == nil {
+                        firstError = res.error ?? "合并校验未通过（HTTP \(res.status)）"
+                    }
+                }
+            }
             idx = end
         }
 
-        if !pendingFingerprints.isEmpty {
-            try standaloneRepo.markMergedFingerprints(pendingFingerprints)
+        if !verifiedFingerprints.isEmpty {
+            try standaloneRepo.markMergedFingerprints(verifiedFingerprints)
         }
 
         return MergeReport(
             createdLists: createdListsCount,
             pushedTasks: pushedTaskCount,
-            skippedAlreadyMerged: skipped
+            skippedAlreadyMerged: skipped,
+            failedCount: failedCount,
+            firstError: firstError
         )
     }
 
