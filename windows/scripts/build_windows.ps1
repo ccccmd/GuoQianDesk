@@ -49,11 +49,11 @@ if (-not (Test-Path $ExePath)) {
 }
 
 Write-Host "==> [4/5] Verifying WPF 3-stage window mechanics & rendering 2x Retina snapshots..." -ForegroundColor Cyan
-& $ExePath --verify-window-mechanics
-if ($LASTEXITCODE -ne 0) { throw "Window mechanics verification failed with exit code $LASTEXITCODE" }
+$mechProc = Start-Process -FilePath $ExePath -ArgumentList "--verify-window-mechanics" -Wait -PassThru -NoNewWindow
+if ($mechProc.ExitCode -ne 0) { throw "Window mechanics verification failed with exit code $($mechProc.ExitCode)" }
 
-& $ExePath "--render-snapshots=$SnapDir"
-if ($LASTEXITCODE -ne 0) { throw "Headless WPF snapshot rendering failed with exit code $LASTEXITCODE" }
+$snapProc = Start-Process -FilePath $ExePath -ArgumentList "`"--render-snapshots=$SnapDir`"" -Wait -PassThru -NoNewWindow
+if ($snapProc.ExitCode -ne 0) { throw "Headless WPF snapshot rendering failed with exit code $($snapProc.ExitCode)" }
 
 foreach ($name in @("win-compact-sticker.png", "win-expanded-folio.png", "win-ember-night.png")) {
     $img = Join-Path $SnapDir $name
