@@ -92,27 +92,27 @@ namespace GuoQianDesk.Windows
 
                 // (1) Compact 尺寸校验
                 win.ApplyStageGeometry(WorkspaceCoordinator.CardStage.Compact, fhdWorkArea, initialPlacement: true);
-                double compactCardW = win.Width - MainWindow.ShadowPad * 2;
-                double compactCardH = win.Height - MainWindow.ShadowPad * 2;
-                AssertClose(compactCardW, MainWindow.CompactCardWidth, "Compact 卡片宽度应为 368");
-                AssertClose(compactCardH, MainWindow.CompactCardHeight, "Compact 卡片高度应为 364");
+                double compactCardW = win.Width - GuoQianDesk.Windows.MainWindow.ShadowPad * 2;
+                double compactCardH = win.Height - GuoQianDesk.Windows.MainWindow.ShadowPad * 2;
+                AssertClose(compactCardW, GuoQianDesk.Windows.MainWindow.CompactCardWidth, "Compact 卡片宽度应为 368");
+                AssertClose(compactCardH, GuoQianDesk.Windows.MainWindow.CompactCardHeight, "Compact 卡片高度应为 364");
 
                 // (2) 右贴边展卷不越出屏幕右缘
                 win.SwitchStage(WorkspaceCoordinator.CardStage.Expanded, fhdWorkArea);
-                double expCardW = win.Width - MainWindow.ShadowPad * 2;
-                AssertClose(expCardW, MainWindow.ExpandedCardWidth, "Expanded 卡片宽度应为 404");
-                if (win.Left + win.Width - MainWindow.ShadowPad > fhdWorkArea.Right + 0.5)
+                double expCardW = win.Width - GuoQianDesk.Windows.MainWindow.ShadowPad * 2;
+                AssertClose(expCardW, GuoQianDesk.Windows.MainWindow.ExpandedCardWidth, "Expanded 卡片宽度应为 404");
+                if (win.Left + win.Width - GuoQianDesk.Windows.MainWindow.ShadowPad > fhdWorkArea.Right + 0.5)
                     throw new InvalidOperationException("右贴边展卷后卡片溢出了显示器右边界");
 
                 // (3) 贴边呼吸条 26x192 校验
                 win.SwitchStage(WorkspaceCoordinator.CardStage.EdgeRibbon, fhdWorkArea);
-                var (ribW, ribH) = MainWindow.GetTargetCardSize(WorkspaceCoordinator.CardStage.EdgeRibbon, fhdWorkArea);
-                AssertClose(ribW, MainWindow.RibbonCardWidth, "EdgeRibbon 宽度应为 26");
-                AssertClose(ribH, MainWindow.RibbonCardHeight, "EdgeRibbon 高度应为 192");
+                var (ribW, ribH) = GuoQianDesk.Windows.MainWindow.GetTargetCardSize(WorkspaceCoordinator.CardStage.EdgeRibbon, fhdWorkArea);
+                AssertClose(ribW, GuoQianDesk.Windows.MainWindow.RibbonCardWidth, "EdgeRibbon 宽度应为 26");
+                AssertClose(ribH, GuoQianDesk.Windows.MainWindow.RibbonCardHeight, "EdgeRibbon 高度应为 192");
 
                 // (4) 拖到左缘 <= 28px 自动磁吸左贴边
                 win.SwitchStage(WorkspaceCoordinator.CardStage.Compact, fhdWorkArea);
-                win.Left = 10 - MainWindow.ShadowPad;
+                win.Left = 10 - GuoQianDesk.Windows.MainWindow.ShadowPad;
                 win.EvaluateMagneticSnapAfterDrag(fhdWorkArea);
                 if (store.DockedSide != WorkspaceCoordinator.DockSide.Left)
                     throw new InvalidOperationException("拖近左缘后未正确磁吸为 DockSide.Left");
@@ -132,7 +132,7 @@ namespace GuoQianDesk.Windows
                 // (6) 13 寸低分屏（720p，工作区高 680）自动钳制高度防底栏截断
                 var shortScreen = new Rect(0, 0, 1280, 680);
                 win.ApplyStageGeometry(WorkspaceCoordinator.CardStage.Expanded, shortScreen, initialPlacement: false);
-                double clampedCardH = win.Height - MainWindow.ShadowPad * 2;
+                double clampedCardH = win.Height - GuoQianDesk.Windows.MainWindow.ShadowPad * 2;
                 if (clampedCardH > shortScreen.Height - 24 + 0.5)
                     throw new InvalidOperationException($"低分辨率屏幕未正确钳制高度：{clampedCardH}");
 
@@ -182,8 +182,8 @@ namespace GuoQianDesk.Windows
                 store.SetDesktopStage(WorkspaceCoordinator.CardStage.Compact);
                 RenderCardToPng(
                     win.BuildCardRootVisual(includeDropShadow: false),
-                    MainWindow.CompactCardWidth,
-                    MainWindow.CompactCardHeight,
+                    GuoQianDesk.Windows.MainWindow.CompactCardWidth,
+                    GuoQianDesk.Windows.MainWindow.CompactCardHeight,
                     Path.Combine(outputDir, "win-compact-sticker.png"));
 
                 // 2. 展卷全览月历笺（宣纸昼光 + 拉链专注封签中 404 x 752 @ 2x = 808 x 1504）
@@ -192,8 +192,8 @@ namespace GuoQianDesk.Windows
                 store.SetDesktopStage(WorkspaceCoordinator.CardStage.Expanded);
                 RenderCardToPng(
                     win.BuildCardRootVisual(includeDropShadow: false),
-                    MainWindow.ExpandedCardWidth,
-                    MainWindow.ExpandedCardHeight,
+                    GuoQianDesk.Windows.MainWindow.ExpandedCardWidth,
+                    GuoQianDesk.Windows.MainWindow.ExpandedCardHeight,
                     Path.Combine(outputDir, "win-expanded-folio.png"));
 
                 // 3. 炉火夜读深色全览笺（404 x 752 @ 2x = 808 x 1504）
@@ -202,8 +202,8 @@ namespace GuoQianDesk.Windows
                 store.SetDesktopStage(WorkspaceCoordinator.CardStage.Expanded);
                 RenderCardToPng(
                     win.BuildCardRootVisual(includeDropShadow: false),
-                    MainWindow.ExpandedCardWidth,
-                    MainWindow.ExpandedCardHeight,
+                    GuoQianDesk.Windows.MainWindow.ExpandedCardWidth,
+                    GuoQianDesk.Windows.MainWindow.ExpandedCardHeight,
                     Path.Combine(outputDir, "win-ember-night.png"));
 
                 Console.WriteLine($"[PASS] 已成功输出 3 张 2x Retina Windows WPF 视觉快照至: {outputDir}");
