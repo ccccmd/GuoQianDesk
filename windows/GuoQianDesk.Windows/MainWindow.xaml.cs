@@ -14,6 +14,7 @@ using GuoQianDesk.Core.Models;
 using GuoQianDesk.Core.Store;
 using GuoQianDesk.Windows.Interop;
 using GuoQianDesk.Windows.Views;
+using TaskStatus = GuoQianDesk.Core.Models.TaskStatus;
 
 namespace GuoQianDesk.Windows
 {

@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using GuoQianDesk.Core.Models;
 using GuoQianDesk.Core.Storage;
 using GuoQianDesk.Core.Time;
+using TaskStatus = GuoQianDesk.Core.Models.TaskStatus;
 
 namespace GuoQianDesk.Core.Sync
 {

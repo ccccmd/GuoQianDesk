@@ -15,6 +15,7 @@ using GuoQianDesk.Core.Store;
 using GuoQianDesk.Core.Sync;
 using GuoQianDesk.Core.Time;
 using GuoQianDesk.Windows.Interop;
+using IoPath = System.IO.Path;
 using WinForms = System.Windows.Forms;
 
 namespace GuoQianDesk.Windows.Views
@@ -2047,7 +2048,7 @@ namespace GuoQianDesk.Windows.Views
                 ShowNewFolderButton = true
             };
 
-            string? curDir = Path.GetDirectoryName(_store.StandaloneDbPath);
+            string? curDir = IoPath.GetDirectoryName(_store.StandaloneDbPath);
             if (!string.IsNullOrEmpty(curDir) && Directory.Exists(curDir))
                 dlg.InitialDirectory = curDir;
 
@@ -2106,7 +2107,7 @@ namespace GuoQianDesk.Windows.Views
             {
                 _store.ExportStandaloneJson(dlg.FileName);
                 _backupIsError = false;
-                _backupStatusMessage = $"已导出备份（含清单、标签、待办与完成打卡日志）：{Path.GetFileName(dlg.FileName)}";
+                _backupStatusMessage = $"已导出备份（含清单、标签、待办与完成打卡日志）：{IoPath.GetFileName(dlg.FileName)}";
             }
             catch (Exception ex)
             {
