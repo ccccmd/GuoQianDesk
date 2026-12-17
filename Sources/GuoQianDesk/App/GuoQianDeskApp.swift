@@ -26,7 +26,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
         // 挂载标准隐藏式主菜单，确保 `.accessory` 模式下全局输入框 `⌘C / ⌘V / ⌘X / ⌘A / ⌘Z` 沿 Responder Chain 正常派发
         installStandardMainMenu()
 
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.1"
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.1.0"
         let args = CommandLine.arguments
 
         // 支持构建验收自动化快照模式：`--render-preview <compact.png> <expanded.png> [dark.png]`
@@ -146,6 +146,56 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
                 size: expandedSize,
                 isDark: true,
                 to: args[idx + 3]
+            )
+        }
+
+        // 4. 「宋式焚香」26 节点可破风拨烟流体专注幕（如传入第 4 个输出路径）
+        if let idx = args.firstIndex(of: "--render-preview"), idx + 4 < args.count {
+            previewStore.themeStyle = .solarPaper
+            previewStore.desktopStage = .expanded
+            previewStore.toggleFocusZipper(locked: true, taskTitle: "撰写第三章实验与消融分析")
+            previewStore.isIncenseCurtainOpen = true
+            saveViewPNG(
+                StickerRootView(store: previewStore).frame(width: expandedSize.width, height: expandedSize.height),
+                size: expandedSize,
+                isDark: false,
+                to: args[idx + 4]
+            )
+            previewStore.isIncenseCurtainOpen = false
+        }
+
+        // 5. 「鎏金扫光」二十四节气阴阳藏印匣 4×6 金石印谱（如传入第 5 个输出路径）
+        if let idx = args.firstIndex(of: "--render-preview"), idx + 5 < args.count {
+            let showcaseRecords: [SeasonalSealEngine.CompletionDayRecord] = [
+                .init(dayYMD: "2026-02-05", count: 3, sampleTitle: "立春开笔立签"),
+                .init(dayYMD: "2026-03-21", count: 4, sampleTitle: "春分校准实验基线"),
+                .init(dayYMD: "2026-04-05", count: 5, sampleTitle: "清明整理文献札记"),
+                .init(dayYMD: "2026-05-22", count: 4, sampleTitle: "小满复盘周度任务"),
+                .init(dayYMD: "2026-06-21", count: 6, sampleTitle: "夏至晨间核心推进"),
+                .init(dayYMD: "2026-09-23", count: 5, sampleTitle: "秋分归档季度成果"),
+                .init(dayYMD: "2026-11-08", count: 4, sampleTitle: "立冬收拢项目长串"),
+                .init(dayYMD: "2026-12-08", count: 7, sampleTitle: "大雪温茶撰写第三章"),
+                .init(dayYMD: "2026-12-17", count: 3, sampleTitle: "发布果签桌面端 v2.1.0")
+            ]
+            let seals = SeasonalSealEngine.computeSeals(from: showcaseRecords)
+            let palette = OrchardPalette.resolve(.solarPaper)
+            let cabinetSize = NSSize(width: 392, height: 404)
+            let cabinetCard = SeasonalSealCabinetView(
+                seals: seals,
+                currentTermName: previewStore.almanac?.currentTerm ?? "大雪",
+                palette: palette,
+                onClose: {}
+            )
+            .padding(14)
+            .frame(width: cabinetSize.width, height: cabinetSize.height)
+            .background(
+                XuanGlassCardSurface(palette: palette, themeStyle: .solarPaper, paperOpacity: 0.97, cornerRadius: OrchardRadius.l, trackHoverRim: false)
+            )
+            saveViewPNG(
+                cabinetCard,
+                size: cabinetSize,
+                isDark: false,
+                to: args[idx + 5]
             )
         }
 

@@ -762,6 +762,111 @@ namespace GuoQianDesk.Core.Storage
             }
         }
 
+        // MARK: - 节气藏印汇总、非循环逾期清酸队列与「寻签令」全文检索
+
+        public List<SeasonalSealEngine.CompletionDayRecord> FetchDailyCompletionSummaries(TimeZoneInfo tz)
+        {
+            lock (_lock)
+            {
+                var rawAll = FetchAllActiveTasksRawInLock();
+                var subtaskIds = rawAll.Where(t => t.ParentId != null).Select(t => t.Id).ToHashSet();
+                var topAll = rawAll.Where(t => t.ParentId == null).ToList();
+                var excludedIds = FetchSoftDeletedTaskIdsInLock();
+                excludedIds.UnionWith(subtaskIds);
+                var completionLogs = FetchActiveCompletionLogsInLock(excludedIds);
+
+                var countByDay = new Dictionary<string, int>();
+                var sampleByDay = new Dictionary<string, string>();
+                var loggedDoneTaskDay = new HashSet<string>();
+
+                foreach (var log in completionLogs)
+                {
+                    var ymd = TimeZoneHelper.Ymd(log.CompletedAt, tz);
+                    if (string.IsNullOrEmpty(ymd)) continue;
+                    loggedDoneTaskDay.Add($"{ymd}#{log.TaskId}");
+                    countByDay[ymd] = countByDay.GetValueOrDefault(ymd) + 1;
+                    if (!sampleByDay.ContainsKey(ymd) && !string.IsNullOrEmpty(log.TaskTitle))
+                        sampleByDay[ymd] = log.TaskTitle;
+                }
+
+                foreach (var task in topAll.Where(t => t.Status == TaskStatus.Done))
+                {
+                    var ymd = TimeZoneHelper.Ymd(task.CompletedAt, tz);
+                    if (string.IsNullOrEmpty(ymd)) continue;
+                    var key = $"{ymd}#{task.Id}";
+                    if (!loggedDoneTaskDay.Contains(key))
+                    {
+                        countByDay[ymd] = countByDay.GetValueOrDefault(ymd) + 1;
+                        if (!sampleByDay.ContainsKey(ymd) && !string.IsNullOrEmpty(task.Title))
+                            sampleByDay[ymd] = task.Title;
+                    }
+                }
+
+                return countByDay.Keys
+                    .OrderBy(k => k, StringComparer.Ordinal)
+                    .Select(ymd => new SeasonalSealEngine.CompletionDayRecord(
+                        ymd,
+                        countByDay[ymd],
+                        sampleByDay.TryGetValue(ymd, out var s) ? s : null))
+                    .ToList();
+            }
+        }
+
+        public List<TaskItem> FetchOverduePendingTasks(string todayYmd, TimeZoneInfo tz)
+        {
+            lock (_lock)
+            {
+                var topAll = FetchAllActiveTasksRawInLock().Where(t => t.ParentId == null).ToList();
+                var overdue = topAll.Where(task =>
+                {
+                    if (task.Status != TaskStatus.Pending ||
+                        task.Bucket != TaskBucket.Active ||
+                        task.Recur != null ||
+                        task.VirtualOccurrence)
+                    {
+                        return false;
+                    }
+                    var effYmd = TimeZoneHelper.Ymd(task.EffectiveIso, tz);
+                    return effYmd != null && string.CompareOrdinal(effYmd, todayYmd) < 0;
+                }).ToList();
+
+                overdue.Sort((a, b) =>
+                {
+                    var ay = TimeZoneHelper.Ymd(a.EffectiveIso, tz) ?? todayYmd;
+                    var by = TimeZoneHelper.Ymd(b.EffectiveIso, tz) ?? todayYmd;
+                    int cmp = string.CompareOrdinal(ay, by);
+                    return cmp != 0 ? cmp : CompareTasksForDisplay(a, b, todayYmd, tz);
+                });
+                return overdue;
+            }
+        }
+
+        public List<TaskItem> SearchTasks(string query, string todayYmd, TimeZoneInfo tz, int limit = 18)
+        {
+            lock (_lock)
+            {
+                var trimmed = (query ?? "").Trim();
+                var topAll = FetchAllActiveTasksRawInLock().Where(t => t.ParentId == null).ToList();
+                List<TaskItem> candidates;
+                if (string.IsNullOrEmpty(trimmed))
+                {
+                    candidates = topAll.Where(t => t.Status == TaskStatus.Pending).ToList();
+                }
+                else
+                {
+                    candidates = topAll.Where(task =>
+                        task.Title.Contains(trimmed, StringComparison.OrdinalIgnoreCase) ||
+                        task.Notes.Contains(trimmed, StringComparison.OrdinalIgnoreCase) ||
+                        (task.List?.Name?.Contains(trimmed, StringComparison.OrdinalIgnoreCase) == true) ||
+                        task.Tags.Any(g => g.Name.Contains(trimmed, StringComparison.OrdinalIgnoreCase) ||
+                                           $"#{g.Name}".Contains(trimmed, StringComparison.OrdinalIgnoreCase))
+                    ).ToList();
+                }
+                candidates.Sort((a, b) => CompareTasksForDisplay(a, b, todayYmd, tz));
+                return candidates.Take(Math.Max(1, limit)).ToList();
+            }
+        }
+
         // MARK: - 任务增删改与勾选推进
 
         public TaskItem CreateTask(

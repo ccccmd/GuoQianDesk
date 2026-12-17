@@ -14,12 +14,16 @@ public struct MonthCalendarFolioView: View {
     public let todayYMD: String
     public let summaries: [String: LocalTaskRepository.DaySummary]
     public let palette: OrchardPalette
+    public var dragSession: StickerDragSession?
+    public var onSwitchToTimeline: (() -> Void)?
     public let onSelectDay: (String) -> Void
     public let onShiftMonth: (Int) -> Void
     public let onJumpToday: () -> Void
     public let onCollapse: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var flipDirection: Int = 1
+    @ViewState private var waveRevealed: Bool = true
 
     private let weekHeaders = ["一", "二", "三", "四", "五", "六", "日"]
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 3), count: 7)
@@ -32,6 +36,8 @@ public struct MonthCalendarFolioView: View {
         todayYMD: String,
         summaries: [String: LocalTaskRepository.DaySummary],
         palette: OrchardPalette,
+        dragSession: StickerDragSession? = nil,
+        onSwitchToTimeline: (() -> Void)? = nil,
         onSelectDay: @escaping (String) -> Void,
         onShiftMonth: @escaping (Int) -> Void,
         onJumpToday: @escaping () -> Void,
@@ -44,10 +50,24 @@ public struct MonthCalendarFolioView: View {
         self.todayYMD = todayYMD
         self.summaries = summaries
         self.palette = palette
+        self.dragSession = dragSession
+        self.onSwitchToTimeline = onSwitchToTimeline
         self.onSelectDay = onSelectDay
         self.onShiftMonth = onShiftMonth
         self.onJumpToday = onJumpToday
         self.onCollapse = onCollapse
+    }
+
+    private func triggerDominoWaveFlip() {
+        guard !reduceMotion else {
+            waveRevealed = true
+            return
+        }
+        waveRevealed = false
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 16_000_000)
+            waveRevealed = true
+        }
     }
 
     private var monthHeaderBar: some View {
@@ -100,6 +120,26 @@ public struct MonthCalendarFolioView: View {
             .padding(.vertical, 2.5)
             .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
 
+            if let toTimeline = onSwitchToTimeline {
+                Button {
+                    HapticsEngine.tick()
+                    toTimeline()
+                } label: {
+                    HStack(spacing: 2.5) {
+                        Image(systemName: "sun.horizon")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("辰光")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(palette.inkSoft)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("切换至十二时辰刻度光轴")
+            }
+
             Spacer()
 
             Text("淡果未做 · 亮果已成")
@@ -135,30 +175,43 @@ public struct MonthCalendarFolioView: View {
 
     private var monthGridBody: some View {
         LazyVGrid(columns: columns, spacing: 3) {
-            ForEach(gridDays, id: \.self) { ymd in
+            ForEach(Array(gridDays.enumerated()), id: \.element) { idx, ymd in
+                let row = idx / 7
+                let col = idx % 7
+                let waveDelay = Double(row + col) * 0.014
+
                 MonthDayCellView(
                     ymd: ymd,
                     viewingYear: year,
                     viewingMonth: month,
                     isSelected: ymd == selectedDayYMD,
                     isToday: ymd == todayYMD,
+                    isDropHovered: dragSession?.hoveredDayYMD == ymd,
                     summary: summaries[ymd],
-                    palette: palette
+                    palette: palette,
+                    dragSession: dragSession
                 ) {
                     HapticsEngine.tick()
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                         onSelectDay(ymd)
                     }
                 }
+                .rotation3DEffect(
+                    .degrees((waveRevealed || reduceMotion) ? 0 : Double(flipDirection) * 62),
+                    axis: (x: 1, y: -0.25, z: 0),
+                    perspective: 0.48
+                )
+                .scaleEffect((waveRevealed || reduceMotion) ? 1.0 : 0.86)
+                .opacity((waveRevealed || reduceMotion) ? 1.0 : 0.15)
+                .animation(
+                    reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.72).delay(waveDelay),
+                    value: waveRevealed
+                )
             }
         }
-        .id("\(year)-\(month)")
-        .transition(
-            .asymmetric(
-                insertion: .opacity.combined(with: .offset(y: CGFloat(flipDirection) * 10)),
-                removal: .opacity.combined(with: .offset(y: CGFloat(-flipDirection) * 10))
-            )
-        )
+        .onChange(of: "\(year)-\(month)") { _, _ in
+            triggerDominoWaveFlip()
+        }
     }
 
     public var body: some View {
@@ -182,8 +235,10 @@ private struct MonthDayCellView: View {
     let viewingMonth: Int
     let isSelected: Bool
     let isToday: Bool
+    let isDropHovered: Bool
     let summary: LocalTaskRepository.DaySummary?
     let palette: OrchardPalette
+    let dragSession: StickerDragSession?
     let onTap: () -> Void
 
     private var parsed: (year: Int, month: Int, day: Int) {
@@ -257,11 +312,30 @@ private struct MonthDayCellView: View {
                     )
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? palette.brand : (isToday ? palette.brand.opacity(0.45) : palette.line.opacity(isCurrentMonth ? 0.6 : 0.25)),
-                        lineWidth: isSelected ? 1.2 : 0.8
-                    )
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(
+                            isSelected ? palette.brand : (isToday ? palette.brand.opacity(0.45) : palette.line.opacity(isCurrentMonth ? 0.6 : 0.25)),
+                            lineWidth: isSelected ? 1.2 : 0.8
+                        )
+                    if isDropHovered {
+                        MagneticDropTargetHalo(color: palette.brand, cornerRadius: 6)
+                    }
+                }
+            )
+            .background(
+                GeometryReader { cellGeo in
+                    Color.clear
+                        .onAppear {
+                            dragSession?.registerDayCell(
+                                ymd: ymd,
+                                frame: cellGeo.frame(in: .named("StickerCardSpace"))
+                            )
+                        }
+                        .onChange(of: cellGeo.frame(in: .named("StickerCardSpace"))) { _, next in
+                            dragSession?.registerDayCell(ymd: ymd, frame: next)
+                        }
+                }
             )
             .opacity(isCurrentMonth ? 1.0 : 0.44)
         }

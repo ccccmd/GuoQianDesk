@@ -7,8 +7,11 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Collections.Generic;
 using GuoQianDesk.Core.Models;
 using GuoQianDesk.Core.Store;
+using GuoQianDesk.Core.Time;
+using GuoQianDesk.Windows.Views;
 
 namespace GuoQianDesk.Windows
 {
@@ -24,7 +27,7 @@ namespace GuoQianDesk.Windows
             string appVersion = Assembly.GetExecutingAssembly()
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
                 ?.Split('+')[0]
-                ?? "2.0.0";
+                ?? "2.1.0";
 
             // 1. CI 无头窗口几何与磁吸贴边自检模式
             if (e.Args.Any(a => string.Equals(a, "--verify-window-mechanics", StringComparison.OrdinalIgnoreCase)))
@@ -110,6 +113,20 @@ namespace GuoQianDesk.Windows
                 AssertClose(ribW, GuoQianDesk.Windows.MainWindow.RibbonCardWidth, "EdgeRibbon 宽度应为 26");
                 AssertClose(ribH, GuoQianDesk.Windows.MainWindow.RibbonCardHeight, "EdgeRibbon 高度应为 192");
 
+                // (3b) Stage 3 迷你燃香灵动浮囊 186x38 尺寸及进出阶位记忆校验
+                win.SwitchStage(WorkspaceCoordinator.CardStage.Expanded, fhdWorkArea);
+                store.ToggleFocusZipper(locked: true, taskTitle: "测试专注灵动浮囊");
+                store.EnterFocusPill();
+                win.ApplyStageGeometry(store.DesktopStage, fhdWorkArea, initialPlacement: false);
+                double pillCardW = win.Width - GuoQianDesk.Windows.MainWindow.ShadowPad * 2;
+                double pillCardH = win.Height - GuoQianDesk.Windows.MainWindow.ShadowPad * 2;
+                AssertClose(pillCardW, GuoQianDesk.Windows.MainWindow.FocusPillCardWidth, "FocusPill 宽度应为 186");
+                AssertClose(pillCardH, GuoQianDesk.Windows.MainWindow.FocusPillCardHeight, "FocusPill 高度应为 38");
+                store.ExitFocusPill();
+                if (store.DesktopStage != WorkspaceCoordinator.CardStage.Expanded)
+                    throw new InvalidOperationException("从 FocusPill 退出后未准确还原进囊前的 Expanded 阶位");
+                store.ToggleFocusZipper(locked: false);
+
                 // (4) 拖到左缘 <= 28px 自动磁吸左贴边
                 win.SwitchStage(WorkspaceCoordinator.CardStage.Compact, fhdWorkArea);
                 win.Left = 10 - GuoQianDesk.Windows.MainWindow.ShadowPad;
@@ -136,7 +153,7 @@ namespace GuoQianDesk.Windows
                 if (clampedCardH > shortScreen.Height - 24 + 0.5)
                     throw new InvalidOperationException($"低分辨率屏幕未正确钳制高度：{clampedCardH}");
 
-                Console.WriteLine("[PASS] Windows 三阶折笺尺寸、磁吸贴边、居中解绑与低分屏防截断自检全部通过。");
+                Console.WriteLine("[PASS] Windows 四阶折笺（含 186x38 燃香浮囊）、磁吸贴边、居中解绑与低分屏防截断自检全部通过。");
                 return 0;
             }
             catch (Exception ex)
@@ -206,7 +223,55 @@ namespace GuoQianDesk.Windows
                     GuoQianDesk.Windows.MainWindow.ExpandedCardHeight,
                     Path.Combine(outputDir, "win-ember-night.png"));
 
-                Console.WriteLine($"[PASS] 已成功输出 3 张 2x Retina Windows WPF 视觉快照至: {outputDir}");
+                // 4. 「宋式焚香」26 节点可破风拨烟流体专注幕（404 x 752 @ 2x = 808 x 1504）
+                store.SetTheme(WorkspaceCoordinator.ThemeStyle.SolarPaper);
+                store.ToggleFocusZipper(locked: true, taskTitle: "撰写第三章实验与消融分析");
+                store.SetIncenseCurtainOpen(true);
+                store.SetDesktopStage(WorkspaceCoordinator.CardStage.Expanded);
+                RenderCardToPng(
+                    win.BuildCardRootVisual(includeDropShadow: false),
+                    GuoQianDesk.Windows.MainWindow.ExpandedCardWidth,
+                    GuoQianDesk.Windows.MainWindow.ExpandedCardHeight,
+                    Path.Combine(outputDir, "win-incense-zen.png"));
+                store.SetIncenseCurtainOpen(false);
+
+                // 5. 「鎏金扫光」二十四节气阴阳藏印匣（392 x 424 @ 2x = 784 x 848）
+                var showcaseRecords = new List<SeasonalSealEngine.CompletionDayRecord>
+                {
+                    new("2026-02-05", 3, "立春开笔立签"),
+                    new("2026-03-21", 4, "春分校准实验基线"),
+                    new("2026-04-05", 5, "清明整理文献札记"),
+                    new("2026-05-22", 4, "小满复盘周度任务"),
+                    new("2026-06-21", 6, "夏至晨间核心推进"),
+                    new("2026-09-23", 5, "秋分归档季度成果"),
+                    new("2026-11-08", 4, "立冬收拢项目长串"),
+                    new("2026-12-08", 7, "大雪温茶撰写第三章"),
+                    new("2026-12-17", 3, "发布果签桌面端 v2.1.0")
+                };
+                var showcaseSeals = SeasonalSealEngine.ComputeSeals(showcaseRecords);
+                var solarPalette = OrchardPalette.Resolve(WorkspaceCoordinator.ThemeStyle.SolarPaper);
+                var cabinetContent = VisualSpectaclesBuilder.BuildSealCabinetCardContent(
+                    showcaseSeals,
+                    store.Almanac?.CurrentTerm ?? "大雪",
+                    solarPalette,
+                    WorkspaceCoordinator.ThemeStyle.SolarPaper,
+                    onClose: null);
+                var cabinetShell = OrchardTheme.CreateXuanGlassCard(
+                    solarPalette,
+                    WorkspaceCoordinator.ThemeStyle.SolarPaper,
+                    0.97,
+                    OrchardRadius.L,
+                    cabinetContent,
+                    trackHoverRim: false,
+                    includeDropShadow: false,
+                    animateAtmosphere: false);
+                RenderCardToPng(
+                    cabinetShell,
+                    392,
+                    424,
+                    Path.Combine(outputDir, "win-seal-cabinet.png"));
+
+                Console.WriteLine($"[PASS] 已成功输出 5 张 2x Retina Windows WPF 视觉快照至: {outputDir}");
                 return 0;
             }
             catch (Exception ex)

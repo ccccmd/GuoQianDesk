@@ -9,11 +9,15 @@ public struct MiniWeekRibbonView: View {
     public let timeZone: TimeZone
     public let summaries: [String: LocalTaskRepository.DaySummary]
     public let palette: OrchardPalette
+    public var dragSession: StickerDragSession?
+    public var onSwitchToTimeline: (() -> Void)?
     public let onSelectDay: (String) -> Void
     public let onExpandMonth: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var weekPillNS
+    @ViewState private var liquidScaleX: CGFloat = 1.0
+    @ViewState private var liquidScaleY: CGFloat = 1.0
     private let weekLabels = ["一", "二", "三", "四", "五", "六", "日"]
 
     public init(
@@ -23,6 +27,8 @@ public struct MiniWeekRibbonView: View {
         timeZone: TimeZone = .current,
         summaries: [String: LocalTaskRepository.DaySummary],
         palette: OrchardPalette,
+        dragSession: StickerDragSession? = nil,
+        onSwitchToTimeline: (() -> Void)? = nil,
         onSelectDay: @escaping (String) -> Void,
         onExpandMonth: @escaping () -> Void
     ) {
@@ -32,8 +38,25 @@ public struct MiniWeekRibbonView: View {
         self.timeZone = timeZone
         self.summaries = summaries
         self.palette = palette
+        self.dragSession = dragSession
+        self.onSwitchToTimeline = onSwitchToTimeline
         self.onSelectDay = onSelectDay
         self.onExpandMonth = onExpandMonth
+    }
+
+    private func triggerLiquidPulse() {
+        guard !reduceMotion else { return }
+        withAnimation(.easeOut(duration: 0.11)) {
+            liquidScaleX = 1.22
+            liquidScaleY = 0.86
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 110_000_000)
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.52)) {
+                liquidScaleX = 1.0
+                liquidScaleY = 1.0
+            }
+        }
     }
 
     public var body: some View {
@@ -46,9 +69,12 @@ public struct MiniWeekRibbonView: View {
                     let summary = summaries[ymd]
                     let badge = CnHolidayCalendar.badge(for: ymd)
 
+                    let isDropHovered = (dragSession?.hoveredDayYMD == ymd)
+
                     Button {
                         HapticsEngine.tick()
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.80)) {
+                        triggerLiquidPulse()
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.72)) {
                             onSelectDay(ymd)
                         }
                     } label: {
@@ -100,38 +126,74 @@ public struct MiniWeekRibbonView: View {
                                             RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
                                                 .strokeBorder(palette.brand.opacity(0.55), lineWidth: 1)
                                         )
+                                        .scaleEffect(x: liquidScaleX, y: liquidScaleY)
                                         .matchedGeometryEffect(id: "selectedWeekDay", in: weekPillNS)
                                 } else if isToday {
                                     RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
                                         .strokeBorder(palette.brand.opacity(0.32), lineWidth: 1)
                                 }
+
+                                if isDropHovered {
+                                    MagneticDropTargetHalo(color: palette.brand, cornerRadius: OrchardRadius.s)
+                                }
+                            }
+                        )
+                        .background(
+                            GeometryReader { cellGeo in
+                                Color.clear
+                                    .onAppear {
+                                        dragSession?.registerDayCell(
+                                            ymd: ymd,
+                                            frame: cellGeo.frame(in: .named("StickerCardSpace"))
+                                        )
+                                    }
+                                    .onChange(of: cellGeo.frame(in: .named("StickerCardSpace"))) { _, next in
+                                        dragSession?.registerDayCell(ymd: ymd, frame: next)
+                                    }
                             }
                         )
                     }
                     .buttonStyle(.plain)
                 }
 
-                // 右缘一键展卷完整月历按钮
-                Button {
-                    HapticsEngine.snap()
-                    onExpandMonth()
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: "calendar")
-                            .font(.system(size: 11, weight: .semibold))
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8.5, weight: .bold))
+                // 右缘「十二时辰光轴」与「展卷完整月历」双操作柱
+                VStack(spacing: 3) {
+                    if let toTimeline = onSwitchToTimeline {
+                        Button {
+                            HapticsEngine.tick()
+                            toTimeline()
+                        } label: {
+                            Image(systemName: "sun.horizon")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(palette.brand)
+                                .frame(width: 24, height: 19)
+                                .background(palette.brandSoft.opacity(0.75), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(palette.brand.opacity(0.35), lineWidth: 0.9)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("切换至 08:00–22:00 十二时辰刻度光轴")
                     }
-                    .foregroundStyle(palette.inkSoft)
-                    .frame(width: 24, height: 42)
-                    .background(palette.card.opacity(0.6), in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                            .strokeBorder(palette.line, lineWidth: 1)
-                    )
+
+                    Button {
+                        HapticsEngine.snap()
+                        onExpandMonth()
+                    } label: {
+                        Image(systemName: "calendar")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(palette.inkSoft)
+                            .frame(width: 24, height: onSwitchToTimeline == nil ? 42 : 20)
+                            .background(palette.card.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(palette.line, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("弹簧展卷完整 6×7 节气月历（⌘E）")
                 }
-                .buttonStyle(.plain)
-                .help("弹簧展卷完整 6×7 节气月历（⌘E）")
             }
 
             // 底部「今日辰光流逝金线」（严格按工作区/账号时区计算 00:00 -> 24:00 已过比例）

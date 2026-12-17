@@ -77,8 +77,31 @@ public struct StorageSettingsSheet: View {
                             ElementalThemeSwitcher(
                                 current: store.themeStyle,
                                 palette: palette,
-                                onSelect: { store.themeStyle = $0 }
+                                onSelect: { store.themeStyle = $0 },
+                                onSelectWithOrigin: { style, ox in
+                                    store.switchThemeWithCurtain(style, originNormX: ox, originNormY: 0.16)
+                                }
                             )
+
+                            HStack(spacing: 6) {
+                                Text("光影意境浓度")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(palette.inkSoft)
+                                Spacer()
+                                ForEach(WorkspaceCoordinator.AmbientVisualIntensity.allCases, id: \.rawValue) { level in
+                                    let active = (store.ambientVisualIntensity == level)
+                                    Button(level.label) {
+                                        HapticsEngine.tick()
+                                        store.ambientVisualIntensity = level
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                                    .foregroundStyle(active ? palette.onBrand : palette.inkSoft)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(active ? palette.brand : palette.trayBg, in: Capsule())
+                                }
+                            }
 
                             HStack(spacing: 8) {
                                 Text("壁纸透景")
@@ -345,7 +368,7 @@ public struct StorageSettingsSheet: View {
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(palette.inkSoft)
 
-                            Text("窗口内快捷键：⌘E 展卷/折叠月历  ·  ⌘, 打开设置  ·  ⌘C/⌘V/⌘Z 标准编辑")
+                            Text("窗口内快捷键：⌘K 寻签令  ·  ⌘E 展卷/折叠月历  ·  ⌘, 打开设置")
                                 .font(.system(size: 10))
                                 .foregroundStyle(palette.inkFaint)
 

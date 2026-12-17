@@ -11,6 +11,8 @@ public struct ZipperFocusCapsule: View {
     public let durationMinutes: Int
     public let palette: OrchardPalette
     public var onToggleLock: (Bool) -> Void
+    public var onOpenIncenseCurtain: (() -> Void)?
+    public var onShrinkToPill: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var dragProgress: CGFloat = 0
@@ -22,13 +24,17 @@ public struct ZipperFocusCapsule: View {
         remainingSeconds: Int,
         durationMinutes: Int,
         palette: OrchardPalette,
-        onToggleLock: @escaping (Bool) -> Void
+        onToggleLock: @escaping (Bool) -> Void,
+        onOpenIncenseCurtain: (() -> Void)? = nil,
+        onShrinkToPill: (() -> Void)? = nil
     ) {
         self.isLocked = isLocked
         self.remainingSeconds = remainingSeconds
         self.durationMinutes = durationMinutes
         self.palette = palette
         self.onToggleLock = onToggleLock
+        self.onOpenIncenseCurtain = onOpenIncenseCurtain
+        self.onShrinkToPill = onShrinkToPill
     }
 
     private var effectiveProgress: CGFloat {
@@ -118,25 +124,65 @@ public struct ZipperFocusCapsule: View {
                 }
                 .allowsHitTesting(false)
 
-                // 4.5 已合拢织物面上的精致皮牌倒计时徽章
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(Color(hex: "#CFDC5A"))
-                        .frame(width: 6, height: 6)
-                    Text("专注封签中 · \(formattedCountdown)")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color(hex: "#F8F5EC"))
-                        .contentTransition(reduceMotion ? .identity : .numericText())
+                // 4.5 已合拢织物面上的精致皮牌倒计时徽章 + 「守炉」焚香幕 / 「浮囊」迷你胶囊入口
+                HStack(spacing: 5) {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Color(hex: "#CFDC5A"))
+                            .frame(width: 6, height: 6)
+                        Text("专注 · \(formattedCountdown)")
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color(hex: "#F8F5EC"))
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule()
+                            .fill(palette.isDark ? Color(hex: "#28331D") : Color(hex: "#42522B"))
+                            .overlay(Capsule().strokeBorder(Color(hex: "#F3D999").opacity(0.38), lineWidth: 0.8))
+                    )
+
+                    if isLocked, let openIncense = onOpenIncenseCurtain {
+                        Button {
+                            HapticsEngine.snap()
+                            openIncense()
+                        } label: {
+                            HStack(spacing: 2.5) {
+                                Image(systemName: "flame.fill")
+                                    .font(.system(size: 9, weight: .bold))
+                                Text("守炉")
+                                    .font(.system(size: 9.5, weight: .bold))
+                            }
+                            .foregroundStyle(Color(hex: "#FFE7A3"))
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 3)
+                            .background(Color.black.opacity(0.24), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color(hex: "#F3D999").opacity(0.45), lineWidth: 0.8))
+                        }
+                        .buttonStyle(.plain)
+                        .help("展开「宋式焚香」26节点可破风拨烟流体专注幕")
+                    }
+
+                    if isLocked, let toPill = onShrinkToPill {
+                        Button {
+                            HapticsEngine.snap()
+                            toPill()
+                        } label: {
+                            Text("浮囊")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(Color(hex: "#F8F5EC"))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(Color.black.opacity(0.20), in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.7))
+                        }
+                        .buttonStyle(.plain)
+                        .help("收缩为 186×38 迷你燃香灵动浮囊")
+                    }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 3)
-                .background(
-                    Capsule()
-                        .fill(palette.isDark ? Color(hex: "#28331D") : Color(hex: "#42522B"))
-                        .overlay(Capsule().strokeBorder(Color(hex: "#F3D999").opacity(0.38), lineWidth: 0.8))
-                )
                 .frame(maxWidth: .infinity)
-                .padding(.trailing, 18)
+                .padding(.trailing, 24)
                 .mask(
                     HStack(spacing: 0) {
                         Rectangle().frame(width: min(w, max(0, zipperX - 4)))

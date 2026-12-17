@@ -14,6 +14,9 @@ public struct FrostedBasketPocketBar: View {
     public let onSelectFilter: (WorkspaceCoordinator.BasketFilter) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var pocketLiquidNS
+    @ViewState private var liquidScaleX: CGFloat = 1.0
+    @ViewState private var liquidScaleY: CGFloat = 1.0
 
     public init(
         countsByFruit: [FruitKind: Int],
@@ -31,12 +34,28 @@ public struct FrostedBasketPocketBar: View {
         self.onSelectFilter = onSelectFilter
     }
 
+    private func triggerLiquidStretch() {
+        guard !reduceMotion else { return }
+        withAnimation(.easeOut(duration: 0.11)) {
+            liquidScaleX = 1.18
+            liquidScaleY = 0.88
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 110_000_000)
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.54)) {
+                liquidScaleX = 1.0
+                liquidScaleY = 1.0
+            }
+        }
+    }
+
     public var body: some View {
         HStack(spacing: 5) {
             // 「全部」总签卡
             Button {
                 HapticsEngine.tick()
-                withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.80)) {
+                triggerLiquidStretch()
+                withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.72)) {
                     onSelectFilter(.all)
                 }
             } label: {
@@ -54,8 +73,16 @@ public struct FrostedBasketPocketBar: View {
                 .padding(.horizontal, 8)
                 .frame(height: 28)
                 .background(
-                    RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                        .fill(selected ? palette.brand : palette.card.opacity(0.75))
+                    ZStack {
+                        RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                            .fill(palette.card.opacity(0.75))
+                        if selected {
+                            RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                                .fill(palette.brand)
+                                .scaleEffect(x: liquidScaleX, y: liquidScaleY)
+                                .matchedGeometryEffect(id: "activeBasketLiquid", in: pocketLiquidNS)
+                        }
+                    }
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
@@ -63,8 +90,9 @@ public struct FrostedBasketPocketBar: View {
                 )
             }
             .buttonStyle(.plain)
+            .magneticPull(strength: 0.18, maxOffset: 2.2)
 
-            // 四果半透明磨砂果袋（悬停扇形探出待办小笺）
+            // 四果半透明磨砂果袋（悬停扇形探出 3D 全息待办小笺）
             ForEach(FruitKind.allCases) { fruit in
                 let count = countsByFruit[fruit] ?? 0
                 let isSelected = (activeFilter == .fruit(fruit))
@@ -72,11 +100,15 @@ public struct FrostedBasketPocketBar: View {
                     fruit: fruit,
                     count: count,
                     isSelected: isSelected,
+                    liquidNamespace: pocketLiquidNS,
+                    liquidScaleX: liquidScaleX,
+                    liquidScaleY: liquidScaleY,
                     palette: palette,
                     previewTasks: previewProvider(fruit)
                 ) {
                     HapticsEngine.tick()
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.80)) {
+                    triggerLiquidStretch()
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.72)) {
                         onSelectFilter(isSelected ? .all : .fruit(fruit))
                     }
                 }
@@ -90,12 +122,16 @@ private struct SingleFrostedPocket: View {
     let fruit: FruitKind
     let count: Int
     let isSelected: Bool
+    let liquidNamespace: Namespace.ID
+    let liquidScaleX: CGFloat
+    let liquidScaleY: CGFloat
     let palette: OrchardPalette
     let previewTasks: [TaskItem]
     let action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var isHovered: Bool = false
+    @ViewState private var hoverNormX: Double = 0.5
 
     /// 靠近窗口左/右边缘的果袋向内侧微调扇形探卡水平中心，杜绝最右侧「柠檬」探卡溢出 404pt 窗口边界被裁切
     private var fanHorizontalGuardOffset: CGFloat {
@@ -113,9 +149,10 @@ private struct SingleFrostedPocket: View {
                 FanOutMiniCardsOverlay(
                     fruit: fruit,
                     tasks: previewTasks,
+                    hoverNormX: hoverNormX,
                     palette: palette
                 )
-                .offset(x: fanHorizontalGuardOffset, y: -46)
+                .offset(x: fanHorizontalGuardOffset, y: -48)
                 .transition(reduceMotion ? .opacity : .scale(scale: 0.76, anchor: .bottom).combined(with: .opacity))
                 .zIndex(30)
             }
@@ -141,7 +178,13 @@ private struct SingleFrostedPocket: View {
                 .background(
                     ZStack(alignment: .top) {
                         RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                            .fill(isSelected ? palette.fruitTone(fruit) : palette.card.opacity(isHovered ? 0.94 : 0.72))
+                            .fill(palette.card.opacity(isHovered ? 0.94 : 0.72))
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                                .fill(palette.fruitTone(fruit))
+                                .scaleEffect(x: liquidScaleX, y: liquidScaleY)
+                                .matchedGeometryEffect(id: "activeBasketLiquid", in: liquidNamespace)
+                        }
                         Capsule()
                             .fill(Color.white.opacity(palette.isDark ? 0.14 : 0.65))
                             .frame(height: 1.2)
@@ -159,11 +202,22 @@ private struct SingleFrostedPocket: View {
                 .scaleEffect((isHovered && !reduceMotion) ? 1.03 : 1.0)
             }
             .buttonStyle(.plain)
+            .magneticPull(strength: 0.22, maxOffset: 2.6)
             .accessibilityLabel("\(fruit.label)果篮，待办 \(count) 项")
         }
-        .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.72)) {
-                isHovered = hovering
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let pt):
+                hoverNormX = min(1.0, max(0.0, Double(pt.x / 68.0)))
+                if !isHovered {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.72)) {
+                        isHovered = true
+                    }
+                }
+            case .ended:
+                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.72)) {
+                    isHovered = false
+                }
             }
         }
     }
@@ -172,6 +226,7 @@ private struct SingleFrostedPocket: View {
 private struct FanOutMiniCardsOverlay: View {
     let fruit: FruitKind
     let tasks: [TaskItem]
+    let hoverNormX: Double
     let palette: OrchardPalette
 
     private var angles: [Double] {
@@ -183,11 +238,12 @@ private struct FanOutMiniCardsOverlay: View {
     }
 
     var body: some View {
+        let tiltY = (hoverNormX - 0.5) * 14.0
         ZStack {
             ForEach(Array(tasks.prefix(3).enumerated().reversed()), id: \.element.id) { idx, item in
                 let angle = angles[min(angles.count - 1, idx)]
                 let dx = xOffsets[min(xOffsets.count - 1, idx)]
-                let dy = CGFloat(idx) * -5
+                let dy = CGFloat(idx) * -5.5
 
                 HStack(spacing: 4) {
                     Circle()
@@ -200,14 +256,31 @@ private struct FanOutMiniCardsOverlay: View {
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4)
-                .frame(width: 112, alignment: .leading)
-                .background(palette.cardRaised.opacity(0.96), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .frame(width: 116, alignment: .leading)
+                .background(
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(palette.cardRaised.opacity(0.97))
+                        // 3D 全息斜向鎏金扫光带
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: max(0, hoverNormX - 0.25)),
+                                .init(color: Color(hex: "#FFE7A3").opacity(0.24), location: min(1, max(0, hoverNormX))),
+                                .init(color: .clear, location: min(1, hoverNormX + 0.25))
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(palette.fruitCat(fruit).opacity(0.45), lineWidth: 0.9)
+                        .strokeBorder(palette.fruitCat(fruit).opacity(0.48), lineWidth: 0.9)
                 )
-                .shadow(color: Color.black.opacity(palette.isDark ? 0.42 : 0.14), radius: 5, y: 2)
+                .shadow(color: Color.black.opacity(palette.isDark ? 0.42 : 0.16), radius: 6, y: 2.5)
                 .rotationEffect(.degrees(angle), anchor: .bottom)
+                .rotation3DEffect(.degrees(tiltY), axis: (x: -0.2, y: 1, z: 0), perspective: 0.5)
                 .offset(x: dx, y: dy)
             }
         }

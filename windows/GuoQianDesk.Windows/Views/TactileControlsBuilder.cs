@@ -619,9 +619,11 @@ namespace GuoQianDesk.Windows.Views
             int remainingSeconds,
             int durationMinutes,
             OrchardPalette palette,
-            Action<bool> onToggleLock)
+            Action<bool> onToggleLock,
+            Action? onOpenIncenseCurtain = null,
+            Action? onShrinkToPill = null)
         {
-            return new ZipperFocusControl(isLocked, remainingSeconds, durationMinutes, palette, onToggleLock);
+            return new ZipperFocusControl(isLocked, remainingSeconds, durationMinutes, palette, onToggleLock, onOpenIncenseCurtain, onShrinkToPill);
         }
 
         private sealed class ZipperFocusControl : Grid
@@ -647,7 +649,9 @@ namespace GuoQianDesk.Windows.Views
                 int remainingSeconds,
                 int durationMinutes,
                 OrchardPalette palette,
-                Action<bool> onToggleLock)
+                Action<bool> onToggleLock,
+                Action? onOpenIncenseCurtain = null,
+                Action? onShrinkToPill = null)
             {
                 Height = CapsuleHeight;
                 _isLocked = isLocked;
@@ -701,7 +705,15 @@ namespace GuoQianDesk.Windows.Views
                 _teethCanvas = new Canvas { IsHitTestVisible = false, ClipToBounds = true };
                 Children.Add(_teethCanvas);
 
-                // 4. 已合拢织物面上的精致皮牌倒计时徽章
+                // 4. 已合拢织物面上的精致皮牌倒计时徽章 + 「守炉」焚香幕 / 「浮囊」迷你胶囊入口
+                var centerBadgesHost = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 24, 0)
+                };
+
                 var badgeRow = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
@@ -713,13 +725,13 @@ namespace GuoQianDesk.Windows.Views
                     Height = 6,
                     Fill = OrchardTheme.HexBrush("#CFDC5A"),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 6, 0)
+                    Margin = new Thickness(0, 0, 5, 0)
                 });
                 badgeRow.Children.Add(new TextBlock
                 {
-                    Text = $"专注封签中 · {countdown}",
+                    Text = $"专注 · {countdown}",
                     FontFamily = OrchardTheme.MonoFont,
-                    FontSize = 11,
+                    FontSize = 10.5,
                     FontWeight = FontWeights.Bold,
                     Foreground = OrchardTheme.HexBrush("#F8F5EC"),
                     VerticalAlignment = VerticalAlignment.Center
@@ -731,13 +743,63 @@ namespace GuoQianDesk.Windows.Views
                     Background = OrchardTheme.HexBrush(palette.IsDark ? "#28331D" : "#42522B"),
                     BorderBrush = OrchardTheme.HexBrush("#F3D999", 0.38),
                     BorderThickness = new Thickness(0.8),
-                    Padding = new Thickness(10, 2.5, 10, 2.5),
-                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Padding = new Thickness(8, 2.5, 8, 2.5),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 18, 0),
                     Child = badgeRow
                 };
-                _badgeClipHost = new Border { Child = leatherBadge, IsHitTestVisible = false };
+                centerBadgesHost.Children.Add(leatherBadge);
+
+                if (isLocked && onOpenIncenseCurtain != null)
+                {
+                    var incenseChip = new Border
+                    {
+                        CornerRadius = new CornerRadius(9),
+                        Background = OrchardTheme.Brush(Colors.Black, 0.24),
+                        BorderBrush = OrchardTheme.HexBrush("#F3D999", 0.45),
+                        BorderThickness = new Thickness(0.8),
+                        Padding = new Thickness(6.5, 2.2, 6.5, 2.2),
+                        Margin = new Thickness(5, 0, 0, 0),
+                        Child = new TextBlock
+                        {
+                            Text = "守炉",
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 9.5,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = OrchardTheme.HexBrush("#FFE7A3")
+                        }
+                    };
+                    centerBadgesHost.Children.Add(OrchardTheme.CreateBareButton(
+                        incenseChip,
+                        "展开「宋式焚香」26节点可破风拨烟流体专注幕",
+                        onClick: onOpenIncenseCurtain));
+                }
+
+                if (isLocked && onShrinkToPill != null)
+                {
+                    var pillChip = new Border
+                    {
+                        CornerRadius = new CornerRadius(9),
+                        Background = OrchardTheme.Brush(Colors.Black, 0.20),
+                        BorderBrush = OrchardTheme.Brush(Colors.White, 0.26),
+                        BorderThickness = new Thickness(0.7),
+                        Padding = new Thickness(6, 2.2, 6, 2.2),
+                        Margin = new Thickness(4, 0, 0, 0),
+                        Child = new TextBlock
+                        {
+                            Text = "浮囊",
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 9.5,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = OrchardTheme.HexBrush("#F8F5EC")
+                        }
+                    };
+                    centerBadgesHost.Children.Add(OrchardTheme.CreateBareButton(
+                        pillChip,
+                        "收缩为 186×38 迷你燃香灵动浮囊",
+                        onClick: onShrinkToPill));
+                }
+
+                _badgeClipHost = new Border { Child = centerBadgesHost, IsHitTestVisible = isLocked };
                 Children.Add(_badgeClipHost);
 
                 // 5. 外框边线
@@ -971,10 +1033,12 @@ namespace GuoQianDesk.Windows.Views
                 Margin = new Thickness(0, 0, 4, 0),
                 Child = allRow
             };
-            var allBtn = OrchardTheme.CreateBareButton(
-                allCard,
-                $"全部果篮，待办 {totalTaskCount} 项",
-                onClick: () => onSelectFilter(WorkspaceCoordinator.BasketFilter.All));
+            var allBtn = OrchardMotionHelpers.AttachMagneticPull(
+                OrchardTheme.CreateBareButton(
+                    allCard,
+                    $"全部果篮，待办 {totalTaskCount} 项",
+                    onClick: () => onSelectFilter(WorkspaceCoordinator.BasketFilter.All)),
+                0.18, 2.2);
             Grid.SetColumn(allBtn, 0);
             barGrid.Children.Add(allBtn);
 
@@ -1121,14 +1185,16 @@ namespace GuoQianDesk.Windows.Views
                 if (fanPopup != null) fanPopup.IsOpen = false;
             };
 
-            return OrchardTheme.CreateBareButton(
-                pocketBorder,
-                $"{fruit.Label()}果篮，待办 {count} 项",
-                onClick: () =>
-                {
-                    if (fanPopup != null) fanPopup.IsOpen = false;
-                    onClick();
-                });
+            return OrchardMotionHelpers.AttachMagneticPull(
+                OrchardTheme.CreateBareButton(
+                    pocketBorder,
+                    $"{fruit.Label()}果篮，待办 {count} 项",
+                    onClick: () =>
+                    {
+                        if (fanPopup != null) fanPopup.IsOpen = false;
+                        onClick();
+                    }),
+                0.22, 2.6);
         }
 
         private static FrameworkElement BuildFanOutCardsVisual(
@@ -1168,11 +1234,23 @@ namespace GuoQianDesk.Windows.Views
                 tg.Children.Add(new RotateTransform(angles[Math.Min(2, idx)]));
                 tg.Children.Add(new TranslateTransform(dxArr[Math.Min(2, idx)], -idx * 5.5));
 
+                var cardFill = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1),
+                    GradientStops = new GradientStopCollection
+                    {
+                        new GradientStop(OrchardTheme.WithAlpha(palette.CardRaised, 0.98), 0.0),
+                        new GradientStop(OrchardTheme.Hex(palette.IsDark ? "#3A3226" : "#FFF8E3", 0.98), 0.50),
+                        new GradientStop(OrchardTheme.WithAlpha(palette.CardRaised, 0.98), 1.0)
+                    }
+                };
+
                 var miniCard = new Border
                 {
-                    Width = 114,
+                    Width = 116,
                     CornerRadius = new CornerRadius(6),
-                    Background = OrchardTheme.Brush(palette.CardRaised, 0.97),
+                    Background = cardFill,
                     BorderBrush = OrchardTheme.Brush(palette.FruitCat(fruit), 0.48),
                     BorderThickness = new Thickness(0.9),
                     Padding = new Thickness(7, 4, 7, 4),
@@ -1201,7 +1279,8 @@ namespace GuoQianDesk.Windows.Views
         public static FrameworkElement CreateElementalThemeSwitcher(
             WorkspaceCoordinator.ThemeStyle current,
             OrchardPalette palette,
-            Action<WorkspaceCoordinator.ThemeStyle> onSelect)
+            Action<WorkspaceCoordinator.ThemeStyle> onSelect,
+            Action<WorkspaceCoordinator.ThemeStyle, double>? onSelectWithOrigin = null)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal };
             WorkspaceCoordinator.ThemeStyle[] styles =
@@ -1211,9 +1290,10 @@ namespace GuoQianDesk.Windows.Views
                 WorkspaceCoordinator.ThemeStyle.MorningGlass
             };
 
-            foreach (var style in styles)
+            for (int sIdx = 0; sIdx < styles.Length; sIdx++)
             {
-                var captured = style;
+                var captured = styles[sIdx];
+                double approxOriginX = 0.18 + sIdx * 0.22;
                 bool active = current == captured;
 
                 Color bgCol = !active
@@ -1312,10 +1392,18 @@ namespace GuoQianDesk.Windows.Views
                     Child = pillGrid
                 };
 
-                var btn = OrchardTheme.CreateBareButton(
-                    pillBorder,
-                    $"主题：{captured.ThemeTitle()}",
-                    onClick: () => onSelect(captured));
+                var btn = OrchardMotionHelpers.AttachMagneticPull(
+                    OrchardTheme.CreateBareButton(
+                        pillBorder,
+                        $"主题：{captured.ThemeTitle()}",
+                        onClick: () =>
+                        {
+                            if (onSelectWithOrigin != null)
+                                onSelectWithOrigin(captured, approxOriginX);
+                            else
+                                onSelect(captured);
+                        }),
+                    0.18, 2.2);
                 row.Children.Add(btn);
             }
 
@@ -1330,7 +1418,9 @@ namespace GuoQianDesk.Windows.Views
             bool isToday,
             SolarAlmanac.AlmanacSnapshot? almanac,
             OrchardPalette palette,
-            Action onTapToday)
+            Action onTapToday,
+            int unlockedSealCount = 0,
+            Action? onTapSolarTerm = null)
         {
             int dayNum = 17;
             int monthIdx = 12;
@@ -1461,32 +1551,48 @@ namespace GuoQianDesk.Windows.Views
                     Margin = new Thickness(0, 2, 0, 0)
                 };
 
-                almRow.Children.Add(new Border
+                string sealLabel = unlockedSealCount > 0
+                    ? $"{almanac.CurrentTerm}·{almanac.PentadOrder} 印{unlockedSealCount}"
+                    : $"{almanac.CurrentTerm}·{almanac.PentadOrder}";
+
+                var sealChip = new Border
                 {
                     CornerRadius = new CornerRadius(3.5),
                     Background = OrchardTheme.Brush(almanac.IsExactTermDay ? palette.Brand : palette.BrandSoft),
-                    Padding = new Thickness(4.5, 0.8, 4.5, 0.8),
+                    BorderBrush = OrchardTheme.Brush(palette.Brand, 0.32),
+                    BorderThickness = new Thickness(0.8),
+                    Padding = new Thickness(5, 1.0, 5, 1.0),
                     Child = new TextBlock
                     {
-                        Text = $"{almanac.CurrentTerm}·{almanac.PentadOrder}",
+                        Text = sealLabel,
                         FontFamily = OrchardTheme.SerifFont,
                         FontSize = 9.5,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = OrchardTheme.Brush(almanac.IsExactTermDay ? palette.OnBrand : palette.Brand)
                     }
-                });
+                };
+
+                if (onTapSolarTerm != null)
+                {
+                    almRow.Children.Add(OrchardTheme.CreateBareButton(
+                        sealChip,
+                        $"掀开「四时印谱 · 二十四节气藏印匣」（已解锁 {unlockedSealCount}/24 枚）",
+                        onClick: onTapSolarTerm));
+                }
+                else
+                {
+                    almRow.Children.Add(sealChip);
+                }
 
                 almRow.Children.Add(new TextBlock
                 {
-                    Text = $"{almanac.LunarText} · {almanac.Phenology}",
+                    Text = almanac.Phenology,
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 10,
                     FontWeight = FontWeights.Medium,
                     Foreground = OrchardTheme.Brush(palette.InkFaint),
                     Margin = new Thickness(4.5, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    MaxWidth = 115
+                    VerticalAlignment = VerticalAlignment.Center
                 });
                 infoCol.Children.Add(almRow);
             }

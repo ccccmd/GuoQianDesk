@@ -8,10 +8,22 @@ public struct QuickCaptureBarView: View {
     public let timeZone: TimeZone
     public let palette: OrchardPalette
     public var autoFocus: Bool = false
+    public var onOpenPalette: (() -> Void)?
     public let onSubmitText: (String) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var text: String = ""
+    @ViewState private var promptIndex: Int = 0
+    @ViewState private var vanishingGhostText: String? = nil
+    @ViewState private var vanishProgress: Bool = false
     @FocusState private var isFocused: Bool
+
+    private let inspirationPrompts = [
+        "一句话记签：明早9点组会 @糖葫芦 #科研 !!",
+        "试着记：每天晨跑30分钟 @网球",
+        "试着记：周五前提交实验终稿 45m @糖葫芦",
+        "试着记：买全麦吐司与咖啡豆 @面包"
+    ]
 
     public init(
         lists: [TaskList],
@@ -19,6 +31,7 @@ public struct QuickCaptureBarView: View {
         timeZone: TimeZone,
         palette: OrchardPalette,
         autoFocus: Bool = false,
+        onOpenPalette: (() -> Void)? = nil,
         onSubmitText: @escaping (String) -> Void
     ) {
         self.lists = lists
@@ -26,6 +39,7 @@ public struct QuickCaptureBarView: View {
         self.timeZone = timeZone
         self.palette = palette
         self.autoFocus = autoFocus
+        self.onOpenPalette = onOpenPalette
         self.onSubmitText = onSubmitText
     }
 
@@ -56,17 +70,30 @@ public struct QuickCaptureBarView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(isFocused ? palette.brand : palette.inkFaint)
 
-                TextField(
-                    "",
-                    text: $text,
-                    prompt: Text("一句话记签：明早9点组会 @糖葫芦 #科研 !!")
-                        .foregroundColor(palette.inkFaint)
-                )
+                ZStack(alignment: .leading) {
+                    TextField(
+                        "",
+                        text: $text,
+                        prompt: Text(inspirationPrompts[promptIndex % inspirationPrompts.count])
+                            .foregroundColor(palette.inkFaint)
+                    )
                     .textFieldStyle(.plain)
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(palette.ink)
                     .focused($isFocused)
                     .onSubmit(commitInput)
+
+                    if let ghost = vanishingGhostText, !reduceMotion {
+                        Text(ghost)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(palette.brand)
+                            .lineLimit(1)
+                            .offset(y: vanishProgress ? -18 : 0)
+                            .opacity(vanishProgress ? 0.0 : 0.9)
+                            .blur(radius: vanishProgress ? 2.5 : 0)
+                            .allowsHitTesting(false)
+                    }
+                }
 
                 if !text.isEmpty {
                     Button(action: commitInput) {
@@ -77,6 +104,20 @@ public struct QuickCaptureBarView: View {
                             .background(palette.brand, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                } else if let openPalette = onOpenPalette {
+                    Button {
+                        HapticsEngine.tick()
+                        openPalette()
+                    } label: {
+                        Text("⌘K")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(palette.inkFaint)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 2)
+                            .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("唤出「寻签令」双栖搜签与命令面板（⌘K）")
                 }
             }
             .padding(.horizontal, 9)
@@ -86,6 +127,14 @@ public struct QuickCaptureBarView: View {
                 RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
                     .strokeBorder(isFocused ? palette.brand.opacity(0.75) : palette.lineStrong.opacity(0.75), lineWidth: 1)
             )
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_500_000_000)
+                if text.isEmpty && !isFocused {
+                    promptIndex = (promptIndex + 1) % inspirationPrompts.count
+                }
+            }
         }
         .onAppear {
             if autoFocus {
@@ -100,6 +149,18 @@ public struct QuickCaptureBarView: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         HapticsEngine.snap()
+        if !reduceMotion {
+            vanishingGhostText = trimmed
+            vanishProgress = false
+            withAnimation(.easeOut(duration: 0.28)) {
+                vanishProgress = true
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                vanishingGhostText = nil
+                vanishProgress = false
+            }
+        }
         onSubmitText(trimmed)
         text = ""
     }

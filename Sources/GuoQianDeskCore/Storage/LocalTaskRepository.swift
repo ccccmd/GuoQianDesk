@@ -609,6 +609,92 @@ public final class LocalTaskRepository: @unchecked Sendable {
         return (gridDays, summaryMap)
     }
 
+    // MARK: - 节气藏印汇总、非循环逾期清酸队列与「寻签令」全文检索
+
+    /// 聚合全年每日收果记录（顶层非软删 `completions` ∪ 未落入日志的顶层 `done` 任务），供二十四节气藏印匣推演
+    public func fetchDailyCompletionSummaries(in tz: TimeZone) throws -> [SeasonalSealEngine.CompletionDayRecord] {
+        let rawAll = try fetchAllActiveTasksRaw()
+        let subtaskIDs = Set(rawAll.filter { $0.parent_id != nil }.map(\.id))
+        let topAll = rawAll.filter { $0.parent_id == nil }
+        let deletedIDs = try fetchSoftDeletedTaskIDs()
+        let completionLogs = try fetchActiveCompletionLogs(excludingDeletedIDs: deletedIDs.union(subtaskIDs))
+
+        var countByDay: [String: Int] = [:]
+        var sampleByDay: [String: String] = [:]
+        var loggedDoneTaskDay = Set<String>()
+
+        for log in completionLogs {
+            guard let ymd = TimeZoneHelper.ymd(of: log.completed_at, in: tz) else { continue }
+            loggedDoneTaskDay.insert("\(ymd)#\(log.task_id)")
+            countByDay[ymd, default: 0] += 1
+            if sampleByDay[ymd] == nil && !log.task_title.isEmpty {
+                sampleByDay[ymd] = log.task_title
+            }
+        }
+
+        for task in topAll where task.status == .done {
+            guard let ymd = TimeZoneHelper.ymd(of: task.completed_at, in: tz) else { continue }
+            let key = "\(ymd)#\(task.id)"
+            if !loggedDoneTaskDay.contains(key) {
+                countByDay[ymd, default: 0] += 1
+                if sampleByDay[ymd] == nil && !task.title.isEmpty {
+                    sampleByDay[ymd] = task.title
+                }
+            }
+        }
+
+        return countByDay.keys.sorted().map { ymd in
+            SeasonalSealEngine.CompletionDayRecord(
+                dayYMD: ymd,
+                count: countByDay[ymd] ?? 0,
+                sampleTitle: sampleByDay[ymd]
+            )
+        }
+    }
+
+    /// 获取当前所有可进入 3D「清酸台」重排的非循环顶层逾期待办（遵守 `AGENTS.md`：循环任务不进入自动改期）
+    public func fetchOverduePendingTasks(todayYMD: String, in tz: TimeZone) throws -> [TaskItem] {
+        let topAll = try fetchAllActiveTasksRaw().filter { $0.parent_id == nil }
+        let overdue = topAll.filter { task in
+            guard task.status == .pending,
+                  task.bucket == .active,
+                  task.recur == nil,
+                  !task.virtualOccurrence,
+                  let effYMD = TimeZoneHelper.ymd(of: task.effectiveISO, in: tz) else {
+                return false
+            }
+            return effYMD < todayYMD
+        }
+        return overdue.sorted { a, b in
+            let ay = TimeZoneHelper.ymd(of: a.effectiveISO, in: tz) ?? todayYMD
+            let by = TimeZoneHelper.ymd(of: b.effectiveISO, in: tz) ?? todayYMD
+            if ay != by { return ay < by }
+            return Self.compareTasksForDisplay(a, b, todayYMD: todayYMD, in: tz)
+        }
+    }
+
+    /// 「寻签令」双栖检索：按标题、备注、清单名与 `#标签` 检索任务（待办优先）
+    public func searchTasks(query: String, todayYMD: String, in tz: TimeZone, limit: Int = 18) throws -> [TaskItem] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let topAll = try fetchAllActiveTasksRaw().filter { $0.parent_id == nil }
+        let candidates: [TaskItem]
+        if trimmed.isEmpty {
+            candidates = topAll.filter { $0.status == .pending }
+        } else {
+            candidates = topAll.filter { task in
+                if task.title.lowercased().contains(trimmed) { return true }
+                if task.notes.lowercased().contains(trimmed) { return true }
+                if let listName = task.list?.name.lowercased(), listName.contains(trimmed) { return true }
+                if task.tags.contains(where: { $0.name.lowercased().contains(trimmed) || "#\($0.name.lowercased())".contains(trimmed) }) {
+                    return true
+                }
+                return false
+            }
+        }
+        let sorted = candidates.sorted { Self.compareTasksForDisplay($0, $1, todayYMD: todayYMD, in: tz) }
+        return Array(sorted.prefix(max(1, limit)))
+    }
+
     // MARK: - 任务增删改与完成 / 撤销
 
     public func createTask(

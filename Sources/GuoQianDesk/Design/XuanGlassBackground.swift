@@ -43,19 +43,28 @@ public struct XuanGlassCardSurface: View {
     public let paperOpacity: Double
     public let cornerRadius: CGFloat
     public var trackHoverRim: Bool
+    public var visualIntensity: WorkspaceCoordinator.AmbientVisualIntensity
+    public var particleKind: SeasonalSealEngine.AtmosphericParticleKind
+    public var timeZone: TimeZone
 
     public init(
         palette: OrchardPalette,
         themeStyle: WorkspaceCoordinator.ThemeStyle,
         paperOpacity: Double,
         cornerRadius: CGFloat = OrchardRadius.l,
-        trackHoverRim: Bool = true
+        trackHoverRim: Bool = true,
+        visualIntensity: WorkspaceCoordinator.AmbientVisualIntensity = .full,
+        particleKind: SeasonalSealEngine.AtmosphericParticleKind = .winterSnow,
+        timeZone: TimeZone = .current
     ) {
         self.palette = palette
         self.themeStyle = themeStyle
         self.paperOpacity = paperOpacity
         self.cornerRadius = cornerRadius
         self.trackHoverRim = trackHoverRim
+        self.visualIntensity = visualIntensity
+        self.particleKind = particleKind
+        self.timeZone = timeZone
     }
 
     private var effectivePaperAlpha: Double {
@@ -111,7 +120,16 @@ public struct XuanGlassCardSurface: View {
                 )
             }
 
-            // 4. 宣纸细纤维微肌理（静态光栅化缓存）
+            // 4. 「晴窗竹影」实时斜阳窗棂、微风摇曳竹叶虚影与节气微粒大气层
+            WindowSunlightAtmosphereLayer(
+                palette: palette,
+                themeStyle: themeStyle,
+                intensity: visualIntensity,
+                particleKind: particleKind,
+                timeZone: timeZone
+            )
+
+            // 5. 宣纸细纤维微肌理（静态光栅化缓存）
             XuanPaperFiberOverlay(isDark: palette.isDark)
                 .allowsHitTesting(false)
         }
@@ -120,7 +138,8 @@ public struct XuanGlassCardSurface: View {
             SpecularRimOverlay(
                 palette: palette,
                 cornerRadius: cornerRadius,
-                trackHover: trackHoverRim
+                trackHover: trackHoverRim,
+                enableSubsurfaceSheen: visualIntensity == .full
             )
         )
     }
@@ -131,6 +150,7 @@ private struct SpecularRimOverlay: View {
     let palette: OrchardPalette
     let cornerRadius: CGFloat
     let trackHover: Bool
+    var enableSubsurfaceSheen: Bool = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var hoverLocation: CGPoint? = nil
@@ -149,16 +169,36 @@ private struct SpecularRimOverlay: View {
                         x: min(1, max(0, pt.x / cx)),
                         y: min(1, max(0, pt.y / cy))
                     )
+
+                    // 亚表面漫反射追光金晕（Subsurface Paper Sheen）
+                    if enableSubsurfaceSheen {
+                        shape.fill(
+                            RadialGradient(
+                                colors: [
+                                    palette.isDark
+                                        ? Color(hex: "#F6C85A").opacity(0.085)
+                                        : Color(hex: "#FFE7A3").opacity(0.13),
+                                    palette.brand.opacity(palette.isDark ? 0.035 : 0.025),
+                                    .clear
+                                ],
+                                center: unit,
+                                startRadius: 4,
+                                endRadius: 165
+                            )
+                        )
+                        .allowsHitTesting(false)
+                    }
+
                     shape.strokeBorder(
                         RadialGradient(
                             colors: [
-                                palette.isDark ? Color(hex: "#F6C85A").opacity(0.78) : Color.white.opacity(0.95),
-                                palette.brand.opacity(palette.isDark ? 0.42 : 0.28),
+                                palette.isDark ? Color(hex: "#F6C85A").opacity(0.84) : Color.white.opacity(0.96),
+                                palette.brand.opacity(palette.isDark ? 0.45 : 0.32),
                                 .clear
                             ],
                             center: unit,
                             startRadius: 4,
-                            endRadius: 170
+                            endRadius: 175
                         ),
                         lineWidth: 1.35
                     )

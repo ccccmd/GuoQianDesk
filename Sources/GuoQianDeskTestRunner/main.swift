@@ -455,12 +455,123 @@ func runSyncProtocolAndSemverSuite() throws {
     let rewrittenComplete = childComplete.rewritten(with: ["tmp_child": 109])
     expectEqual(rewrittenComplete.target_id, .id(109), "target_id temp string rewritten to server Int 109")
 
+    expect(GitHubReleaseChecker.compareSemver("2.1.0", isNewerThan: "2.0.0"), "2.1.0 > 2.0.0")
     expect(GitHubReleaseChecker.compareSemver("1.1.0", isNewerThan: "1.0.1"), "1.1.0 > 1.0.1")
     expect(GitHubReleaseChecker.compareSemver("1.0.1", isNewerThan: "1.0.0"), "1.0.1 > 1.0.0")
     expect(!GitHubReleaseChecker.compareSemver("1.0.1", isNewerThan: "1.0.1"), "1.0.1 == 1.0.1")
     expect(GuoQianAPIClient.isPrivateNetworkHost("192.168.3.202"), "LAN IP recognized")
     expect(GuoQianAPIClient.isPrivateNetworkHost("100.88.1.5"), "Tailscale IP recognized")
     expect(!GuoQianAPIClient.isPrivateNetworkHost("todo.example.com"), "Public host requires HTTPS")
+}
+
+// MARK: - Suite 8: v2.1.0 节气藏印匣、钟摆入历/15m 辰光磁吸撤销、清酸台、燃香浮囊记忆与寻签令检索
+
+@MainActor
+func runVisualImpactV21Suite() throws {
+    print("==> [8/8] Running v2.1.0 Seasonal Seals, Timeline 15m Snap, Triage Deck, FocusPill & Search Suite...")
+
+    // 1. 二十四节气藏印匣推演：跨年冬至（12-25 与 01-02）合并钤印 + 阴阳印交替 + 四季大气微粒映射
+    let seals = SeasonalSealEngine.computeSeals(from: [
+        .init(dayYMD: "2026-04-06", count: 2, sampleTitle: "清明踏青整理"),
+        .init(dayYMD: "2026-12-25", count: 3, sampleTitle: "冬至岁末收官"),
+        .init(dayYMD: "2027-01-02", count: 4, sampleTitle: "跨年冬至续章")
+    ])
+    expectEqual(seals.count, 24, "24 solar terms generated")
+    expectEqual(seals[0].isIntaglio, true, "Even index 0 uses intaglio (阴文满朱)")
+    expectEqual(seals[1].isIntaglio, false, "Odd index 1 uses relief (阳文朱框)")
+    let qingming = seals.first(where: { $0.name == "清明" })!
+    expect(qingming.unlocked, "清明 unlocked")
+    expectEqual(qingming.count, 2, "清明 count 2")
+    expectEqual(qingming.firstDay, "2026-04-06", "清明 firstDay")
+    let dongzhi = seals.first(where: { $0.name == "冬至" })!
+    expect(dongzhi.unlocked, "Cross-year 冬至 unlocked")
+    expectEqual(dongzhi.count, 7, "Cross-year 冬至 sums Dec 25 (3) + Jan 02 (4) = 7")
+    expectEqual(dongzhi.firstDay, "2026-12-25", "Earliest 冬至 stamp day recorded")
+
+    expectEqual(SeasonalSealEngine.particleKind(forTermName: "清明"), .springPetalRain, "Spring term -> springPetalRain")
+    expectEqual(SeasonalSealEngine.particleKind(forTermName: "夏至"), .summerSunMote, "Summer term -> summerSunMote")
+    expectEqual(SeasonalSealEngine.particleKind(forTermName: "秋分"), .autumnGinkgo, "Autumn term -> autumnGinkgo")
+    expectEqual(SeasonalSealEngine.particleKind(forTermName: "大雪"), .winterSnow, "Winter term -> winterSnow")
+
+    // 2. WorkspaceCoordinator 空间交互状态机：钟摆拖拽排期 + 15m 辰光磁吸 + 一键无损撤销 + 循环任务拒拖保护
+    let wsDir = FileManager.default.temporaryDirectory.appendingPathComponent("gq_v21_test_\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: wsDir) }
+    let suiteDefaults = UserDefaults(suiteName: "com.ccccmd.guoqiandesk.v21.\(UUID().uuidString)")!
+    let store = WorkspaceCoordinator(appSupportRoot: wsDir, defaults: suiteDefaults, appVersion: "2.1.0")
+    let tz = store.activeTimeZone
+
+    // 循环任务禁止拖拽改期（AGENTS.md 铁律：防止破坏循环锚点）
+    if let recurTask = store.todayTasks.first(where: { $0.recur != nil }) {
+        let scheduledRecur = store.scheduleTaskOnDate(recurTask, targetYMD: TimeZoneHelper.shiftYMD(store.todayYMD, days: 2))
+        expectEqual(scheduledRecur, false, "Recurring task strictly rejects drag-scheduling")
+    }
+
+    // 普通待办钟摆拖入后天 + 14:08 自动 15m 磁吸为 14:15 + Undo 完整恢复原时间戳
+    let normalTask = store.todayTasks.first(where: { $0.status == .pending && $0.recur == nil })!
+    let origPlan = normalTask.plan_at
+    let origDue = normalTask.due_at
+    let dayAfterTomorrow = TimeZoneHelper.shiftYMD(store.todayYMD, days: 2)
+    expectEqual(store.scheduleTaskOnDate(normalTask, targetYMD: dayAfterTomorrow), true, "Drag-scheduled onto target date")
+    store.selectDay(dayAfterTomorrow)
+    let movedOnDay = store.selectedDayTasks.first(where: { $0.realTaskID == normalTask.realTaskID })
+    expect(movedOnDay != nil, "Task appears on target date after drag-schedule")
+
+    if let undoDrag = store.undoStack.first {
+        store.performUndo(undoDrag)
+        store.selectDay(store.todayYMD)
+        let restored = store.todayTasks.first(where: { $0.realTaskID == normalTask.realTaskID })
+        expectEqual(restored?.plan_at, origPlan, "Undo drag-schedule restores exact original plan_at")
+        expectEqual(restored?.due_at, origDue, "Undo drag-schedule restores exact original due_at")
+    }
+
+    let latestNormal = store.todayTasks.first(where: { $0.realTaskID == normalTask.realTaskID })!
+    expectEqual(store.scheduleTaskAtClock(latestNormal, dayYMD: store.todayYMD, hour: 14, quarterMinute: 8), true, "Scheduled on 12-Shichen timeline")
+    let timedTask = store.todayTasks.first(where: { $0.realTaskID == normalTask.realTaskID })!
+    expectEqual(TimeZoneHelper.hm(of: timedTask.effectiveISO, in: tz), "14:15", "14:08 snaps cleanly to nearest 15m grid 14:15")
+
+    // 3. 逾期柠檬「清酸台」扑克分拣与「积压 N 天的酸，挤掉了」回执文案
+    let fiveDaysAgoYMD = TimeZoneHelper.shiftYMD(store.todayYMD, days: -5)
+    let (oy, om, od) = TimeZoneHelper.parseYMD(fiveDaysAgoYMD)!
+    let overdueFiveISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: oy, month: om, day: od, hour: 10, minute: 0, in: tz))
+    let lemonListID = store.lists.first(where: { $0.kind == .tanghulu })?.id
+    let acidTask = store.createTask(
+        draft: TaskDraft(title: "积压五天的实验图表精修", notes: "补充显著性检验误差棒", list_id: lemonListID, due_at: overdueFiveISO, tag_names: ["论文图表"])
+    )!
+    expect(store.overdueTriageQueue.contains(where: { $0.realTaskID == acidTask.id }), "5-day overdue non-recurring task enters OverdueTriageQueue")
+
+    // 「寻签令」全文检索匹配标题、手札备注与 #标签
+    expect(store.searchTasks(query: "误差棒").contains(where: { $0.realTaskID == acidTask.id }), "Command search matches task notes")
+    expect(store.searchTasks(query: "论文图表").contains(where: { $0.realTaskID == acidTask.id }), "Command search matches #tag name")
+
+    // 清酸台移入「择日再议」并支持撤销
+    let triageItem = store.overdueTriageQueue.first(where: { $0.realTaskID == acidTask.id })!
+    store.applyTriageDecision(triageItem, decision: .moveToSomeday)
+    expect(!store.overdueTriageQueue.contains(where: { $0.realTaskID == acidTask.id }), "Moved to Someday leaves OverdueTriageQueue")
+    if let undoSomeday = store.undoStack.first {
+        store.performUndo(undoSomeday)
+    }
+    expect(store.overdueTriageQueue.contains(where: { $0.realTaskID == acidTask.id }), "Undo restores task back to OverdueTriageQueue")
+
+    // 直接划销积压 >=3 天任务触发「积压 N 天的酸，挤掉了」柠檬专属回执
+    let restoredAcid = store.overdueTriageQueue.first(where: { $0.realTaskID == acidTask.id })!
+    store.toggleComplete(restoredAcid)
+    expect(store.undoStack.first?.message.contains("天的酸，挤掉了") == true, "Completing >=3d overdue task emits signature lemon squeeze message")
+
+    // 4. Stage 3 迷你燃香灵动浮囊阶位记忆与解锁自动退囊
+    store.desktopStage = .expanded
+    store.toggleFocusZipper(locked: true, taskTitle: "宋式焚香专注测试")
+    store.enterFocusPill()
+    expectEqual(store.desktopStage, .focusPill, "Entered Stage 3 FocusPill")
+    store.exitFocusPill()
+    expectEqual(store.desktopStage, .expanded, "ExitFocusPill restores Expanded stage")
+    store.enterFocusPill()
+    store.toggleFocusZipper(locked: false)
+    expectEqual(store.desktopStage, .expanded, "Unlocking focus automatically exits FocusPill back to Expanded")
+
+    // 5. 昼夜圆形扩散帷幕状态流转
+    store.switchThemeWithCurtain(.emberNight, originNormX: 0.72, originNormY: 0.08)
+    expectEqual(store.themeStyle, .emberNight, "Circular curtain switched theme to EmberNight")
+    expect(store.activeThemeReveal != nil, "ThemeRevealTransition snapshot emitted")
 }
 
 // MARK: - Optional Live E2E Suite against GuoQian Fastify Server
@@ -596,6 +707,7 @@ Task { @MainActor in
         try runSQLiteRepositorySuite()
         try runOutboxAndWorkspaceCoordinatorSuite()
         try runSyncProtocolAndSemverSuite()
+        try runVisualImpactV21Suite()
 
         if CommandLine.arguments.contains("--e2e"),
            let e2eURL = ProcessInfo.processInfo.environment["GUOQIAN_E2E_URL"],

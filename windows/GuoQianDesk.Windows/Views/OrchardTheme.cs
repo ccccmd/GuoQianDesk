@@ -11,6 +11,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using GuoQianDesk.Core.Models;
 using GuoQianDesk.Core.Store;
+using GuoQianDesk.Core.Time;
 
 namespace GuoQianDesk.Windows.Views
 {
@@ -236,7 +237,9 @@ namespace GuoQianDesk.Windows.Views
         Checkmark,
         SunDay,
         FlameEmber,
-        SparkleGlass
+        SparkleGlass,
+        Sundial,
+        DragArrows
     }
 
     public static class OrchardTheme
@@ -376,7 +379,11 @@ namespace GuoQianDesk.Windows.Views
             double cornerRadius,
             UIElement childContent,
             bool trackHoverRim = true,
-            bool includeDropShadow = true)
+            bool includeDropShadow = true,
+            WorkspaceCoordinator.AmbientVisualIntensity visualIntensity = WorkspaceCoordinator.AmbientVisualIntensity.Full,
+            SeasonalSealEngine.AtmosphericParticleKind particleKind = SeasonalSealEngine.AtmosphericParticleKind.WinterSnow,
+            TimeZoneInfo? timeZone = null,
+            bool animateAtmosphere = true)
         {
             double effectiveAlpha = style == WorkspaceCoordinator.ThemeStyle.MorningGlass
                 ? Math.Clamp(paperOpacity * 0.80, 0.56, 0.86)
@@ -439,8 +446,25 @@ namespace GuoQianDesk.Windows.Views
                 IsHitTestVisible = false
             };
 
+            var atmosphereLayer = new WindowSunlightAtmosphereControl(
+                palette,
+                style,
+                visualIntensity,
+                particleKind,
+                timeZone ?? TimeZoneInfo.Local,
+                animateLoop: animateAtmosphere && trackHoverRim);
+
+            var subsurfaceSheenBorder = new Border
+            {
+                CornerRadius = new CornerRadius(Math.Max(1, cornerRadius - 1)),
+                Background = Brushes.Transparent,
+                IsHitTestVisible = false
+            };
+
             var stackGrid = new Grid();
+            stackGrid.Children.Add(atmosphereLayer);
             stackGrid.Children.Add(fiberLayer);
+            stackGrid.Children.Add(subsurfaceSheenBorder);
             stackGrid.Children.Add(topHighlight);
             stackGrid.Children.Add(childContent);
             outer.Child = stackGrid;
@@ -455,9 +479,23 @@ namespace GuoQianDesk.Windows.Views
                     RadiusY = 0.65,
                     GradientStops = new GradientStopCollection
                     {
-                        new GradientStop(palette.IsDark ? Hex("#EF7A63", 0.78) : Hex("#FFFFFF", 0.95), 0.0),
-                        new GradientStop(WithAlpha(palette.Brand, 0.36), 0.35),
+                        new GradientStop(palette.IsDark ? Hex("#F6C85A", 0.84) : Hex("#FFFFFF", 0.96), 0.0),
+                        new GradientStop(WithAlpha(palette.Brand, 0.38), 0.35),
                         new GradientStop(palette.LineStrong, 1.0)
+                    }
+                };
+
+                var subsurfaceHoverBrush = new RadialGradientBrush
+                {
+                    GradientOrigin = new Point(0.5, 0.0),
+                    Center = new Point(0.5, 0.0),
+                    RadiusX = 0.45,
+                    RadiusY = 0.45,
+                    GradientStops = new GradientStopCollection
+                    {
+                        new GradientStop(palette.IsDark ? Hex("#F6C85A", 0.085) : Hex("#FFE7A3", 0.13), 0.0),
+                        new GradientStop(WithAlpha(palette.Brand, 0.025), 0.50),
+                        new GradientStop(Colors.Transparent, 1.0)
                     }
                 };
 
@@ -472,11 +510,20 @@ namespace GuoQianDesk.Windows.Views
                     rimHoverBrush.GradientOrigin = pt;
                     if (!ReferenceEquals(outer.BorderBrush, rimHoverBrush))
                         outer.BorderBrush = rimHoverBrush;
+
+                    if (visualIntensity == WorkspaceCoordinator.AmbientVisualIntensity.Full)
+                    {
+                        subsurfaceHoverBrush.Center = pt;
+                        subsurfaceHoverBrush.GradientOrigin = pt;
+                        if (!ReferenceEquals(subsurfaceSheenBorder.Background, subsurfaceHoverBrush))
+                            subsurfaceSheenBorder.Background = subsurfaceHoverBrush;
+                    }
                 };
 
                 outer.MouseLeave += (_, _) =>
                 {
                     outer.BorderBrush = defaultRimBrush;
+                    subsurfaceSheenBorder.Background = Brushes.Transparent;
                 };
             }
 
@@ -512,6 +559,8 @@ namespace GuoQianDesk.Windows.Views
                 VectorIconKind.SunDay => "M 8,5.0 A 3.0,3.0 0 1 1 7.99,5.0 Z M 8,1.6 L 8,3.0 M 8,13.0 L 8,14.4 M 1.6,8 L 3.0,8 M 13.0,8 L 14.4,8 M 3.5,3.5 L 4.5,4.5 M 11.5,11.5 L 12.5,12.5 M 12.5,3.5 L 11.5,4.5 M 4.5,11.5 L 3.5,12.5",
                 VectorIconKind.FlameEmber => "M 8.4,2.0 C 10.6,4.8 12.6,6.8 12.2,10.0 C 11.9,12.4 10.1,13.8 8.0,13.8 C 5.6,13.8 3.8,12.0 3.8,9.6 C 3.8,7.7 4.9,6.2 6.0,5.2 C 5.9,6.7 6.8,7.4 7.4,7.4 C 7.1,5.3 7.4,3.4 8.4,2.0 Z",
                 VectorIconKind.SparkleGlass => "M 8.0,2.0 L 9.3,6.2 L 13.5,7.5 L 9.3,8.8 L 8.0,13.0 L 6.7,8.8 L 2.5,7.5 L 6.7,6.2 Z",
+                VectorIconKind.Sundial => "M 2.5,12.5 L 13.5,12.5 M 4.0,12.5 A 4.0,4.0 0 0 1 12.0,12.5 M 8.0,12.5 L 10.8,6.0 M 8.0,3.2 L 8.0,4.6",
+                VectorIconKind.DragArrows => "M 8.0,2.2 L 8.0,13.8 M 2.2,8.0 L 13.8,8.0 M 6.2,4.0 L 8.0,2.2 L 9.8,4.0 M 6.2,12.0 L 8.0,13.8 L 9.8,12.0 M 4.0,6.2 L 2.2,8.0 L 4.0,9.8 M 12.0,6.2 L 13.8,8.0 L 12.0,9.8",
                 _ => "M 3,8 L 13,8"
             };
 

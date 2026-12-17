@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -16,6 +17,7 @@ using GuoQianDesk.Core.Sync;
 using GuoQianDesk.Core.Time;
 using GuoQianDesk.Windows.Interop;
 using IoPath = System.IO.Path;
+using TaskStatus = GuoQianDesk.Core.Models.TaskStatus;
 using WinForms = System.Windows.Forms;
 
 namespace GuoQianDesk.Windows.Views
@@ -44,7 +46,11 @@ namespace GuoQianDesk.Windows.Views
             Action<int?> onMoveList,
             Action onOpenEditor,
             Action onFocusTask,
-            Action onEraseDelete)
+            Action onEraseDelete,
+            bool isSubtasksRecentlyCleared = false,
+            StickerDragSessionWpf? dragSession = null,
+            FrameworkElement? dragCardRoot = null,
+            Action? onInkBloom = null)
         {
             bool isDone = task.Status == TaskStatus.Done;
             bool isSyntheticLog = task.IsSyntheticCompletionRow;
@@ -53,6 +59,16 @@ namespace GuoQianDesk.Windows.Views
                 ? TimeZoneHelper.DueBadgeText(task.EffectiveIso, todayYmd, timeZone)
                 : null;
             int overdueDays = dueInfo?.OverdueDays ?? 0;
+            bool isFreshMorningBread = false;
+            if (!isDone && task.FruitKind == FruitKind.Bread &&
+                TimeZoneHelper.ParseIso(task.EffectiveIso, timeZone) is DateTimeOffset breadDt)
+            {
+                int hr = TimeZoneHelper.GetWallParts(breadDt, timeZone).Hour;
+                isFreshMorningBread = hr >= 5 && hr < 12;
+            }
+
+            var bgLayers = new Grid();
+            bool completeLocked = false;
 
             var outerCol = new StackPanel { Orientation = Orientation.Vertical };
 
@@ -73,10 +89,24 @@ namespace GuoQianDesk.Windows.Views
                 task.VirtualOccurrence
                     ? "未来循环实例不可提前勾选"
                     : (isDone ? "点击撤回此次完成" : "点击完成点亮果子"),
-                onClick: () =>
+                onClick: async () =>
                 {
-                    if (!task.VirtualOccurrence)
+                    if (task.VirtualOccurrence || completeLocked) return;
+                    onInkBloom?.Invoke();
+
+                    if (isDone || OrchardTheme.ReduceMotion)
+                    {
                         onToggleComplete(task);
+                        return;
+                    }
+
+                    completeLocked = true;
+                    bgLayers.Children.Add(FruitVectorRenderer.CreateCalligraphicAndFruitBurstOverlay(
+                        task.FruitKind,
+                        overdueDays > 0,
+                        palette));
+                    await Task.Delay(115);
+                    onToggleComplete(task);
                 });
             checkBtn.IsEnabled = !task.VirtualOccurrence;
             checkBtn.VerticalAlignment = VerticalAlignment.Center;
@@ -110,6 +140,26 @@ namespace GuoQianDesk.Windows.Views
             titleWrap.Children.Add(titleTb);
 
             var inlineBadges = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (isFreshMorningBread)
+            {
+                inlineBadges.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(3.5),
+                    Background = OrchardTheme.Brush(palette.FruitTone(FruitKind.Bread)),
+                    BorderBrush = OrchardTheme.Brush(palette.FruitCat(FruitKind.Bread), 0.35),
+                    BorderThickness = new Thickness(0.7),
+                    Padding = new Thickness(4.5, 0.8, 4.5, 0.8),
+                    Margin = new Thickness(5, 0, 0, 0),
+                    Child = new TextBlock
+                    {
+                        Text = "新鲜出炉",
+                        FontFamily = OrchardTheme.SerifFont,
+                        FontSize = 8.5,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = OrchardTheme.Brush(palette.FruitCat(FruitKind.Bread))
+                    }
+                });
+            }
             if (task.Subtasks.Total > 0 && !isSyntheticLog)
             {
                 var miniBadge = FruitVectorRenderer.CreateMiniSubtaskSkewerBadge(
@@ -237,6 +287,12 @@ namespace GuoQianDesk.Windows.Views
 
             if (dueInfo is var (dueText, ovDays))
             {
+                if (ovDays >= 3)
+                {
+                    var acidDots = FruitVectorRenderer.CreateLemonAcidityDots(ovDays, palette);
+                    acidDots.Margin = new Thickness(0, 0, 4, 0);
+                    statusGroup.Children.Add(acidDots);
+                }
                 if (ovDays >= 7)
                 {
                     statusGroup.Children.Add(new Border
@@ -275,6 +331,48 @@ namespace GuoQianDesk.Windows.Views
                 VerticalAlignment = VerticalAlignment.Center,
                 Visibility = Visibility.Collapsed
             };
+            if (!isDone && !isSyntheticLog && task.Recur == null && !task.VirtualOccurrence &&
+                dragSession != null && dragCardRoot != null)
+            {
+                var dragHandle = new Border
+                {
+                    Width = 20,
+                    Height = 20,
+                    CornerRadius = new CornerRadius(5),
+                    Background = OrchardTheme.Brush(palette.BrandSoft),
+                    Margin = new Thickness(0, 0, 3, 0),
+                    Cursor = Cursors.SizeAll,
+                    ToolTip = "按住拖入上方日历格或十二时辰光轴排期",
+                    Child = OrchardTheme.CreateVectorIcon(VectorIconKind.DragArrows, 10, palette.Brand)
+                };
+                dragHandle.MouseLeftButtonDown += (_, e) =>
+                {
+                    e.Handled = true;
+                    dragHandle.CaptureMouse();
+                    dragSession.BeginDrag(task, dragCardRoot, e.GetPosition(dragCardRoot), palette);
+                };
+                dragHandle.MouseMove += (_, e) =>
+                {
+                    if (dragHandle.IsMouseCaptured)
+                    {
+                        e.Handled = true;
+                        dragSession.UpdateDrag(dragCardRoot, e.GetPosition(dragCardRoot), palette);
+                    }
+                };
+                dragHandle.MouseLeftButtonUp += (_, e) =>
+                {
+                    if (dragHandle.IsMouseCaptured)
+                    {
+                        e.Handled = true;
+                        dragHandle.ReleaseMouseCapture();
+                        dragSession.EndDrag(
+                            (dragCardRoot.Tag as WorkspaceCoordinator)!,
+                            dragCardRoot,
+                            e.GetPosition(dragCardRoot));
+                    }
+                };
+                hoverTools.Children.Add(dragHandle);
+            }
             hoverTools.Children.Add(CreateRowQuickToolButton(
                 VectorIconKind.SubtaskIndent,
                 "展开/添加子任务竹签串",
@@ -352,6 +450,11 @@ namespace GuoQianDesk.Windows.Views
                     subListStack.Children.Add(subRow);
                 }
                 spineGrid.Children.Add(subListStack);
+                bool allSubsDone = subtasks.Count > 0 && subtasks.All(s => s.Status == TaskStatus.Done);
+                if (allSubsDone || isSubtasksRecentlyCleared)
+                {
+                    spineGrid.Children.Add(FruitVectorRenderer.CreateSubtaskClearedSeal(palette));
+                }
                 subArena.Children.Add(spineGrid);
 
                 // 添加子任务输入框
@@ -413,7 +516,6 @@ namespace GuoQianDesk.Windows.Views
             }
 
             // 背景：宣纸行卡 + 逾期柠檬晕染
-            var bgLayers = new Grid();
             double baseCardAlpha = isDone ? 0.48 : 0.80;
             var cardFillBorder = new Border
             {
@@ -1126,8 +1228,8 @@ namespace GuoQianDesk.Windows.Views
         {
             var palette = OrchardPalette.Resolve(store.CurrentTheme);
 
-            Title = "果签速记";
-            Width = 456;
+            Title = "寻签令 · 果签双栖搜签与速记";
+            Width = 468;
             SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -1138,7 +1240,7 @@ namespace GuoQianDesk.Windows.Views
             WindowStartupLocation = WindowStartupLocation.Manual;
 
             Left = monitorWorkArea.Left + (monitorWorkArea.Width - Width) * 0.5;
-            Top = monitorWorkArea.Top + monitorWorkArea.Height * 0.24;
+            Top = monitorWorkArea.Top + monitorWorkArea.Height * 0.22;
 
             SourceInitialized += (_, _) =>
             {
@@ -1151,62 +1253,20 @@ namespace GuoQianDesk.Windows.Views
                 if (IsVisible) Close();
             };
 
-            var col = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(14, 12, 14, 12) };
-
-            var headGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-            headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var titleStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            titleStack.Children.Add(FruitVectorRenderer.CreateFruitEmblem(FruitKind.Tanghulu, 16, FruitVisualMode.Flat, palette, solo: true));
-            titleStack.Children.Add(new TextBlock
-            {
-                Text = "果签速记  ·  支持 @清单 #标签 明天9点 每周一 !!",
-                FontFamily = OrchardTheme.PrimaryFont,
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = OrchardTheme.Brush(palette.InkSoft),
-                Margin = new Thickness(6, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            Grid.SetColumn(titleStack, 0);
-            headGrid.Children.Add(titleStack);
-
-            var escHint = new TextBlock
-            {
-                Text = "Esc 关闭",
-                FontFamily = OrchardTheme.MonoFont,
-                FontSize = 10,
-                Foreground = OrchardTheme.Brush(palette.InkFaint),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(escHint, 1);
-            headGrid.Children.Add(escHint);
-            col.Children.Add(headGrid);
-
-            col.Children.Add(CalendarAndCaptureBuilder.CreateQuickCaptureBar(
-                store.Lists,
-                store.Tags,
-                store.ActiveTimeZone,
+            var paletteCtrl = VisualSpectaclesBuilder.CreateCommandPaletteControl(
+                store,
                 palette,
-                raw =>
+                onOpenSealCabinet: Close,
+                onOpenDayPoster: Close,
+                onSelectTask: tapped =>
                 {
-                    store.QuickAdd(raw);
+                    if (TimeZoneHelper.Ymd(tapped.EffectiveIso, store.ActiveTimeZone) is string ymd)
+                        store.SelectDay(ymd);
                     Close();
                 },
-                autoFocus: true,
-                onCancelEscape: Close));
-
-            var card = OrchardTheme.CreateXuanGlassCard(
-                palette,
-                store.CurrentTheme,
-                0.96,
-                OrchardRadius.L,
-                col,
-                trackHoverRim: false,
-                includeDropShadow: true);
-            card.Margin = new Thickness(16);
-            Content = card;
+                onClose: Close);
+            paletteCtrl.Margin = new Thickness(16);
+            Content = paletteCtrl;
         }
     }
 
@@ -1353,7 +1413,42 @@ namespace GuoQianDesk.Windows.Views
                 {
                     _store.SetTheme(nextTheme);
                     RebuildUi();
+                },
+                onSelectWithOrigin: (nextTheme, ox) =>
+                {
+                    _store.SwitchThemeWithCurtain(nextTheme, ox, 0.16);
+                    RebuildUi();
                 }));
+
+            // 光影意境浓度档位切换
+            var intensityRow = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+            intensityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            intensityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            intensityRow.Children.Add(new TextBlock
+            {
+                Text = "光影意境浓度（晴窗竹影 · 节气微粒 · 水墨洇染）",
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 11,
+                FontWeight = FontWeights.Medium,
+                Foreground = OrchardTheme.Brush(palette.InkSoft),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var intPills = new StackPanel { Orientation = Orientation.Horizontal };
+            intPills.Children.Add(BuildMiniActionPill(
+                "灵动满血",
+                palette,
+                _store.VisualIntensity == WorkspaceCoordinator.AmbientVisualIntensity.Full,
+                () => { _store.SetVisualIntensity(WorkspaceCoordinator.AmbientVisualIntensity.Full); RebuildUi(); }));
+            var subtleBtn = BuildMiniActionPill(
+                "静谧微光",
+                palette,
+                _store.VisualIntensity == WorkspaceCoordinator.AmbientVisualIntensity.Subtle,
+                () => { _store.SetVisualIntensity(WorkspaceCoordinator.AmbientVisualIntensity.Subtle); RebuildUi(); });
+            subtleBtn.Margin = new Thickness(5, 0, 0, 0);
+            intPills.Children.Add(subtleBtn);
+            Grid.SetColumn(intPills, 1);
+            intensityRow.Children.Add(intPills);
+            sec1.Children.Add(intensityRow);
 
             var opacityGrid = new Grid { Margin = new Thickness(0, 9, 0, 8) };
             opacityGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });

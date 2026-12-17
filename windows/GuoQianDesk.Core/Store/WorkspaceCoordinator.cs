@@ -26,9 +26,29 @@ namespace GuoQianDesk.Core.Store
 
         public enum WindowPinMode { DesktopWallpaper, FloatingTop, TrayOnly }
 
-        public enum CardStage { EdgeRibbon, Compact, Expanded }
+        public enum CardStage { EdgeRibbon, FocusPill, Compact, Expanded }
+
+        public enum AmbientVisualIntensity { Full, Subtle }
+
+        public enum CalendarDisplayMode { WeekOrMonth, DaylightTimeline }
+
+        public enum TriageDecision { DoToday, DeferTomorrow, MoveToSomeday, CompleteNow }
 
         public enum DockSide { None, Left, Right }
+
+        public sealed record InkBloomBurst(
+            string Id,
+            double NormX,
+            double NormY,
+            string ColorHex,
+            DateTimeOffset CreatedAt);
+
+        public sealed record ThemeRevealTransition(
+            string Id,
+            ThemeStyle PreviousTheme,
+            double OriginNormX,
+            double OriginNormY,
+            DateTimeOffset StartedAt);
 
         public readonly record struct BasketFilter(bool IsAll, FruitKind? Fruit, int? CustomListId)
         {
@@ -37,7 +57,7 @@ namespace GuoQianDesk.Core.Store
             public static BasketFilter FromCustomList(int id) => new(false, null, id);
         }
 
-        public enum UndoActionType { Completed, SoftDeleted, FoldedCompleted }
+        public enum UndoActionType { Completed, SoftDeleted, FoldedCompleted, Rescheduled }
 
         public sealed class UndoTicket
         {
@@ -46,6 +66,8 @@ namespace GuoQianDesk.Core.Store
             public UndoActionType ActionType { get; init; }
             public int TaskId { get; set; }
             public string? PrevDueAt { get; init; }
+            public string? PrevPlanAt { get; init; }
+            public TaskBucket PrevBucket { get; init; } = TaskBucket.Active;
             public int? CompletionRowId { get; init; }
             public List<int> SoftDeletedIds { get; set; } = new();
             public string DeletedStamp { get; init; } = "";
@@ -66,6 +88,8 @@ namespace GuoQianDesk.Core.Store
             public bool GlobalHotkeysEnabled { get; set; } = true;
             public int FocusDurationMinutes { get; set; } = 25;
             public string DockedSide { get; set; } = "Right";
+            public string AmbientVisualIntensity { get; set; } = "Full";
+            public string CalendarDisplayMode { get; set; } = "WeekOrMonth";
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -88,9 +112,12 @@ namespace GuoQianDesk.Core.Store
         public WindowPinMode PinMode { get; private set; } = WindowPinMode.FloatingTop;
         public bool GlobalHotkeysEnabled { get; private set; } = true;
         public DockSide DockedSide { get; set; } = DockSide.Right;
+        public AmbientVisualIntensity VisualIntensity { get; private set; } = AmbientVisualIntensity.Full;
+        public CalendarDisplayMode ActiveCalendarMode { get; private set; } = CalendarDisplayMode.WeekOrMonth;
 
         public CardStage DesktopStage { get; private set; } = CardStage.Compact;
         public CardStage TrayFlyoutStage { get; private set; } = CardStage.Compact;
+        public CardStage StageBeforeFocusPill { get; private set; } = CardStage.Compact;
 
         public string TodayYmd { get; private set; } = "";
         public string SelectedDayYmd { get; private set; } = "";
@@ -127,6 +154,13 @@ namespace GuoQianDesk.Core.Store
         public HashSet<string> ArrivingKeys { get; } = new();
         public FlyingFruitEvent? ActiveFlight { get; private set; }
         public bool CelebrationSealVisible { get; private set; }
+        public List<InkBloomBurst> InkBlooms { get; } = new();
+        public ThemeRevealTransition? ActiveThemeReveal { get; private set; }
+        public int? RecentlyClearedSubtaskParentId { get; private set; }
+        public List<SeasonalSealEngine.StampedTermInfo> SeasonalSeals { get; private set; } = new();
+        public List<TaskItem> OverdueTriageQueue { get; private set; } = new();
+        public bool IsOverdueTriageOpen { get; private set; }
+        public bool IsIncenseCurtainOpen { get; private set; }
 
         public bool IsFocusLocked { get; private set; }
         public int FocusDurationMinutes { get; private set; } = 25;
@@ -134,7 +168,7 @@ namespace GuoQianDesk.Core.Store
         public string? FocusBoundTaskTitle { get; private set; }
         public int? FocusBoundTaskId { get; private set; }
 
-        public WorkspaceCoordinator(string? appSupportRoot = null, string appVersion = "2.0.0")
+        public WorkspaceCoordinator(string? appSupportRoot = null, string appVersion = "2.1.0")
         {
             AppVersion = appVersion;
             _appSupportRoot = appSupportRoot ?? Path.Combine(
@@ -151,6 +185,8 @@ namespace GuoQianDesk.Core.Store
             FocusDurationMinutes = Math.Clamp(_prefs.FocusDurationMinutes, 5, 90);
             FocusRemainingSeconds = FocusDurationMinutes * 60;
             if (Enum.TryParse<DockSide>(_prefs.DockedSide, true, out var ds)) DockedSide = ds;
+            if (Enum.TryParse<AmbientVisualIntensity>(_prefs.AmbientVisualIntensity, true, out var vi)) VisualIntensity = vi;
+            if (Enum.TryParse<CalendarDisplayMode>(_prefs.CalendarDisplayMode, true, out var cm)) ActiveCalendarMode = cm;
 
             var defaultFile = Path.Combine(_appSupportRoot, "standalone", "guoqian_local.sqlite");
             var preferredFile = !string.IsNullOrWhiteSpace(_prefs.CustomStandaloneDir)
@@ -256,6 +292,8 @@ namespace GuoQianDesk.Core.Store
             _prefs.GlobalHotkeysEnabled = GlobalHotkeysEnabled;
             _prefs.FocusDurationMinutes = FocusDurationMinutes;
             _prefs.DockedSide = DockedSide.ToString();
+            _prefs.AmbientVisualIntensity = VisualIntensity.ToString();
+            _prefs.CalendarDisplayMode = ActiveCalendarMode.ToString();
             try
             {
                 File.WriteAllText(_prefsPath, JsonSerializer.Serialize(_prefs, new JsonSerializerOptions { WriteIndented = true }));
@@ -271,6 +309,97 @@ namespace GuoQianDesk.Core.Store
             CurrentTheme = theme;
             SavePreferences();
             NotifyAll();
+        }
+
+        public void SwitchThemeWithCurtain(ThemeStyle nextTheme, double originNormX = 0.86, double originNormY = 0.06)
+        {
+            if (CurrentTheme == nextTheme) return;
+            var prev = CurrentTheme;
+            ActiveThemeReveal = new ThemeRevealTransition(
+                Guid.NewGuid().ToString("N"),
+                prev,
+                Math.Clamp(originNormX, 0.02, 0.98),
+                Math.Clamp(originNormY, 0.02, 0.98),
+                DateTimeOffset.UtcNow);
+            CurrentTheme = nextTheme;
+            SavePreferences();
+            NotifyAll();
+            _ = ClearThemeRevealLaterAsync(ActiveThemeReveal.Id);
+        }
+
+        private async Task ClearThemeRevealLaterAsync(string revealId)
+        {
+            await Task.Delay(440);
+            if (ActiveThemeReveal?.Id == revealId)
+            {
+                ActiveThemeReveal = null;
+                NotifyAll();
+            }
+        }
+
+        public void SetVisualIntensity(AmbientVisualIntensity intensity)
+        {
+            if (VisualIntensity == intensity) return;
+            VisualIntensity = intensity;
+            SavePreferences();
+            NotifyAll();
+        }
+
+        public void SetCalendarDisplayMode(CalendarDisplayMode mode)
+        {
+            if (ActiveCalendarMode == mode) return;
+            ActiveCalendarMode = mode;
+            SavePreferences();
+            NotifyAll();
+        }
+
+        public void SetOverdueTriageOpen(bool open)
+        {
+            if (IsOverdueTriageOpen == open) return;
+            IsOverdueTriageOpen = open;
+            NotifyAll();
+        }
+
+        public void SetIncenseCurtainOpen(bool open)
+        {
+            if (IsIncenseCurtainOpen == open) return;
+            IsIncenseCurtainOpen = open;
+            NotifyAll();
+        }
+
+        public void EnterFocusPill()
+        {
+            if (DesktopStage == CardStage.Compact || DesktopStage == CardStage.Expanded)
+                StageBeforeFocusPill = DesktopStage;
+            SetDesktopStage(CardStage.FocusPill);
+        }
+
+        public void ExitFocusPill()
+        {
+            SetDesktopStage(StageBeforeFocusPill == CardStage.Expanded ? CardStage.Expanded : CardStage.Compact);
+        }
+
+        public void TriggerInkBloom(double normX, double normY, string colorHex)
+        {
+            if (VisualIntensity == AmbientVisualIntensity.Subtle) return;
+            var burst = new InkBloomBurst(
+                Guid.NewGuid().ToString("N"),
+                Math.Clamp(normX, 0.02, 0.98),
+                Math.Clamp(normY, 0.02, 0.98),
+                colorHex,
+                DateTimeOffset.UtcNow);
+            InkBlooms.Add(burst);
+            while (InkBlooms.Count > 6)
+                InkBlooms.RemoveAt(0);
+            NotifyAll();
+            _ = RemoveInkBloomLaterAsync(burst.Id);
+        }
+
+        private async Task RemoveInkBloomLaterAsync(string burstId)
+        {
+            await Task.Delay(520);
+            if (InkBlooms.RemoveAll(b => b.Id == burstId) > 0)
+                NotifyAll();
         }
 
         public void SetPaperOpacity(double opacity)
@@ -419,6 +548,12 @@ namespace GuoQianDesk.Core.Store
             _foldedDoneKeysForSelectedDay = foldedKeys;
             FoldedCompletedCountForSelectedDay = SelectedDayTasks.Count(t =>
                 t.Status == TaskStatus.Done && foldedKeys.Contains(CompletedRowHideKey(t)));
+
+            var dailySummaries = repo.FetchDailyCompletionSummaries(tz);
+            SeasonalSeals = SeasonalSealEngine.ComputeSeals(dailySummaries);
+            OverdueTriageQueue = repo.FetchOverduePendingTasks(TodayYmd, tz);
+            if (OverdueTriageQueue.Count == 0 && IsOverdueTriageOpen)
+                IsOverdueTriageOpen = false;
 
             PendingOutboxCount = repo.LoadOutbox(includePermanentErrors: false).Count;
             var permFailed = repo.LoadPermanentErrorOutbox();
@@ -649,16 +784,32 @@ namespace GuoQianDesk.Core.Store
                 return;
             }
 
+            var tz = ActiveTimeZone;
             var repo = ActiveRepo;
-            var outcome = repo.CompleteTask(task.RealTaskId, ActiveTimeZone);
+            var outcome = repo.CompleteTask(task.RealTaskId, tz);
             if (outcome == null) return;
+
+            if (outcome.AllSubtasksJustCleared && task.ParentId is int pid)
+            {
+                RecentlyClearedSubtaskParentId = pid;
+                _ = ClearSubtaskStampLaterAsync(pid);
+            }
 
             var key = $"t-{task.RealTaskId}";
             ActiveFlight = new FlyingFruitEvent(Guid.NewGuid().ToString("N"), key, task.FruitKind, task.List?.Color);
 
+            string completionToast = $"已点亮「{task.Title}」";
+            if (TimeZoneHelper.Ymd(task.EffectiveIso, tz) is string effYmd &&
+                TimeZoneHelper.DaysFromYmd(effYmd) is int effDays &&
+                TimeZoneHelper.DaysFromYmd(TodayYmd) is int tDays &&
+                (tDays - effDays) >= 3)
+            {
+                completionToast = $"积压 {tDays - effDays} 天的酸，挤掉了 · {task.Title}";
+            }
+
             PushUndoTicket(new UndoTicket
             {
-                Message = $"已点亮「{task.Title}」",
+                Message = completionToast,
                 ActionType = UndoActionType.Completed,
                 TaskId = task.RealTaskId,
                 PrevDueAt = outcome.PreviousDueAt,
@@ -704,6 +855,16 @@ namespace GuoQianDesk.Core.Store
             NotifyAll();
         }
 
+        private async Task ClearSubtaskStampLaterAsync(int parentId)
+        {
+            await Task.Delay(1400);
+            if (RecentlyClearedSubtaskParentId == parentId)
+            {
+                RecentlyClearedSubtaskParentId = null;
+                NotifyAll();
+            }
+        }
+
         public void UpdateTask(
             TaskItem task,
             string? title = null,
@@ -714,7 +875,8 @@ namespace GuoQianDesk.Core.Store
             bool updatePlanAt = false,
             string? planAt = null,
             bool updateDueAt = false,
-            string? dueAt = null)
+            string? dueAt = null,
+            TaskBucket? bucket = null)
         {
             if (task.IsSyntheticCompletionRow) return;
             var repo = ActiveRepo;
@@ -728,7 +890,8 @@ namespace GuoQianDesk.Core.Store
                 UpdatePlanAt = updatePlanAt,
                 PlanAt = planAt,
                 UpdateDueAt = updateDueAt,
-                DueAt = dueAt
+                DueAt = dueAt,
+                Bucket = bucket
             });
             if (updated == null) return;
 
@@ -740,6 +903,7 @@ namespace GuoQianDesk.Core.Store
                 if (priority.HasValue) payload["priority"] = priority.Value;
                 if (updateDueAt) payload["due_at"] = dueAt;
                 if (updatePlanAt) payload["plan_at"] = planAt;
+                if (bucket.HasValue) payload["bucket"] = bucket.Value.ToString().ToLowerInvariant();
 
                 if (payload.Count > 0)
                 {
@@ -759,6 +923,114 @@ namespace GuoQianDesk.Core.Store
             }
             ReloadAllFromActiveRepo();
         }
+
+        public int UnlockedSealCount => SeasonalSeals.Count(s => s.Unlocked);
+
+        public SeasonalSealEngine.AtmosphericParticleKind CurrentAtmosphericParticle
+            => SeasonalSealEngine.ParticleKindForTerm(Almanac?.CurrentTerm);
+
+        public bool ScheduleTaskOnDate(TaskItem task, string targetYmd)
+        {
+            if (task.IsSyntheticCompletionRow || task.VirtualOccurrence || task.Recur != null) return false;
+            if (TimeZoneHelper.ParseYmd(targetYmd) is not var (y, m, d)) return false;
+
+            var tz = ActiveTimeZone;
+            int hh = 9, mm = 0;
+            if (TimeZoneHelper.ParseIso(task.EffectiveIso, tz) is DateTimeOffset curDt)
+            {
+                var wp = TimeZoneHelper.GetWallParts(curDt, tz);
+                hh = wp.Hour;
+                mm = wp.Minute;
+            }
+            var nextIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(y, m, d, hh, mm, 0, tz));
+            var prevPlan = task.PlanAt;
+            var prevDue = task.DueAt;
+            var prevBucket = task.Bucket;
+
+            if (task.DueAt != null)
+                UpdateTask(task, updateDueAt: true, dueAt: nextIso, bucket: TaskBucket.Active);
+            else
+                UpdateTask(task, updatePlanAt: true, planAt: nextIso, bucket: TaskBucket.Active);
+
+            PushUndoTicket(new UndoTicket
+            {
+                Message = $"已排入 {targetYmd} · {task.Title}",
+                ActionType = UndoActionType.Rescheduled,
+                TaskId = task.RealTaskId,
+                PrevPlanAt = prevPlan,
+                PrevDueAt = prevDue,
+                PrevBucket = prevBucket
+            });
+            NotifyAll();
+            return true;
+        }
+
+        public bool ScheduleTaskAtClock(TaskItem task, string dayYmd, int hour, int quarterMinute)
+        {
+            if (task.IsSyntheticCompletionRow || task.VirtualOccurrence || task.Recur != null) return false;
+            if (TimeZoneHelper.ParseYmd(dayYmd) is not var (y, m, d)) return false;
+
+            int clampedHour = Math.Clamp(hour, 0, 23);
+            int snappedQuarter = Math.Clamp(((quarterMinute + 7) / 15) * 15, 0, 45);
+            var tz = ActiveTimeZone;
+            var nextIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(y, m, d, clampedHour, snappedQuarter, 0, tz));
+            var prevPlan = task.PlanAt;
+            var prevDue = task.DueAt;
+            var prevBucket = task.Bucket;
+
+            if (task.DueAt != null)
+                UpdateTask(task, updateDueAt: true, dueAt: nextIso, bucket: TaskBucket.Active);
+            else
+                UpdateTask(task, updatePlanAt: true, planAt: nextIso, bucket: TaskBucket.Active);
+
+            PushUndoTicket(new UndoTicket
+            {
+                Message = $"已定于 {clampedHour:D2}:{snappedQuarter:D2} · {task.Title}",
+                ActionType = UndoActionType.Rescheduled,
+                TaskId = task.RealTaskId,
+                PrevPlanAt = prevPlan,
+                PrevDueAt = prevDue,
+                PrevBucket = prevBucket
+            });
+            NotifyAll();
+            return true;
+        }
+
+        public void ApplyTriageDecision(TaskItem task, TriageDecision decision)
+        {
+            switch (decision)
+            {
+                case TriageDecision.DoToday:
+                    ScheduleTaskOnDate(task, TodayYmd);
+                    break;
+                case TriageDecision.DeferTomorrow:
+                    ScheduleTaskOnDate(task, TimeZoneHelper.ShiftYmd(TodayYmd, 1));
+                    break;
+                case TriageDecision.MoveToSomeday:
+                    if (task.IsSyntheticCompletionRow || task.Recur != null) return;
+                    var prevPlan = task.PlanAt;
+                    var prevDue = task.DueAt;
+                    var prevBucket = task.Bucket;
+                    UpdateTask(task, updatePlanAt: true, planAt: null, updateDueAt: true, dueAt: null, bucket: TaskBucket.Someday);
+                    PushUndoTicket(new UndoTicket
+                    {
+                        Message = $"已收入择日再议 · {task.Title}",
+                        ActionType = UndoActionType.Rescheduled,
+                        TaskId = task.RealTaskId,
+                        PrevPlanAt = prevPlan,
+                        PrevDueAt = prevDue,
+                        PrevBucket = prevBucket
+                    });
+                    NotifyAll();
+                    break;
+                case TriageDecision.CompleteNow:
+                    ToggleComplete(task);
+                    break;
+            }
+        }
+
+        public List<TaskItem> SearchTasks(string query, int limit = 16)
+            => ActiveRepo.SearchTasks(query, TodayYmd, ActiveTimeZone, limit);
 
         public void RescheduleTask(TaskItem task, int dayOffsetFromToday)
         {
@@ -898,6 +1170,19 @@ namespace GuoQianDesk.Core.Store
                     IsShowingFoldedCompleted = false;
                     ReloadAllFromActiveRepo();
                     break;
+
+                case UndoActionType.Rescheduled:
+                    if (repo.FetchTaskById(ticket.TaskId) is TaskItem existing)
+                    {
+                        UpdateTask(
+                            existing,
+                            updatePlanAt: true,
+                            planAt: ticket.PrevPlanAt,
+                            updateDueAt: true,
+                            dueAt: ticket.PrevDueAt,
+                            bucket: ticket.PrevBucket);
+                    }
+                    break;
             }
         }
 
@@ -973,6 +1258,12 @@ namespace GuoQianDesk.Core.Store
                 if (taskId.HasValue) FocusBoundTaskId = taskId;
                 FocusRemainingSeconds = Math.Max(60, FocusDurationMinutes * 60);
             }
+            else
+            {
+                IsIncenseCurtainOpen = false;
+                if (DesktopStage == CardStage.FocusPill)
+                    DesktopStage = StageBeforeFocusPill == CardStage.Expanded ? CardStage.Expanded : CardStage.Compact;
+            }
             NotifyAll();
         }
 
@@ -988,6 +1279,9 @@ namespace GuoQianDesk.Core.Store
             {
                 FocusRemainingSeconds = 0;
                 IsFocusLocked = false;
+                IsIncenseCurtainOpen = false;
+                if (DesktopStage == CardStage.FocusPill)
+                    DesktopStage = StageBeforeFocusPill == CardStage.Expanded ? CardStage.Expanded : CardStage.Compact;
                 var completedDay = TimeZoneHelper.TodayKey(ActiveTimeZone);
                 int durMin = Math.Clamp(FocusDurationMinutes, 1, 240);
 
@@ -1163,10 +1457,17 @@ namespace GuoQianDesk.Core.Store
             ArrivingKeys.Clear();
             ActiveFlight = null;
             CelebrationSealVisible = false;
+            InkBlooms.Clear();
+            ActiveThemeReveal = null;
+            RecentlyClearedSubtaskParentId = null;
+            IsOverdueTriageOpen = false;
+            IsIncenseCurtainOpen = false;
             ExpandedSubtaskParentIds.Clear();
             IsShowingFoldedCompleted = false;
             ActiveFilter = BasketFilter.All;
             IsFocusLocked = false;
+            if (DesktopStage == CardStage.FocusPill)
+                DesktopStage = StageBeforeFocusPill == CardStage.Expanded ? CardStage.Expanded : CardStage.Compact;
             FocusBoundTaskTitle = null;
             FocusBoundTaskId = null;
         }

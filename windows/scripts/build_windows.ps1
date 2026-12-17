@@ -4,7 +4,7 @@ $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 Set-Location $RepoRoot
 
 $VersionFile = Join-Path $RepoRoot "VERSION"
-$Version = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "2.0.0" }
+$Version = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "2.1.0" }
 
 $DistRoot = Join-Path $RepoRoot "dist"
 $PublishDir = Join-Path $DistRoot "win-x64"
@@ -55,7 +55,7 @@ if ($mechProc.ExitCode -ne 0) { throw "Window mechanics verification failed with
 $snapProc = Start-Process -FilePath $ExePath -ArgumentList "`"--render-snapshots=$SnapDir`"" -Wait -PassThru -NoNewWindow
 if ($snapProc.ExitCode -ne 0) { throw "Headless WPF snapshot rendering failed with exit code $($snapProc.ExitCode)" }
 
-foreach ($name in @("win-compact-sticker.png", "win-expanded-folio.png", "win-ember-night.png")) {
+foreach ($name in @("win-compact-sticker.png", "win-expanded-folio.png", "win-ember-night.png", "win-incense-zen.png", "win-seal-cabinet.png")) {
     $img = Join-Path $SnapDir $name
     if (-not (Test-Path $img)) { throw "Expected snapshot missing: $img" }
     $len = (Get-Item $img).Length

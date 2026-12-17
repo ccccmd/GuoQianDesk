@@ -22,14 +22,22 @@
 ## 双端界面与交互预览
 
 ### macOS 原生端（AppKit `NSPanel` + SwiftUI `Canvas`）
-| 紧凑桌面贴纸（宣纸昼光 · 竹签 + 7日折页周历） | 展卷全览笺（6×7 节气月历 + 拉链专注舱 + 磨砂果袋） | 炉火夜读暗色主题（微火苗粒子 + 软胶橡皮擦滑轨） |
+| 紧凑桌面贴纸（晴窗竹影 · 竹签 + 7日折页周历） | 展卷全览笺（6×7 节气月历 + 拉链专注舱 + 磨砂果袋） | 炉火夜读暗色主题（微火苗粒子 + 软胶橡皮擦滑轨） |
 | :---: | :---: | :---: |
 | ![macOS 紧凑桌面贴纸](docs/screenshots/compact-sticker.png) | ![macOS 展卷全览笺](docs/screenshots/expanded-folio.png) | ![macOS 炉火夜读](docs/screenshots/ember-night.png) |
 
+| 「宋式焚香」26 节点可破风拨烟流体专注幕 | 「四时印谱」二十四节气鎏金阴阳藏印匣 |
+| :---: | :---: |
+| ![macOS 宋式焚香专注幕](docs/screenshots/incense-zen.png) | ![macOS 二十四节气藏印匣](docs/screenshots/seal-cabinet.png) |
+
 ### Windows 10 / 11 原生端（.NET 8 + WPF Vector + Win32 单文件便携版）
-| 紧凑桌面贴纸（宣纸昼光 · 竹签 + 7日折页周历） | 展卷全览笺（6×7 节气月历 + 拉链专注舱 + 磨砂果袋） | 炉火夜读暗色主题（暖光辉映 + 软胶橡皮擦滑轨） |
+| 紧凑桌面贴纸（晴窗竹影 · 竹签 + 7日折页周历） | 展卷全览笺（6×7 节气月历 + 拉链专注舱 + 磨砂果袋） | 炉火夜读暗色主题（暖光辉映 + 软胶橡皮擦滑轨） |
 | :---: | :---: | :---: |
 | ![Windows 紧凑桌面贴纸](docs/screenshots/win-compact-sticker.png) | ![Windows 展卷全览笺](docs/screenshots/win-expanded-folio.png) | ![Windows 炉火夜读](docs/screenshots/win-ember-night.png) |
+
+| 「宋式焚香」26 节点可破风拨烟流体专注幕（WPF） | 「四时印谱」二十四节气鎏金阴阳藏印匣（WPF） |
+| :---: | :---: |
+| ![Windows 宋式焚香专注幕](docs/screenshots/win-incense-zen.png) | ![Windows 二十四节气藏印匣](docs/screenshots/win-seal-cabinet.png) |
 
 ---
 
@@ -39,19 +47,19 @@
 
 ```text
 GuoQianDesk/
-├── VERSION                          # 双平台唯一语义化版本真源（如 2.0.0）
+├── VERSION                          # 双平台唯一语义化版本真源（如 2.1.0）
 ├── CHANGELOG.md                     # 双平台统一版本演进日志
 ├── Package.swift                    # macOS Swift 6 工程清单
 ├── Sources/
-│   ├── GuoQianDeskCore/             # macOS 领域引擎、SQLite3 WAL 仓储、Keychain 与增量同步
-│   ├── GuoQianDesk/                 # macOS NSPanel 贴纸、SwiftUI Canvas 四果与七大拟物控件
-│   └── GuoQianDeskTestRunner/       # macOS 116 项自动化断言测试套件
+│   ├── GuoQianDeskCore/             # macOS 领域引擎、节气印谱、SQLite3 WAL 仓储、Keychain 与增量同步
+│   ├── GuoQianDesk/                 # macOS NSPanel 四阶贴纸、晴窗竹影/宋式焚香流体烟雾与拟物控件
+│   └── GuoQianDeskTestRunner/       # macOS 135 项自动化断言测试套件
 ├── windows/
 │   ├── GuoQianDesk.sln              # Windows .NET 8 解决方案
-│   ├── GuoQianDesk.Core/            # C# 同构领域引擎、Microsoft.Data.Sqlite WAL、DPAPI 与增量同步
-│   ├── GuoQianDesk.Windows/         # WPF 纯矢量四果渲染器、七大拟物控件、三阶贴纸与 Win32 托盘热键
-│   ├── GuoQianDesk.Tests/           # Windows 自动化领域、SQLite、Outbox 与 DPAPI 测试套件
-│   └── scripts/build_windows.ps1    # Windows 单文件 .exe 发布、无头几何自检与 2x Retina 快照脚本
+│   ├── GuoQianDesk.Core/            # C# 同构领域引擎、节气印谱、Microsoft.Data.Sqlite WAL、DPAPI 与增量同步
+│   ├── GuoQianDesk.Windows/         # WPF 晴窗竹影、宋式焚香流体烟雾、四果物理粒子与四阶贴纸
+│   ├── GuoQianDesk.Tests/           # Windows 自动化领域、SQLite、空间排程、藏印与 DPAPI 测试套件
+│   └── scripts/build_windows.ps1    # Windows 单文件 .exe 发布、无头四阶几何自检与 5 张 2x Retina 快照脚本
 └── .github/workflows/
     └── ci-and-release.yml           # macOS-15 + Windows-Latest 并行构建测试与统一 Release 发布
 ```
@@ -60,13 +68,19 @@ GuoQianDesk/
 
 ## 核心特性（macOS & Windows 100% 对齐）
 
-### 1. 单卡三阶折笺悬浮窗 + 三种写代码零遮挡驻留形态
-- **三阶丝滑形变**：切换 **`26×192` 贴边竹签呼吸感应条 ↔ `368×364` 紧凑日签贴纸 ↔ `404×736/752` 展卷全览笺**（左右 `28px` 边缘磁吸贴靠，拖回屏幕中央自动解除贴边记忆，低分辨率屏幕自动钳制高度防底栏截断）。
+### 1. 单卡四阶折笺悬浮窗 + 「晴窗竹影」新中式动态光影（100% 纯视觉、零音效干扰）
+- **四阶丝滑形变**：切换 **`26×192` 贴边高斯波浪放大呼吸条 ↔ `186×38` 迷你燃香专注浮囊 ↔ `368×364` 紧凑日签贴纸 ↔ `404×736/752` 展卷全览笺**（左右 `28px` 边缘磁吸贴靠，拖回屏幕中央自动解除贴边记忆，低分辨率屏幕自动钳制高度防底栏截断）。
+- **「晴窗竹影 · 生宣入水 · 宋式焚香」八重纯视觉体验**：
+  - **晴窗竹影与四季节气微粒**：随当前时刻平滑推移窗棂斜射光束与摇曳竹叶虚影，按春雨瓣/夏浮尘/秋银杏/冬雪晶自动飘落极淡节气微粒（支持「灵动满血 / 静谧微光」一键切换）；
+  - **生宣入水 & 昼夜圆形切场帷幕**：点亮果签与钤印绽开 18 瓣极坐标生宣纤维洇染墨痕，切换昼夜主题时从点击圆心扩散新主题帷幕；
+  - **毛笔飞白划销 + 四果专属粒子名场面**：浓墨飞白疾扫划过标题后，迸发糖葫芦琥珀糖晶屑（子任务满串落 `收` 印）、网球球场中线彗尾双弹跳、面包暖金蒸汽与 `新鲜出炉` 晨签、柠檬递进酸度标与 5 滴反弹汁珠；
+  - **宋式焚香 26 节点可破风拨烟专注幕**：三足铜炉檀香随倒计时真实燃短，**鼠标划过青烟直接如微风劈开、卷曲吹散烟柱**，或收拢为 `186×38` 迷你燃香浮囊；
+  - **钟摆拖拽入历 + `08:00–22:00` 十二时辰光轴 + 3D 扑克「清酸台」+ 24 节气阴阳藏印匣 + 2x 宣纸日课海报**。
 - **三种桌面驻留层级**：
   - **钉在桌面壁纸层**（macOS `kCGDesktopIconWindowLevel + 1` / Windows `HWND_BOTTOM`）：静卧壁纸之上绝不遮挡工作窗口；
   - **全局悬浮置顶**（macOS `.floating` / Windows `HWND_TOPMOST`）；
   - **仅顶部菜单栏 / 系统托盘常驻**（不占用 Dock / 任务栏，不污染 `⌘+Tab` / `Alt+Tab`）。
-- **局部隔离追光宣纸琉璃切边**：宣纸细纤维肌理底纹（`60%–98%` 壁纸透景无极调节）+ 独立子层 `1px` 光标追光高光切边（业务列表 `0` 重排开销，自动响应系统「减弱动态效果 / 关闭客户端动画」无障碍设置）。
+- **局部隔离追光宣纸琉璃切边**：宣纸细纤维肌理底纹（`60%–98%` 壁纸透景无极调节）+ 亚表面金晕与 `1px` 光标追光高光切边（业务列表 `0` 重排开销，自动响应系统「减弱动态效果 / 关闭客户端动画」无障碍设置）。
 
 ### 2. 七大触感微拟物组件库（Tactile Physical-Metaphor Suite）
 所有拟物滑轨均同时支持 **「按住跟手推拉（实时物理粒子/透视形变）」** 与 **「单击一键触发」**：
@@ -124,7 +138,7 @@ Start-Process dist\win-x64\GuoQianDesk.exe
 | 功能说明 | macOS 快捷键 | Windows 快捷键 |
 | :--- | :--- | :--- |
 | 全局一键显示 / 隐藏桌面果签贴纸（可在设置开关） | `⌃ + ⌥ + G` | `Ctrl + Alt + G` |
-| 在当前鼠标屏幕中央唤出「一句话速记浮窗」 | `⌃ + ⌥ + K` | `Ctrl + Alt + K` |
+| 在当前鼠标屏幕中央唤出「寻签令 · 一句话速记与全文检索台」 | `⌃ + ⌥ + K`（应用内 `⌘ + K`） | `Ctrl + Alt + K`（应用内 `Ctrl + K`） |
 | 在「紧凑日签贴纸」与「6×7 展卷全览笺」之间切换 | `⌘ + E` | `Ctrl + E` |
 | 打开单机/联机存储切换、目录迁移与外观设置舱 | `⌘ + ,` | `Ctrl + ,` |
 | 顶部菜单栏 / 右下角系统托盘图标 | 左键开签匣 / 右键快捷菜单 | 左键显隐贴纸 / 右键快捷菜单 |
@@ -146,7 +160,7 @@ Start-Process dist\win-x64\GuoQianDesk.exe
 仓库以根目录 [`VERSION`](VERSION) 与 [`CHANGELOG.md`](CHANGELOG.md) 作为双端唯一版本真源，推送 `vX.Y.Z` 标签后由 GitHub Actions（[`.github/workflows/ci-and-release.yml`](.github/workflows/ci-and-release.yml)）并行验证并汇总发布 macOS 与 Windows 双端安装包：
 
 ```bash
-bash scripts/release.sh 2.0.0 "macOS & Windows 双平台原生桌面插件同步发布"
+bash scripts/release.sh 2.1.0 "八重东方新中式纯视觉冲击与空间物理交互双端同步发布"
 ```
 
 ## License

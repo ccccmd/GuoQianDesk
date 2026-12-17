@@ -1,0 +1,589 @@
+import Foundation
+import GuoQianDeskCore
+import SwiftUI
+
+/// 26 节点三层弹簧阻尼水墨青烟物理求解器（引用类型封装，帧步进零 SwiftUI 视图树重排开销）：
+/// - 光标划过烟带 `76pt` 半径内时，指针瞬时速度矢量实时化作气旋将青烟劈开、卷曲推散；
+/// - 光标移开后，三缕水墨青烟在弹簧恢复力与上升对流作用下悠然重新聚拢袅袅上升。
+@MainActor
+final class IncenseSmokeField {
+    static let nodeCount = 26
+    static let ribbonCount = 3
+
+    private var dx: [[Double]] = Array(
+        repeating: Array(repeating: 0.0, count: IncenseSmokeField.nodeCount),
+        count: IncenseSmokeField.ribbonCount
+    )
+    private var vx: [[Double]] = Array(
+        repeating: Array(repeating: 0.0, count: IncenseSmokeField.nodeCount),
+        count: IncenseSmokeField.ribbonCount
+    )
+    private var lastStepTime: TimeInterval = 0
+    private var cursorPos: CGPoint?
+    private var cursorVelX: Double = 0
+    private var lastCursorTime: TimeInterval = 0
+
+    init() {
+        // 预热 22 步流体对流，令首帧与 2x 离屏渲染即呈现自然舒展的三缕袅袅水墨青烟
+        let baseNow = Date().timeIntervalSinceReferenceDate - 22.0 * 0.033
+        for step in 0..<22 {
+            let t = baseNow + Double(step) * 0.033
+            _ = stepAndSample(now: t, origin: CGPoint(x: 200, y: 260), topY: 16)
+        }
+    }
+
+    func updateCursor(_ pt: CGPoint?) {
+        let now = Date().timeIntervalSinceReferenceDate
+        if let newPt = pt {
+            if let oldPt = cursorPos {
+                let dt = max(0.008, now - lastCursorTime)
+                let rawVx = Double(newPt.x - oldPt.x) / dt
+                cursorVelX = cursorVelX * 0.55 + min(900.0, max(-900.0, rawVx)) * 0.45
+            }
+            cursorPos = newPt
+            lastCursorTime = now
+        } else {
+            cursorPos = nil
+            cursorVelX = 0
+        }
+    }
+
+    func stepAndSample(now: TimeInterval, origin: CGPoint, topY: CGFloat) -> [[CGPoint]] {
+        let dt: Double
+        if lastStepTime == 0 {
+            dt = 1.0 / 30.0
+        } else {
+            dt = min(0.05, max(0.005, now - lastStepTime))
+        }
+        lastStepTime = now
+
+        // 若光标停止移动超过 90ms，风速平滑衰减
+        if now - lastCursorTime > 0.09 {
+            cursorVelX *= 0.82
+        }
+
+        let spanH = max(40.0, Double(origin.y - topY))
+        var allPoints: [[CGPoint]] = []
+
+        for r in 0..<Self.ribbonCount {
+            let phase = Double(r) * 1.45
+            let ribbonSpread = Double(r - 1) * 5.5
+            var pts: [CGPoint] = []
+            pts.reserveCapacity(Self.nodeCount)
+
+            // 根节点锚定在香头火星处
+            dx[r][0] = 0
+            vx[r][0] = 0
+
+            for i in 1..<Self.nodeCount {
+                let frac = Double(i) / Double(Self.nodeCount - 1)
+                let nodeY = Double(origin.y) - spanH * frac
+
+                // 1. 自然袅袅上升正弦风场（越往上摆幅越舒展）
+                let naturalSway = (Foundation.sin(now * 1.35 - frac * 5.2 + phase) * 14.0
+                    + Foundation.cos(now * 0.88 - frac * 3.4 - phase * 0.7) * 7.5) * Foundation.pow(frac, 0.85)
+                    + ribbonSpread * frac
+
+                // 2. 向上对流传递（下层节点的偏移向高处漂移）
+                let advectedTarget = naturalSway * 0.62 + dx[r][i - 1] * 0.38
+
+                // 3. 弹簧恢复力
+                var force = (advectedTarget - dx[r][i]) * 11.5
+
+                // 4. 鼠标破风气旋排斥 + 速度横向吹拂（半径 76pt）
+                if let cPt = cursorPos {
+                    let curX = Double(origin.x) + dx[r][i]
+                    let distX = curX - Double(cPt.x)
+                    let distY = nodeY - Double(cPt.y)
+                    let dist = Foundation.hypot(distX, distY)
+                    let windRadius = 76.0
+                    if dist < windRadius {
+                        let falloff = Foundation.pow(1.0 - dist / windRadius, 1.8)
+                        let radialSign = distX >= 0 ? 1.0 : -1.0
+                        let radialPush = radialSign * 420.0 * falloff
+                        let windSweep = cursorVelX * 1.35 * falloff
+                        // 气旋涡流切向扰动
+                        let swirl = (distY / windRadius) * 210.0 * falloff * (r == 1 ? -1.0 : 1.0)
+                        force += radialPush + windSweep + swirl
+                    }
+                }
+
+                vx[r][i] = (vx[r][i] + force * dt) * Foundation.pow(0.14, dt)
+                dx[r][i] = min(135.0, max(-135.0, dx[r][i] + vx[r][i] * dt))
+            }
+
+            for i in 0..<Self.nodeCount {
+                let frac = Double(i) / Double(Self.nodeCount - 1)
+                let px = origin.x + CGFloat(dx[r][i])
+                let py = origin.y - CGFloat(spanH * frac)
+                pts.append(CGPoint(x: px, y: py))
+            }
+            allPoints.append(pts)
+        }
+
+        return allPoints
+    }
+}
+
+/// 「宋式焚香」26 节点可破风拨烟流体专注幕：
+/// - 底部手绘宋式三足铜炉与按剩余时间比例真实燃短的檀香，香头炽红火星呼吸明灭并飘落金灰；
+/// - 鼠标直接划过三缕水墨青烟时，指针风场实时劈开、卷曲、吹散烟柱，移开后重新聚拢。
+public struct IncenseZenCurtainView: View {
+    public let remainingSeconds: Int
+    public let durationMinutes: Int
+    public let boundTaskTitle: String?
+    public let palette: OrchardPalette
+    public let onCollapseCurtain: () -> Void
+    public let onShrinkToPill: () -> Void
+    public let onUnlockStop: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var smokeField = IncenseSmokeField()
+    @ViewState private var hasSweptSmoke: Bool = false
+
+    public init(
+        remainingSeconds: Int,
+        durationMinutes: Int,
+        boundTaskTitle: String?,
+        palette: OrchardPalette,
+        onCollapseCurtain: @escaping () -> Void,
+        onShrinkToPill: @escaping () -> Void,
+        onUnlockStop: @escaping () -> Void
+    ) {
+        self.remainingSeconds = remainingSeconds
+        self.durationMinutes = durationMinutes
+        self.boundTaskTitle = boundTaskTitle
+        self.palette = palette
+        self.onCollapseCurtain = onCollapseCurtain
+        self.onShrinkToPill = onShrinkToPill
+        self.onUnlockStop = onUnlockStop
+    }
+
+    private var burnRemainingRatio: Double {
+        let total = Double(max(60, durationMinutes * 60))
+        return min(1.0, max(0.04, Double(remainingSeconds) / total))
+    }
+
+    private var formattedCountdown: String {
+        let m = remainingSeconds / 60
+        let s = remainingSeconds % 60
+        return String(format: "%02d:%02d", m, s)
+    }
+
+    public var body: some View {
+        ZStack {
+            // 1. 宣纸/夜读沉静底幕
+            RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous)
+                .fill(palette.bg.opacity(0.95))
+
+            // 2. 宋式铜炉 + 燃短檀香 + 26 节点可破风拨烟流体 Canvas
+            TimelineView(.animation(minimumInterval: 1.0 / 36.0, paused: reduceMotion)) { tl in
+                let now = tl.date.timeIntervalSinceReferenceDate
+                Canvas { (ctx: inout GraphicsContext, size: CGSize) in
+                    let censerCenterX = size.width * 0.5
+                    let censerBaseY = size.height - 54
+                    let stickBottomY = censerBaseY - 20
+                    let maxStickHeight: CGFloat = min(105, size.height * 0.25)
+                    let currentStickHeight = max(16, maxStickHeight * CGFloat(burnRemainingRatio))
+                    let emberTip = CGPoint(x: censerCenterX, y: stickBottomY - currentStickHeight)
+
+                    // A. 绘制三缕水墨青烟（二次贝塞尔平滑折线）
+                    let smokeTopY: CGFloat = 68
+                    let ribbons = smokeField.stepAndSample(now: reduceMotion ? 1.2 : now, origin: emberTip, topY: smokeTopY)
+                    let widths: [CGFloat] = [2.4, 5.2, 3.4]
+                    let baseAlphas: [Double] = palette.isDark ? [0.28, 0.16, 0.22] : [0.24, 0.13, 0.19]
+
+                    for (rIdx, pts) in ribbons.enumerated() where pts.count >= 4 {
+                        var smokePath = Path()
+                        smokePath.move(to: pts[0])
+                        for i in 1..<(pts.count - 1) {
+                            let mid = CGPoint(
+                                x: (pts[i].x + pts[i + 1].x) * 0.5,
+                                y: (pts[i].y + pts[i + 1].y) * 0.5
+                            )
+                            smokePath.addQuadCurve(to: mid, control: pts[i])
+                        }
+                        if let last = pts.last {
+                            smokePath.addLine(to: last)
+                        }
+
+                        let smokeColor = palette.isDark
+                            ? Color(hex: "#DFD5C5")
+                            : Color(hex: "#585248")
+                        ctx.stroke(
+                            smokePath,
+                            with: .linearGradient(
+                                Gradient(colors: [
+                                    smokeColor.opacity(baseAlphas[rIdx] * 1.15),
+                                    smokeColor.opacity(baseAlphas[rIdx]),
+                                    smokeColor.opacity(0.01)
+                                ]),
+                                startPoint: emberTip,
+                                endPoint: CGPoint(x: censerCenterX, y: smokeTopY)
+                            ),
+                            style: StrokeStyle(lineWidth: widths[rIdx], lineCap: .round, lineJoin: .round)
+                        )
+                    }
+
+                    // B. 檀香木香柱与呼吸炽红香头火星
+                    var stick = Path()
+                    stick.move(to: CGPoint(x: censerCenterX, y: stickBottomY))
+                    stick.addLine(to: emberTip)
+                    ctx.stroke(
+                        stick,
+                        with: .color(Color(hex: "#8F6743")),
+                        style: StrokeStyle(lineWidth: 2.8, lineCap: .round)
+                    )
+
+                    // 香头白灰小帽
+                    var ashTip = Path()
+                    ashTip.move(to: emberTip)
+                    ashTip.addLine(to: CGPoint(x: emberTip.x, y: emberTip.y - 3.2))
+                    ctx.stroke(ashTip, with: .color(Color(hex: "#D5CEC2")), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+
+                    // 呼吸火星与暖金晕
+                    let pulse = reduceMotion ? 0.75 : (0.62 + 0.38 * Foundation.sin(now * 3.1))
+                    let glowR: CGFloat = 9.0 + CGFloat(pulse) * 4.5
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: emberTip.x - glowR, y: emberTip.y - glowR, width: glowR * 2, height: glowR * 2)),
+                        with: .radialGradient(
+                            Gradient(colors: [
+                                Color(hex: "#FF6A3D").opacity(0.50 * pulse),
+                                Color(hex: "#F6C85A").opacity(0.16 * pulse),
+                                .clear
+                            ]),
+                            center: emberTip,
+                            startRadius: 1,
+                            endRadius: glowR
+                        )
+                    )
+                    let coreR: CGFloat = 2.2
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: emberTip.x - coreR, y: emberTip.y - coreR, width: coreR * 2, height: coreR * 2)),
+                        with: .color(Color(hex: "#FFB85C"))
+                    )
+
+                    // 偶飘香灰金尘
+                    if !reduceMotion {
+                        for a in 0..<2 {
+                            let cycle = (now * 0.42 + Double(a) * 0.5).truncatingRemainder(dividingBy: 1.0)
+                            let ay = emberTip.y + CGFloat(cycle) * (stickBottomY - emberTip.y + 6)
+                            let ax = emberTip.x + CGFloat(Foundation.sin(cycle * 5.0 + Double(a) * 2.0)) * 7.0
+                            let ashRect = CGRect(x: ax - 1.0, y: ay - 1.0, width: 2.0, height: 2.0)
+                            ctx.fill(Path(ellipseIn: ashRect), with: .color(Color(hex: "#E5B869").opacity((1.0 - cycle) * 0.55)))
+                        }
+                    }
+
+                    // C. 手绘宋式三足双耳铜炉
+                    drawSongBronzeCenser(ctx: &ctx, centerX: censerCenterX, baseY: censerBaseY)
+                }
+            }
+            .onContinuousHover { phase in
+                guard !reduceMotion else { return }
+                switch phase {
+                case .active(let pt):
+                    smokeField.updateCursor(pt)
+                    if !hasSweptSmoke { hasSweptSmoke = true }
+                case .ended:
+                    smokeField.updateCursor(nil)
+                }
+            }
+
+            // 3. 顶部倒计时题款与底部控制钮
+            VStack(spacing: 6) {
+                HStack {
+                    Button {
+                        HapticsEngine.tick()
+                        onCollapseCurtain()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Text("收幕看签")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .foregroundStyle(palette.inkSoft)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(palette.card.opacity(0.85), in: Capsule())
+                        .overlay(Capsule().strokeBorder(palette.line, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Button {
+                        HapticsEngine.snap()
+                        onShrinkToPill()
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "pip.enter")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("缩为浮囊")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .foregroundStyle(palette.brand)
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 4)
+                        .background(palette.brandSoft, in: Capsule())
+                        .overlay(Capsule().strokeBorder(palette.brand.opacity(0.45), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help("收缩为 186×38 迷你燃香悬浮胶囊")
+                }
+
+                VStack(spacing: 3) {
+                    Text(formattedCountdown)
+                        .font(.system(size: 28, weight: .bold, design: .monospaced))
+                        .foregroundStyle(palette.ink)
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+
+                    if let title = boundTaskTitle, !title.isEmpty {
+                        Text("守炉一事 · \(title)")
+                            .font(.system(size: 11.5, weight: .semibold, design: .serif))
+                            .foregroundStyle(palette.brand)
+                            .lineLimit(1)
+                    } else {
+                        Text("一炷清香 · 敛思守常")
+                            .font(.system(size: 11.5, weight: .medium, design: .serif))
+                            .foregroundStyle(palette.inkSoft)
+                    }
+
+                    Text(hasSweptSmoke ? "清风拂烟 · 万虑澄明" : "移过青烟可拂风拨云 · 已燃 \(Int((1.0 - burnRemainingRatio) * 100))%")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(palette.inkFaint)
+                }
+                .padding(.top, 2)
+
+                Spacer()
+
+                HStack {
+                    Spacer()
+                    Button {
+                        HapticsEngine.snap()
+                        onUnlockStop()
+                    } label: {
+                        Text("熄香结束专注")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(palette.inkSoft)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(palette.card.opacity(0.82), in: Capsule())
+                            .overlay(Capsule().strokeBorder(palette.line, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
+            }
+            .padding(14)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous)
+                .strokeBorder(palette.lineStrong, lineWidth: 1)
+        )
+    }
+
+    private func drawSongBronzeCenser(ctx: inout GraphicsContext, centerX: CGFloat, baseY: CGFloat) {
+        let bronzeLight = palette.isDark ? Color(hex: "#B5955F") : Color(hex: "#9F7E49")
+        let bronzeDeep = palette.isDark ? Color(hex: "#5A472B") : Color(hex: "#5E492B")
+        let rimGold = Color(hex: "#DFC084")
+
+        // 三足
+        for legOffset: CGFloat in [-16, 0, 16] {
+            var leg = Path()
+            leg.move(to: CGPoint(x: centerX + legOffset * 0.82, y: baseY - 4))
+            leg.addLine(to: CGPoint(x: centerX + legOffset, y: baseY + 9))
+            ctx.stroke(leg, with: .color(bronzeDeep), style: StrokeStyle(lineWidth: legOffset == 0 ? 3.2 : 3.6, lineCap: .round))
+        }
+
+        // 双耳
+        for sign: CGFloat in [-1, 1] {
+            var ear = Path()
+            ear.move(to: CGPoint(x: centerX + sign * 25, y: baseY - 19))
+            ear.addQuadCurve(
+                to: CGPoint(x: centerX + sign * 22, y: baseY - 9),
+                control: CGPoint(x: centerX + sign * 35, y: baseY - 16)
+            )
+            ctx.stroke(ear, with: .color(bronzeLight), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+        }
+
+        // 炉腹
+        let bowlRect = CGRect(x: centerX - 26, y: baseY - 22, width: 52, height: 19)
+        var bowl = Path()
+        bowl.move(to: CGPoint(x: bowlRect.minX, y: bowlRect.minY))
+        bowl.addQuadCurve(
+            to: CGPoint(x: centerX, y: bowlRect.maxY),
+            control: CGPoint(x: bowlRect.minX + 3, y: bowlRect.maxY)
+        )
+        bowl.addQuadCurve(
+            to: CGPoint(x: bowlRect.maxX, y: bowlRect.minY),
+            control: CGPoint(x: bowlRect.maxX - 3, y: bowlRect.maxY)
+        )
+        bowl.closeSubpath()
+
+        ctx.fill(
+            bowl,
+            with: .linearGradient(
+                Gradient(colors: [bronzeLight, bronzeDeep]),
+                startPoint: CGPoint(x: centerX, y: bowlRect.minY),
+                endPoint: CGPoint(x: centerX, y: bowlRect.maxY)
+            )
+        )
+        ctx.stroke(bowl, with: .color(rimGold.opacity(0.65)), lineWidth: 1.0)
+
+        // 炉口香灰面与金口沿
+        let mouthRect = CGRect(x: centerX - 27, y: baseY - 24.5, width: 54, height: 5.5)
+        ctx.fill(Path(ellipseIn: mouthRect), with: .color(Color(hex: "#CFC7B8")))
+        ctx.stroke(Path(ellipseIn: mouthRect), with: .color(rimGold), lineWidth: 1.2)
+    }
+}
+
+// MARK: - Stage 3 (`186 × 38`) 迷你燃香灵动浮囊
+
+/// 第四窗口形态 `CardStage.focusPill`（`186 × 38 pt`）：
+/// 底部横卧一根按真实剩余比例燃短的发光檀香丝与呼吸火星点，悬停浮现一键展笺按钮。
+public struct FocusIncensePillStageView: View {
+    public let remainingSeconds: Int
+    public let durationMinutes: Int
+    public let boundTaskTitle: String?
+    public let palette: OrchardPalette
+    public let themeStyle: WorkspaceCoordinator.ThemeStyle
+    public let paperOpacity: Double
+    public let onExpandBack: () -> Void
+    public let onStopFocus: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var isHovered: Bool = false
+
+    public init(
+        remainingSeconds: Int,
+        durationMinutes: Int,
+        boundTaskTitle: String?,
+        palette: OrchardPalette,
+        themeStyle: WorkspaceCoordinator.ThemeStyle,
+        paperOpacity: Double,
+        onExpandBack: @escaping () -> Void,
+        onStopFocus: @escaping () -> Void
+    ) {
+        self.remainingSeconds = remainingSeconds
+        self.durationMinutes = durationMinutes
+        self.boundTaskTitle = boundTaskTitle
+        self.palette = palette
+        self.themeStyle = themeStyle
+        self.paperOpacity = paperOpacity
+        self.onExpandBack = onExpandBack
+        self.onStopFocus = onStopFocus
+    }
+
+    private var burnRatio: CGFloat {
+        let total = CGFloat(max(60, durationMinutes * 60))
+        return min(1.0, max(0.04, CGFloat(remainingSeconds) / total))
+    }
+
+    private var countdownText: String {
+        String(format: "%02d:%02d", remainingSeconds / 60, remainingSeconds % 60)
+    }
+
+    public var body: some View {
+        ZStack {
+            XuanGlassCardSurface(
+                palette: palette,
+                themeStyle: themeStyle,
+                paperOpacity: max(0.90, paperOpacity),
+                cornerRadius: 19,
+                trackHoverRim: true,
+                visualIntensity: .subtle
+            )
+
+            VStack(spacing: 3) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color(hex: "#FF6A3D"))
+                        .frame(width: 6, height: 6)
+                        .shadow(color: Color(hex: "#FFB85C"), radius: 3)
+
+                    Text(boundTaskTitle?.isEmpty == false ? boundTaskTitle! : "焚香专注")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 2)
+
+                    if isHovered {
+                        Button {
+                            HapticsEngine.snap()
+                            onExpandBack()
+                        } label: {
+                            Text("展笺")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(palette.onBrand)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(palette.brand, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            HapticsEngine.tick()
+                            onStopFocus()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(palette.inkSoft)
+                                .frame(width: 16, height: 16)
+                                .background(palette.trayBg, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Text(countdownText)
+                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                            .foregroundStyle(palette.brand)
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                    }
+                }
+
+                // 横卧发光檀香进度丝 + 火星燃烧点
+                GeometryReader { geo in
+                    let fullW = max(20, geo.size.width)
+                    let litW = fullW * burnRatio
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(palette.line.opacity(0.55))
+                            .frame(height: 2.2)
+
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color(hex: "#8F6743"), Color(hex: "#E5A54B"), Color(hex: "#FF6A3D")],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: litW, height: 2.4)
+
+                        Circle()
+                            .fill(Color(hex: "#FFB85C"))
+                            .frame(width: 5.2, height: 5.2)
+                            .shadow(color: Color(hex: "#FF6A3D"), radius: 3.5)
+                            .offset(x: max(0, litW - 3))
+                    }
+                }
+                .frame(height: 5)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+        }
+        .frame(width: 186, height: 38)
+        .onHover { h in
+            withAnimation(.easeInOut(duration: 0.16)) {
+                isHovered = h
+            }
+        }
+        .onTapGesture(count: 2) {
+            HapticsEngine.snap()
+            onExpandBack()
+        }
+        .help("双击或点「展笺」还原完整果签卡片")
+    }
+}

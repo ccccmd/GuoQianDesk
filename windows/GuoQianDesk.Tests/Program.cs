@@ -56,6 +56,7 @@ namespace GuoQianDesk.Tests
                 RunSqliteRepositorySuite();
                 RunOutboxAndWorkspaceCoordinatorSuite();
                 RunSyncProtocolVaultAndSemverSuite();
+                RunVisualImpactV21Suite();
 
                 Console.WriteLine($"==> GuoQianDesk.Tests Summary: {_passed} passed, {_failed} failed.");
                 return _failed == 0 ? 0 : 1;
@@ -553,9 +554,131 @@ namespace GuoQianDesk.Tests
             catch (GuoQianApiClient.ApiException) { blockedPublicHttp = true; }
             Expect(blockedPublicHttp, "Public HTTP origin is strictly rejected even when LAN HTTP toggle is enabled");
 
+            Expect(GitHubReleaseChecker.CompareSemver("2.1.0", "2.0.0"), "2.1.0 > 2.0.0");
             Expect(GitHubReleaseChecker.CompareSemver("2.0.0", "1.0.1"), "2.0.0 > 1.0.1");
             Expect(GitHubReleaseChecker.CompareSemver("2.0.1", "2.0.0"), "2.0.1 > 2.0.0");
             Expect(!GitHubReleaseChecker.CompareSemver("2.0.0", "2.0.0"), "2.0.0 == 2.0.0");
+        }
+
+        // =====================================================================
+        // Suite 8: v2.1.0 二十四节气藏印匣、钟摆入历/15m 辰光磁吸撤销、清酸台、燃香浮囊记忆与寻签令检索
+        // =====================================================================
+        private static void RunVisualImpactV21Suite()
+        {
+            Console.WriteLine("==> [8/8] Running v2.1.0 Seasonal Seals, Timeline 15m Snap, Triage Deck, FocusPill & Search Suite...");
+
+            // 1. 二十四节气藏印匣：跨年冬至（12-25 与 01-02）合并钤印 + 阴阳印交替 + 四季大气微粒映射
+            var seals = SeasonalSealEngine.ComputeSeals(new[]
+            {
+                new SeasonalSealEngine.CompletionDayRecord("2026-04-06", 2, "清明踏青整理"),
+                new SeasonalSealEngine.CompletionDayRecord("2026-12-25", 3, "冬至岁末收官"),
+                new SeasonalSealEngine.CompletionDayRecord("2027-01-02", 4, "跨年冬至续章")
+            });
+            ExpectEqual(seals.Count, 24, "24 solar terms generated");
+            ExpectEqual(seals[0].IsIntaglio, true, "Even index 0 uses intaglio (阴文满朱)");
+            ExpectEqual(seals[1].IsIntaglio, false, "Odd index 1 uses relief (阳文朱框)");
+
+            var qingming = seals.First(s => s.Name == "清明");
+            Expect(qingming.Unlocked, "清明 unlocked");
+            ExpectEqual(qingming.Count, 2, "清明 count 2");
+            ExpectEqual(qingming.FirstDay, "2026-04-06", "清明 FirstDay");
+
+            var dongzhi = seals.First(s => s.Name == "冬至");
+            Expect(dongzhi.Unlocked, "Cross-year 冬至 unlocked");
+            ExpectEqual(dongzhi.Count, 7, "Cross-year 冬至 sums Dec 25 (3) + Jan 02 (4) = 7");
+            ExpectEqual(dongzhi.FirstDay, "2026-12-25", "Earliest 冬至 stamp day recorded");
+
+            ExpectEqual(SeasonalSealEngine.ParticleKindForTerm("清明"), SeasonalSealEngine.AtmosphericParticleKind.SpringPetalRain, "Spring term -> SpringPetalRain");
+            ExpectEqual(SeasonalSealEngine.ParticleKindForTerm("夏至"), SeasonalSealEngine.AtmosphericParticleKind.SummerSunMote, "Summer term -> SummerSunMote");
+            ExpectEqual(SeasonalSealEngine.ParticleKindForTerm("秋分"), SeasonalSealEngine.AtmosphericParticleKind.AutumnGinkgo, "Autumn term -> AutumnGinkgo");
+            ExpectEqual(SeasonalSealEngine.ParticleKindForTerm("大雪"), SeasonalSealEngine.AtmosphericParticleKind.WinterSnow, "Winter term -> WinterSnow");
+
+            // 2. WorkspaceCoordinator 空间交互状态机：钟摆拖拽排期 + 15m 辰光磁吸 + 无损撤销 + 循环任务拒拖保护
+            string wsDir = Path.Combine(Path.GetTempPath(), $"gq_win_v21_{Guid.NewGuid():N}");
+            try
+            {
+                using var store = new WorkspaceCoordinator(wsDir, "2.1.0");
+                var tz = store.ActiveTimeZone;
+
+                var recurTask = store.TodayTasks.FirstOrDefault(t => t.Recur != null);
+                if (recurTask != null)
+                {
+                    bool scheduledRecur = store.ScheduleTaskOnDate(recurTask, TimeZoneHelper.ShiftYmd(store.TodayYmd, 2));
+                    ExpectEqual(scheduledRecur, false, "Recurring task strictly rejects drag-scheduling");
+                }
+
+                var normalTask = store.TodayTasks.First(t => t.Status == TaskStatus.Pending && t.Recur == null);
+                string? origPlan = normalTask.PlanAt;
+                string? origDue = normalTask.DueAt;
+                string dayAfterTomorrow = TimeZoneHelper.ShiftYmd(store.TodayYmd, 2);
+
+                ExpectEqual(store.ScheduleTaskOnDate(normalTask, dayAfterTomorrow), true, "Drag-scheduled onto target date");
+                store.SelectDay(dayAfterTomorrow);
+                Expect(store.SelectedDayTasks.Any(t => t.RealTaskId == normalTask.RealTaskId), "Task appears on target date after drag-schedule");
+
+                var undoDrag = store.UndoStack.First();
+                store.PerformUndo(undoDrag);
+                store.SelectDay(store.TodayYmd);
+                var restored = store.TodayTasks.FirstOrDefault(t => t.RealTaskId == normalTask.RealTaskId);
+                ExpectEqual(restored?.PlanAt, origPlan, "Undo drag-schedule restores exact original PlanAt");
+                ExpectEqual(restored?.DueAt, origDue, "Undo drag-schedule restores exact original DueAt");
+
+                var latestNormal = store.TodayTasks.First(t => t.RealTaskId == normalTask.RealTaskId);
+                ExpectEqual(store.ScheduleTaskAtClock(latestNormal, store.TodayYmd, 14, 8), true, "Scheduled on 12-Shichen timeline");
+                var timedTask = store.TodayTasks.First(t => t.RealTaskId == normalTask.RealTaskId);
+                ExpectEqual(TimeZoneHelper.Hm(timedTask.EffectiveIso, tz), "14:15", "14:08 snaps cleanly to nearest 15m grid 14:15");
+
+                // 3. 逾期柠檬「清酸台」扑克分拣与「积压 N 天的酸，挤掉了」回执文案
+                string fiveDaysAgo = TimeZoneHelper.ShiftYmd(store.TodayYmd, -5);
+                var (oy, om, od) = TimeZoneHelper.ParseYmd(fiveDaysAgo)!.Value;
+                string overdueFiveIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(oy, om, od, 10, 0, 0, tz));
+                int? hawListId = store.Lists.FirstOrDefault(l => l.Kind == ListKind.Tanghulu)?.Id;
+                var acidTask = store.CreateTask(new TaskDraft
+                {
+                    Title = "积压五天的实验图表精修",
+                    Notes = "补充显著性检验误差棒",
+                    ListId = hawListId,
+                    DueAt = overdueFiveIso,
+                    TagNames = new List<string> { "论文图表" }
+                })!;
+                Expect(store.OverdueTriageQueue.Any(t => t.RealTaskId == acidTask.Id), "5-day overdue non-recurring task enters OverdueTriageQueue");
+
+                // 「寻签令」全文检索匹配标题、手札备注与 #标签
+                Expect(store.SearchTasks("误差棒").Any(t => t.RealTaskId == acidTask.Id), "Command search matches task notes");
+                Expect(store.SearchTasks("论文图表").Any(t => t.RealTaskId == acidTask.Id), "Command search matches #tag name");
+
+                // 清酸台移入「择日再议」并支持撤销
+                var triageItem = store.OverdueTriageQueue.First(t => t.RealTaskId == acidTask.Id);
+                store.ApplyTriageDecision(triageItem, WorkspaceCoordinator.TriageDecision.MoveToSomeday);
+                Expect(!store.OverdueTriageQueue.Any(t => t.RealTaskId == acidTask.Id), "Moved to Someday leaves OverdueTriageQueue");
+                store.PerformUndo(store.UndoStack.First());
+                Expect(store.OverdueTriageQueue.Any(t => t.RealTaskId == acidTask.Id), "Undo restores task back to OverdueTriageQueue");
+
+                // 直接划销积压 >=3 天任务触发「积压 N 天的酸，挤掉了」柠檬专属回执
+                var restoredAcid = store.OverdueTriageQueue.First(t => t.RealTaskId == acidTask.Id);
+                store.ToggleComplete(restoredAcid);
+                Expect(store.UndoStack.FirstOrDefault()?.Message.Contains("天的酸，挤掉了") == true, "Completing >=3d overdue task emits signature lemon squeeze message");
+
+                // 4. Stage 3 迷你燃香灵动浮囊阶位记忆与解锁自动退囊
+                store.SetDesktopStage(WorkspaceCoordinator.CardStage.Expanded);
+                store.ToggleFocusZipper(locked: true, taskTitle: "宋式焚香专注测试");
+                store.EnterFocusPill();
+                ExpectEqual(store.DesktopStage, WorkspaceCoordinator.CardStage.FocusPill, "Entered Stage 3 FocusPill");
+                store.ExitFocusPill();
+                ExpectEqual(store.DesktopStage, WorkspaceCoordinator.CardStage.Expanded, "ExitFocusPill restores Expanded stage");
+                store.EnterFocusPill();
+                store.ToggleFocusZipper(locked: false);
+                ExpectEqual(store.DesktopStage, WorkspaceCoordinator.CardStage.Expanded, "Unlocking focus automatically exits FocusPill back to Expanded");
+
+                // 5. 昼夜圆形扩散帷幕状态流转
+                store.SwitchThemeWithCurtain(WorkspaceCoordinator.ThemeStyle.EmberNight, 0.72, 0.08);
+                ExpectEqual(store.CurrentTheme, WorkspaceCoordinator.ThemeStyle.EmberNight, "Circular curtain switched theme to EmberNight");
+                Expect(store.ActiveThemeReveal != null, "ThemeRevealTransition snapshot emitted");
+            }
+            finally
+            {
+                try { if (Directory.Exists(wsDir)) Directory.Delete(wsDir, recursive: true); } catch { }
+            }
         }
     }
 }

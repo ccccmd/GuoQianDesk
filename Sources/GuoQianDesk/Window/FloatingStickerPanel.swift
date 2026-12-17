@@ -37,6 +37,8 @@ public final class FloatingStickerPanel: NSPanel {
         switch stage {
         case .edgeRibbon:
             return NSSize(width: 26, height: 192)
+        case .focusPill:
+            return NSSize(width: 186, height: 38)
         case .compact:
             return NSSize(width: 368, height: 364)
         case .expanded:
@@ -50,7 +52,7 @@ public final class FloatingStickerPanel: NSPanel {
         let rawSize = Self.size(for: store.desktopStage)
         let initialSize = NSSize(
             width: rawSize.width,
-            height: min(rawSize.height, max(240, screenFrame.height - 20))
+            height: min(rawSize.height, max(38, screenFrame.height - 20))
         )
         let initialOrigin = NSPoint(
             x: screenFrame.maxX - initialSize.width - 22,
@@ -226,7 +228,7 @@ public final class FloatingStickerPanel: NSPanel {
         // 对 13 寸等矮屏幕自动钳制高度，避免底部沉入 Dock 之下被截断
         let targetSize = NSSize(
             width: rawSize.width,
-            height: min(rawSize.height, max(192, visible.height - 20))
+            height: min(rawSize.height, max(38, visible.height - 20))
         )
         let oldFrame = self.frame
         if abs(oldFrame.width - targetSize.width) < 1 && abs(oldFrame.height - targetSize.height) < 1 && stage != .edgeRibbon {
@@ -293,18 +295,18 @@ public final class FloatingStickerPanel: NSPanel {
     }
 }
 
-/// 全局快捷键（`⌃⌥K`）呼出的当前鼠标所在屏幕中央独立「一句话灵动速记胶囊窗」（记完回车或按 `Esc` 立即隐去）。
+/// 全局快捷键（`⌃⌥K`）呼出的当前鼠标所在屏幕中央独立「寻签令 · 双栖搜签与速记面板」（记完回车或按 `Esc` 立即隐去）。
 @MainActor
 public final class SpotlightQuickCapturePanel: NSPanel {
     private let store: WorkspaceCoordinator
 
     public init(store: WorkspaceCoordinator) {
         self.store = store
-        let size = NSSize(width: 440, height: 84)
+        let size = NSSize(width: 452, height: 288)
         let screen = Self.activeCursorScreenVisibleFrame()
         let origin = NSPoint(
             x: screen.midX - size.width / 2,
-            y: screen.minY + screen.height * 0.64
+            y: screen.minY + screen.height * 0.56
         )
         super.init(
             contentRect: NSRect(origin: origin, size: size),
@@ -360,30 +362,27 @@ public final class SpotlightQuickCapturePanel: NSPanel {
 
     private func rebuildContent() {
         let palette = OrchardPalette.resolve(store.themeStyle)
-        let view = ZStack {
-            XuanGlassCardSurface(
-                palette: palette,
-                themeStyle: store.themeStyle,
-                paperOpacity: 0.94,
-                cornerRadius: 14
-            )
-            QuickCaptureBarView(
-                lists: store.lists,
-                tags: store.tags,
-                timeZone: store.activeTimeZone,
-                palette: palette,
-                autoFocus: true
-            ) { [weak self] raw in
-                self?.store.quickAdd(rawInput: raw)
+        let view = CommandPaletteOverlayView(
+            store: store,
+            palette: palette,
+            onOpenSealCabinet: { [weak self] in
+                self?.orderOut(nil)
+            },
+            onOpenDayPoster: { [weak self] in
+                self?.orderOut(nil)
+            },
+            onSelectTask: { [weak self] tapped in
+                guard let self = self else { return }
+                if let ymd = TimeZoneHelper.ymd(of: tapped.effectiveISO, in: self.store.activeTimeZone) {
+                    self.store.selectDay(ymd)
+                }
+                self.orderOut(nil)
+            },
+            onClose: { [weak self] in
                 self?.orderOut(nil)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-        }
-        .frame(width: 440, height: 84)
-        .onExitCommand { [weak self] in
-            self?.orderOut(nil)
-        }
+        )
+        .frame(width: 452, height: 288)
 
         self.contentView = NSHostingView(rootView: view)
     }

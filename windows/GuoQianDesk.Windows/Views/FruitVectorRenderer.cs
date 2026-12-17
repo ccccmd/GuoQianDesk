@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using GuoQianDesk.Core.Models;
 
 namespace GuoQianDesk.Windows.Views
@@ -509,7 +510,8 @@ namespace GuoQianDesk.Windows.Views
             OrchardPalette palette,
             int maxVisible,
             double orbSize,
-            Action<TaskItem>? onSelectTask)
+            Action<TaskItem>? onSelectTask,
+            Action? onTapSummaryCounter = null)
         {
             const int tailSlotCount = 4;
 
@@ -714,12 +716,11 @@ namespace GuoQianDesk.Windows.Views
                 rootGrid.Children.Add(overflowText);
             }
 
-            // Column 2: 里程表分数计数 `settledDone / total`
+            // Column 2: 里程表分数计数 `settledDone / total`（支持点击一键生成 2x 宣纸日课海报）
             var counterRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(6, 0, 0, 0)
+                VerticalAlignment = VerticalAlignment.Center
             };
             AutomationProperties.SetName(counterRow, $"今日进度：已完成 {settledDoneCount} 项，共 {tasks.Count} 项");
             counterRow.Children.Add(new TextBlock
@@ -749,8 +750,29 @@ namespace GuoQianDesk.Windows.Views
                 Foreground = OrchardTheme.Brush(palette.InkFaint),
                 VerticalAlignment = VerticalAlignment.Center
             });
-            Grid.SetColumn(counterRow, 2);
-            rootGrid.Children.Add(counterRow);
+
+            if (onTapSummaryCounter != null)
+            {
+                var pill = new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    Background = OrchardTheme.Brush(palette.Card, 0.78),
+                    BorderBrush = OrchardTheme.Brush(palette.Line),
+                    BorderThickness = new Thickness(0.9),
+                    Padding = new Thickness(5.5, 1.5, 5.5, 1.5),
+                    Margin = new Thickness(6, 0, 0, 0),
+                    Child = counterRow
+                };
+                var counterBtn = OrchardTheme.CreateBareButton(pill, "点击生成「今日宣纸日课 2x 海报」", onClick: onTapSummaryCounter);
+                Grid.SetColumn(counterBtn, 2);
+                rootGrid.Children.Add(counterBtn);
+            }
+            else
+            {
+                counterRow.Margin = new Thickness(6, 0, 0, 0);
+                Grid.SetColumn(counterRow, 2);
+                rootGrid.Children.Add(counterRow);
+            }
 
             return rootGrid;
         }
@@ -1011,6 +1033,239 @@ namespace GuoQianDesk.Windows.Views
                 },
                 Child = innerFrame
             };
+        }
+
+        // =====================================================================
+        // v2.1.0 柠檬递进酸度三点标、子任务满串「收」印与毛笔飞白+四果粒子爆发画布
+        // =====================================================================
+
+        public static FrameworkElement CreateLemonAcidityDots(int overdueDays, OrchardPalette palette)
+        {
+            int level = overdueDays >= 14 ? 3 : (overdueDays >= 7 ? 2 : (overdueDays >= 3 ? 1 : 0));
+            var row = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = level > 0 ? Visibility.Visible : Visibility.Collapsed,
+                ToolTip = $"积压酸度 {level} 级（逾期 {overdueDays} 天）"
+            };
+            for (int i = 0; i < level; i++)
+            {
+                row.Children.Add(new Ellipse
+                {
+                    Width = 4.8,
+                    Height = 4.8,
+                    Fill = OrchardTheme.Brush(palette.FruitFill(FruitKind.Lemon)),
+                    Stroke = OrchardTheme.Brush(palette.FruitCat(FruitKind.Lemon)),
+                    StrokeThickness = 0.7,
+                    Margin = new Thickness(1, 0, 1, 0)
+                });
+            }
+            return row;
+        }
+
+        public static FrameworkElement CreateSubtaskClearedSeal(OrchardPalette palette)
+        {
+            return new Border
+            {
+                Width = 14,
+                Height = 14,
+                CornerRadius = new CornerRadius(3),
+                Background = OrchardTheme.Brush(palette.Brand),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(12, 0, 0, 0),
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new RotateTransform(-8),
+                IsHitTestVisible = false,
+                Child = new TextBlock
+                {
+                    Text = "收",
+                    FontFamily = OrchardTheme.SerifFont,
+                    FontSize = 8.5,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = OrchardTheme.Brush(palette.OnBrand),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+        }
+
+        public static FrameworkElement CreateCalligraphicAndFruitBurstOverlay(
+            FruitKind? fruit,
+            bool isOverdueLemon,
+            OrchardPalette palette)
+        {
+            return new CalligraphicFruitBurstElement(fruit, isOverdueLemon, palette);
+        }
+
+        private sealed class CalligraphicFruitBurstElement : FrameworkElement
+        {
+            private readonly FruitKind? _fruit;
+            private readonly OrchardPalette _palette;
+            private readonly DateTimeOffset _startedAt;
+            private readonly System.Windows.Threading.DispatcherTimer _timer;
+
+            public CalligraphicFruitBurstElement(FruitKind? fruit, bool isOverdueLemon, OrchardPalette palette)
+            {
+                _fruit = isOverdueLemon ? FruitKind.Lemon : fruit;
+                _palette = palette;
+                _startedAt = DateTimeOffset.UtcNow;
+                IsHitTestVisible = false;
+                ClipToBounds = true;
+
+                _timer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render)
+                {
+                    Interval = TimeSpan.FromMilliseconds(16)
+                };
+                _timer.Tick += (_, _) =>
+                {
+                    if ((DateTimeOffset.UtcNow - _startedAt).TotalSeconds > 0.62)
+                        _timer.Stop();
+                    InvalidateVisual();
+                };
+                _timer.Start();
+                Unloaded += (_, _) => _timer.Stop();
+            }
+
+            protected override void OnRender(DrawingContext dc)
+            {
+                double w = ActualWidth;
+                double h = ActualHeight;
+                if (w <= 20 || h <= 10) return;
+
+                double elapsed = (DateTimeOffset.UtcNow - _startedAt).TotalSeconds;
+                if (elapsed < 0 || elapsed > 0.62) return;
+
+                // 1. 第一拍：毛笔飞白浓墨疾扫划过标题
+                double sweep = Math.Clamp(elapsed / 0.16, 0.0, 1.0);
+                double slashFade = elapsed > 0.30 ? Math.Max(0.0, 1.0 - (elapsed - 0.30) / 0.22) : 1.0;
+                double sx0 = 36.0;
+                double sx1 = sx0 + Math.Max(14.0, (w - 86.0) * sweep);
+                double midY = h * 0.50;
+
+                var brushPen = new Pen(OrchardTheme.Brush(_palette.Ink, 0.86 * slashFade), 2.3)
+                {
+                    StartLineCap = PenLineCap.Round,
+                    EndLineCap = PenLineCap.Round
+                };
+                dc.DrawLine(brushPen, new Point(sx0, midY + 0.5), new Point(sx1, midY - 0.8));
+                dc.DrawEllipse(OrchardTheme.Brush(_palette.Ink, 0.88 * slashFade), null, new Point(sx0 + 1, midY), 2.1, 1.7);
+
+                if (sweep > 0.45)
+                {
+                    for (int b = 0; b < 3; b++)
+                    {
+                        double off = (b - 1) * 1.4;
+                        var bristlePen = new Pen(OrchardTheme.Brush(_palette.Ink, (0.52 - b * 0.12) * slashFade), 0.75);
+                        dc.DrawLine(bristlePen, new Point(Math.Max(sx0, sx1 - 20), midY + off * 0.5), new Point(sx1 + (3 - b) * 2.2, midY - 0.8 + off));
+                    }
+                }
+
+                // 2. 第二拍：四果专属物理粒子爆发
+                double t = Math.Clamp(elapsed / 0.58, 0.0, 1.0);
+                switch (_fruit)
+                {
+                    case FruitKind.Tanghulu:
+                        double cFade = 1.0 - Math.Pow(t, 1.5);
+                        for (int i = 0; i < 8; i++)
+                        {
+                            double ang = -1.25 + i * 0.36;
+                            double spd = 34.0 + (i % 3) * 16.0;
+                            double cx = 19.0 + Math.Cos(ang) * spd * t;
+                            double cy = h * 0.5 + Math.Sin(ang) * spd * t + 46.0 * t * t;
+                            double r = ((i % 2 == 0) ? 3.6 : 2.6) * (1.0 - t * 0.35);
+                            Brush fill = (i % 2 == 0)
+                                ? OrchardTheme.Brush(_palette.FruitFill(FruitKind.Tanghulu), 0.84 * cFade)
+                                : OrchardTheme.HexBrush("#FFF8EE", 0.92 * cFade);
+                            dc.DrawEllipse(fill, new Pen(OrchardTheme.Brush(_palette.FruitCat(FruitKind.Tanghulu), 0.55 * cFade), 0.6), new Point(cx, cy), r, r * 1.3);
+                        }
+                        break;
+
+                    case FruitKind.Tennis:
+                        double tFade = 1.0 - Math.Max(0.0, (t - 0.68) / 0.32);
+                        var courtPen = new Pen(OrchardTheme.Brush(_palette.FruitCat(FruitKind.Tennis), 0.24 * tFade), 1.0)
+                        {
+                            DashStyle = new DashStyle(new double[] { 4, 3 }, 0)
+                        };
+                        dc.DrawLine(courtPen, new Point(10, h - 3), new Point(w - 10, h - 3));
+
+                        Point BallAt(double u)
+                        {
+                            double cl = Math.Clamp(u, 0, 1);
+                            double bx = 19.0 + (Math.Max(80.0, w - 22.0) - 19.0) * cl;
+                            double floor = h - 6.0;
+                            double by = cl < 0.66
+                                ? floor - Math.Sin((cl / 0.66) * Math.PI) * (h * 0.66)
+                                : floor - Math.Sin(((cl - 0.66) / 0.34) * Math.PI) * (h * 0.28);
+                            return new Point(bx, by);
+                        }
+
+                        for (int tr = 4; tr >= 1; tr--)
+                        {
+                            double lag = t - tr * 0.032;
+                            if (lag <= 0) continue;
+                            double r = 4.5 - tr * 0.7;
+                            dc.DrawEllipse(OrchardTheme.Brush(_palette.FruitFill(FruitKind.Tennis), (0.45 - tr * 0.09) * tFade), null, BallAt(lag), r, r);
+                        }
+                        dc.DrawEllipse(OrchardTheme.Brush(_palette.FruitFill(FruitKind.Tennis), tFade),
+                            new Pen(OrchardTheme.Brush(_palette.FruitCat(FruitKind.Tennis), tFade), 1.0), BallAt(t), 4.7, 4.7);
+                        break;
+
+                    case FruitKind.Bread:
+                        double gAlpha = Math.Sin(t * Math.PI) * 0.42;
+                        dc.DrawRoundedRectangle(null, new Pen(OrchardTheme.HexBrush("#E5A54B", gAlpha), 1.8), new Rect(1, 1, Math.Max(2, w - 2), Math.Max(2, h - 2)), 7, 7);
+                        double sFade = 1.0 - Math.Pow(t, 1.4);
+                        var steamPen = new Pen(OrchardTheme.HexBrush("#E3A857", 0.62 * sFade), 1.8) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                        for (int s = 0; s < 2; s++)
+                        {
+                            double bx = 22.0 + s * 14.0;
+                            double by = h * 0.55 - t * 20.0;
+                            dc.DrawLine(steamPen, new Point(bx - 2, by + 6), new Point(bx + 2, by - 8));
+                        }
+                        break;
+
+                    case FruitKind.Lemon:
+                        double floorY = h - 2.5;
+                        for (int i = 0; i < 5; i++)
+                        {
+                            double vx = (i - 2) * 13.0 + (i % 2 == 0 ? 3.0 : -2.5);
+                            double impT = 0.52 + (i % 2) * 0.08;
+                            if (t <= impT)
+                            {
+                                double u = t / impT;
+                                double px = 19.0 + vx * u;
+                                double py = h * 0.5 + (floorY - h * 0.5) * u * u;
+                                dc.DrawEllipse(OrchardTheme.Brush(_palette.FruitFill(FruitKind.Lemon), 0.92), null, new Point(px, py), 2.3, 3.2);
+                            }
+                            else
+                            {
+                                double bt = Math.Clamp((t - impT) / (1.0 - impT), 0, 1);
+                                double hitX = 19.0 + vx;
+                                foreach (double dir in new[] { -1.0, 1.0 })
+                                {
+                                    dc.DrawEllipse(OrchardTheme.Brush(_palette.FruitFill(FruitKind.Lemon), 0.86 * (1.0 - bt)),
+                                        null,
+                                        new Point(hitX + dir * 9.0 * bt, floorY - Math.Sin(bt * Math.PI) * 6.0),
+                                        1.7, 1.7);
+                                }
+                            }
+                        }
+                        break;
+
+                    default:
+                        double iFade = 1.0 - t;
+                        var shockPen = new Pen(OrchardTheme.Brush(_palette.Ink, 0.55 * iFade), 1.3) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                        for (int k = 0; k < 4; k++)
+                        {
+                            double ang = Math.PI * 0.25 + k * (Math.PI * 0.5);
+                            dc.DrawLine(shockPen,
+                                new Point(19 + Math.Cos(ang) * (8 + t * 8), h * 0.5 + Math.Sin(ang) * (8 + t * 8)),
+                                new Point(19 + Math.Cos(ang) * (12 + t * 14), h * 0.5 + Math.Sin(ang) * (12 + t * 14)));
+                        }
+                        break;
+                }
+            }
         }
     }
 }

@@ -39,9 +39,65 @@ public final class WorkspaceCoordinator: ObservableObject {
     }
 
     public enum CardStage: String, Equatable, Sendable {
-        case edgeRibbon // 26×192 贴边竹签呼吸感应条
+        case edgeRibbon // 26×192 贴边竹签呼吸感应条（高斯波浪放大）
+        case focusPill  // 186×38 迷你燃香灵动浮囊
         case compact    // 368×364 紧凑桌面贴纸
         case expanded   // 404×736 展卷全览笺
+    }
+
+    public enum AmbientVisualIntensity: String, CaseIterable, Codable, Sendable {
+        case full   // 灵动满血（晴窗竹影 + 节气微粒 + 水墨洇染全开）
+        case subtle // 静谧微光（仅保留柔和底纹与核心反馈）
+
+        public var label: String {
+            switch self {
+            case .full: return "灵动满血"
+            case .subtle: return "静谧微光"
+            }
+        }
+    }
+
+    public enum CalendarDisplayMode: String, CaseIterable, Codable, Sendable {
+        case weekOrMonth      // 7 日周历 / 6×7 月历
+        case daylightTimeline // 08:00–22:00 十二时辰刻度光轴
+
+        public var label: String {
+            switch self {
+            case .weekOrMonth: return "日历"
+            case .daylightTimeline: return "辰光"
+            }
+        }
+    }
+
+    public enum TriageDecision: String, CaseIterable, Sendable {
+        case doToday       // 今日立办
+        case deferTomorrow // 顺延明日
+        case moveToSomeday // 暂缓搁置
+        case completeNow   // 当场划毕
+    }
+
+    public struct InkBloomBurst: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let normX: Double
+        public let normY: Double
+        public let colorHex: String
+        public let createdAt: Date
+
+        public init(id: String = UUID().uuidString, normX: Double, normY: Double, colorHex: String, createdAt: Date = Date()) {
+            self.id = id
+            self.normX = min(0.98, max(0.02, normX))
+            self.normY = min(0.98, max(0.02, normY))
+            self.colorHex = colorHex
+            self.createdAt = createdAt
+        }
+    }
+
+    public struct ThemeRevealTransition: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let previousTheme: ThemeStyle
+        public let originNormX: Double
+        public let originNormY: Double
+        public let startedAt: Date
     }
 
     public enum BasketFilter: Equatable, Hashable, Sendable {
@@ -55,6 +111,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             case completed(taskID: Int, prevDueAt: String?, completionRowID: Int?)
             case softDeleted(taskIDs: [Int], deletedStamp: String, onlineTargets: [TargetRef])
             case foldedCompleted(dayYMD: String, previousKeys: Set<String>)
+            case rescheduled(taskID: Int, prevPlanAt: String?, prevDueAt: String?, prevBucket: TaskBucket)
 
             public func remapped(with idMap: [Int: Int]) -> ActionKind {
                 switch self {
@@ -65,6 +122,8 @@ public final class WorkspaceCoordinator: ObservableObject {
                     return .softDeleted(taskIDs: mappedIDs, deletedStamp: stamp, onlineTargets: targets)
                 case .foldedCompleted:
                     return self
+                case .rescheduled(let tid, let prevPlan, let prevDue, let prevBucket):
+                    return .rescheduled(taskID: idMap[tid] ?? tid, prevPlanAt: prevPlan, prevDueAt: prevDue, prevBucket: prevBucket)
                 }
             }
         }
@@ -97,10 +156,17 @@ public final class WorkspaceCoordinator: ObservableObject {
     @Published public var globalHotkeysEnabled: Bool {
         didSet { defaults.set(globalHotkeysEnabled, forKey: Keys.globalHotkeysEnabled) }
     }
+    @Published public var ambientVisualIntensity: AmbientVisualIntensity {
+        didSet { defaults.set(ambientVisualIntensity.rawValue, forKey: Keys.ambientVisualIntensity) }
+    }
+    @Published public var calendarDisplayMode: CalendarDisplayMode {
+        didSet { defaults.set(calendarDisplayMode.rawValue, forKey: Keys.calendarDisplayMode) }
+    }
 
     /// 桌面悬浮贴纸与菜单栏弹窗各自独立持有折笺阶段，避免菜单栏切换导致桌面贴纸尺寸错位
     @Published public var desktopStage: CardStage = .compact
     @Published public var popoverStage: CardStage = .compact
+    public private(set) var stageBeforeFocusPill: CardStage = .compact
 
     public var cardStage: CardStage {
         get { desktopStage }
@@ -141,13 +207,21 @@ public final class WorkspaceCoordinator: ObservableObject {
     @Published public private(set) var lastSyncText: String = "单机本地实时落盘"
     @Published public private(set) var syncErrorBanner: String?
 
-    // 动效、撤销与拉链番茄专注舱状态
+    // 动效、水墨洇染、24节气藏印、3D清酸台与宋式焚香专注状态
     @Published public private(set) var undoStack: [UndoTicket] = []
     @Published public private(set) var arrivingKeys: Set<String> = []
     @Published public private(set) var activeFlight: FlyingFruitEvent?
     @Published public private(set) var celebrationSealVisible: Bool = false
+    @Published public private(set) var inkBlooms: [InkBloomBurst] = []
+    @Published public private(set) var activeThemeReveal: ThemeRevealTransition?
+    @Published public private(set) var recentlyClearedSubtaskParentID: Int?
+    @Published public private(set) var seasonalSeals: [SeasonalSealEngine.StampedTermInfo] = []
+    @Published public private(set) var overdueTriageQueue: [TaskItem] = []
+    @Published public var isOverdueTriageOpen: Bool = false
+    @Published public var isCommandPaletteOpen: Bool = false
 
     @Published public var isFocusLocked: Bool = false
+    @Published public var isIncenseCurtainOpen: Bool = false
     @Published public var focusDurationMinutes: Int = 25
     @Published public private(set) var focusRemainingSeconds: Int = 25 * 60
     @Published public var focusBoundTaskTitle: String?
@@ -172,12 +246,14 @@ public final class WorkspaceCoordinator: ObservableObject {
         static let paperOpacity = "gq.desk.paperOpacity"
         static let pinMode = "gq.desk.pinMode"
         static let globalHotkeysEnabled = "gq.desk.globalHotkeysEnabled"
+        static let ambientVisualIntensity = "gq.desk.ambientVisualIntensity"
+        static let calendarDisplayMode = "gq.desk.calendarDisplayMode"
     }
 
     public init(
         appSupportRoot: URL? = nil,
         defaults: UserDefaults = .standard,
-        appVersion: String = "1.0.1"
+        appVersion: String = "2.1.0"
     ) {
         self.defaults = defaults
         self.appVersion = appVersion
@@ -201,6 +277,11 @@ public final class WorkspaceCoordinator: ObservableObject {
         } else {
             self.globalHotkeysEnabled = defaults.bool(forKey: Keys.globalHotkeysEnabled)
         }
+
+        self.ambientVisualIntensity = defaults.string(forKey: Keys.ambientVisualIntensity)
+            .flatMap(AmbientVisualIntensity.init(rawValue:)) ?? .full
+        self.calendarDisplayMode = defaults.string(forKey: Keys.calendarDisplayMode)
+            .flatMap(CalendarDisplayMode.init(rawValue:)) ?? .weekOrMonth
 
         // 安全解析单机数据库路径（绝不使用 `try!`，遇外接盘未挂载或权限受限时自动回退默认目录）
         let defaultStandaloneFile = baseDir.appendingPathComponent("standalone/guoqian_local.sqlite")
@@ -384,6 +465,14 @@ public final class WorkspaceCoordinator: ObservableObject {
         foldedCompletedCountForSelectedDay = selectedDayTasks.filter {
             $0.status == .done && foldedKeys.contains(Self.completedRowHideKey(for: $0))
         }.count
+
+        // 预计算二十四节气藏印解锁态与非循环逾期「清酸台」叠卡队列
+        let dailySummaries = (try? repo.fetchDailyCompletionSummaries(in: tz)) ?? []
+        seasonalSeals = SeasonalSealEngine.computeSeals(from: dailySummaries)
+        overdueTriageQueue = (try? repo.fetchOverduePendingTasks(todayYMD: todayYMD, in: tz)) ?? []
+        if overdueTriageQueue.isEmpty && isOverdueTriageOpen {
+            isOverdueTriageOpen = false
+        }
 
         pendingOutboxCount = (try? repo.loadOutbox(includePermanentErrors: false).count) ?? 0
         let permFailed = (try? repo.loadPermanentErrorOutbox()) ?? []
@@ -595,6 +684,17 @@ public final class WorkspaceCoordinator: ObservableObject {
         let repo = activeRepo
         guard let outcome = try? repo.completeTask(id: task.realTaskID, in: tz) else { return }
 
+        // 若该子任务完成恰好令父任务整串全满，触发竖竹签上提 -5px + 签尖盖下「收」字微印
+        if outcome.allSubtasksJustCleared, let pid = task.parent_id {
+            recentlyClearedSubtaskParentID = pid
+            Task {
+                try? await Task.sleep(nanoseconds: 1_400_000_000)
+                if self.recentlyClearedSubtaskParentID == pid {
+                    self.recentlyClearedSubtaskParentID = nil
+                }
+            }
+        }
+
         // 触发飞果入签抛物线动画（在途期间签尾槽位先占位，380ms 落地那一刻才点亮计数）
         let key = "t-\(task.realTaskID)"
         arrivingKeys.insert(key)
@@ -605,9 +705,19 @@ public final class WorkspaceCoordinator: ObservableObject {
             colorHex: task.list?.color
         )
 
+        var completionToast = "已点亮「\(task.title)」"
+        if let effYMD = TimeZoneHelper.ymd(of: task.effectiveISO, in: tz),
+           let effDays = TimeZoneHelper.daysFromYMD(effYMD),
+           let tDays = TimeZoneHelper.daysFromYMD(todayYMD) {
+            let overdueDays = tDays - effDays
+            if overdueDays >= 3 {
+                completionToast = "积压 \(overdueDays) 天的酸，挤掉了 · \(task.title)"
+            }
+        }
+
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
-            message: "已点亮「\(task.title)」",
+            message: completionToast,
             kind: .completed(taskID: task.realTaskID, prevDueAt: outcome.previousDueAt, completionRowID: outcome.completionRowID),
             createdAt: Date()
         ))
@@ -651,7 +761,8 @@ public final class WorkspaceCoordinator: ObservableObject {
         priority: Int? = nil,
         planAt: String?? = nil,
         dueAt: String?? = nil,
-        reminderAt: String?? = nil
+        reminderAt: String?? = nil,
+        bucket: TaskBucket? = nil
     ) {
         if task.isSyntheticCompletionRow { return }
         let repo = activeRepo
@@ -662,7 +773,8 @@ public final class WorkspaceCoordinator: ObservableObject {
             priority: priority,
             due_at: dueAt,
             plan_at: planAt,
-            reminder_at: reminderAt
+            reminder_at: reminderAt,
+            bucket: bucket
         )
         guard let updated = try? repo.updateTask(id: task.realTaskID, patch: patch) else { return }
 
@@ -683,6 +795,9 @@ public final class WorkspaceCoordinator: ObservableObject {
             if let rOpt = reminderAt {
                 payload["reminder_at"] = rOpt.map { .string($0) } ?? .null
             }
+            if let b = bucket {
+                payload["bucket"] = .string(b.rawValue)
+            }
             if !payload.isEmpty {
                 try? repo.enqueueMutation(MutationItem(op: .taskUpdate, target_id: targetRef(for: updated), payload: payload))
             }
@@ -694,6 +809,155 @@ public final class WorkspaceCoordinator: ObservableObject {
             }
         }
         reloadAllFromActiveRepo()
+    }
+
+    // MARK: - 视觉特效触发器、钟摆拖拽排程、十二时辰轴与 3D 清酸台
+
+    public var unlockedSealCount: Int {
+        seasonalSeals.filter(\.unlocked).count
+    }
+
+    public var currentAtmosphericParticle: SeasonalSealEngine.AtmosphericParticleKind {
+        SeasonalSealEngine.particleKind(forTermName: almanac?.currentTerm)
+    }
+
+    public func triggerInkBloom(normX: Double, normY: Double, colorHex: String) {
+        if ambientVisualIntensity == .subtle { return }
+        let burst = InkBloomBurst(normX: normX, normY: normY, colorHex: colorHex)
+        inkBlooms.append(burst)
+        if inkBlooms.count > 6 {
+            inkBlooms.removeFirst(inkBlooms.count - 6)
+        }
+        let bid = burst.id
+        Task {
+            try? await Task.sleep(nanoseconds: 520_000_000)
+            self.inkBlooms.removeAll { $0.id == bid }
+        }
+    }
+
+    public func switchThemeWithCurtain(_ nextTheme: ThemeStyle, originNormX: Double = 0.86, originNormY: Double = 0.06) {
+        guard nextTheme != themeStyle else { return }
+        let prev = themeStyle
+        let reveal = ThemeRevealTransition(
+            id: UUID().uuidString,
+            previousTheme: prev,
+            originNormX: min(0.98, max(0.02, originNormX)),
+            originNormY: min(0.98, max(0.02, originNormY)),
+            startedAt: Date()
+        )
+        activeThemeReveal = reveal
+        themeStyle = nextTheme
+        let rid = reveal.id
+        Task {
+            try? await Task.sleep(nanoseconds: 440_000_000)
+            if self.activeThemeReveal?.id == rid {
+                self.activeThemeReveal = nil
+            }
+        }
+    }
+
+    public func enterFocusPill() {
+        if desktopStage == .compact || desktopStage == .expanded {
+            stageBeforeFocusPill = desktopStage
+        }
+        desktopStage = .focusPill
+    }
+
+    public func exitFocusPill() {
+        desktopStage = (stageBeforeFocusPill == .expanded) ? .expanded : .compact
+    }
+
+    /// 跨区拖拽果签入指定日期格（保留原时刻，严守 `AGENTS.md`：循环任务不经拖拽挪锚点，全程可一键撤销）
+    @discardableResult
+    public func scheduleTaskOnDate(_ task: TaskItem, targetYMD: String) -> Bool {
+        if task.isSyntheticCompletionRow || task.virtualOccurrence { return false }
+        if task.recur != nil { return false }
+        guard let (y, m, d) = TimeZoneHelper.parseYMD(targetYMD) else { return false }
+        let tz = activeTimeZone
+        var hh = 9, mm = 0
+        if let curISO = task.effectiveISO, let dt = TimeZoneHelper.parseISO(curISO, defaultTimeZone: tz) {
+            let wp = TimeZoneHelper.wallParts(of: dt, in: tz)
+            hh = wp.hour
+            mm = wp.minute
+        }
+        let nextISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: hh, minute: mm, in: tz))
+        let prevPlan = task.plan_at
+        let prevDue = task.due_at
+        let prevBucket = task.bucket
+
+        if task.due_at != nil {
+            updateTask(task, dueAt: .some(nextISO), bucket: .active)
+        } else {
+            updateTask(task, planAt: .some(nextISO), bucket: .active)
+        }
+
+        pushUndoTicket(UndoTicket(
+            id: UUID().uuidString,
+            message: "已排入 \(targetYMD) · \(task.title)",
+            kind: .rescheduled(taskID: task.realTaskID, prevPlanAt: prevPlan, prevDueAt: prevDue, prevBucket: prevBucket),
+            createdAt: Date()
+        ))
+        return true
+    }
+
+    /// 拖拽果签落入十二时辰刻度轴（`15m` 磁吸对齐，可一键撤销）
+    @discardableResult
+    public func scheduleTaskAtClock(_ task: TaskItem, dayYMD: String, hour: Int, quarterMinute: Int) -> Bool {
+        if task.isSyntheticCompletionRow || task.virtualOccurrence || task.recur != nil { return false }
+        guard let (y, m, d) = TimeZoneHelper.parseYMD(dayYMD) else { return false }
+        let clampedHour = min(23, max(0, hour))
+        let snappedQuarter = min(45, max(0, ((quarterMinute + 7) / 15) * 15))
+        let tz = activeTimeZone
+        let nextISO = TimeZoneHelper.formatISO(
+            TimeZoneHelper.instant(year: y, month: m, day: d, hour: clampedHour, minute: snappedQuarter, in: tz)
+        )
+        let prevPlan = task.plan_at
+        let prevDue = task.due_at
+        let prevBucket = task.bucket
+
+        if task.due_at != nil {
+            updateTask(task, dueAt: .some(nextISO), bucket: .active)
+        } else {
+            updateTask(task, planAt: .some(nextISO), bucket: .active)
+        }
+
+        pushUndoTicket(UndoTicket(
+            id: UUID().uuidString,
+            message: String(format: "已定于 %02d:%02d · %@", clampedHour, snappedQuarter, task.title),
+            kind: .rescheduled(taskID: task.realTaskID, prevPlanAt: prevPlan, prevDueAt: prevDue, prevBucket: prevBucket),
+            createdAt: Date()
+        ))
+        return true
+    }
+
+    /// 3D「清酸台」单卡分拣动作
+    public func applyTriageDecision(_ task: TaskItem, decision: TriageDecision) {
+        switch decision {
+        case .doToday:
+            _ = scheduleTaskOnDate(task, targetYMD: todayYMD)
+        case .deferTomorrow:
+            let tomorrow = TimeZoneHelper.shiftYMD(todayYMD, days: 1)
+            _ = scheduleTaskOnDate(task, targetYMD: tomorrow)
+        case .moveToSomeday:
+            if task.isSyntheticCompletionRow || task.recur != nil { return }
+            let prevPlan = task.plan_at
+            let prevDue = task.due_at
+            let prevBucket = task.bucket
+            updateTask(task, planAt: .some(nil), dueAt: .some(nil), bucket: .someday)
+            pushUndoTicket(UndoTicket(
+                id: UUID().uuidString,
+                message: "已收入择日再议 · \(task.title)",
+                kind: .rescheduled(taskID: task.realTaskID, prevPlanAt: prevPlan, prevDueAt: prevDue, prevBucket: prevBucket),
+                createdAt: Date()
+            ))
+        case .completeNow:
+            toggleComplete(task)
+        }
+    }
+
+    /// 「寻签令」双栖命令与任务检索
+    public func searchTasks(query: String, limit: Int = 16) -> [TaskItem] {
+        (try? activeRepo.searchTasks(query: query, todayYMD: todayYMD, in: activeTimeZone, limit: limit)) ?? []
     }
 
     public func rescheduleTask(_ task: TaskItem, dayOffsetFromToday: Int) {
@@ -814,6 +1078,16 @@ public final class WorkspaceCoordinator: ObservableObject {
             saveFoldedDoneKeys(previousKeys, for: dayYMD, repo: repo)
             isShowingFoldedCompleted = false
             reloadAllFromActiveRepo()
+
+        case .rescheduled(let taskID, let prevPlanAt, let prevDueAt, let prevBucket):
+            if let existing = try? repo.fetchTask(byID: taskID) {
+                updateTask(
+                    existing,
+                    planAt: .some(prevPlanAt),
+                    dueAt: .some(prevDueAt),
+                    bucket: prevBucket
+                )
+            }
         }
     }
 
@@ -991,12 +1265,21 @@ public final class WorkspaceCoordinator: ObservableObject {
                     }
                 }
             }
+        } else {
+            isIncenseCurtainOpen = false
+            if desktopStage == .focusPill {
+                exitFocusPill()
+            }
         }
     }
 
     private func completeFocusSessionNaturally() {
         focusRemainingSeconds = 0
         isFocusLocked = false
+        isIncenseCurtainOpen = false
+        if desktopStage == .focusPill {
+            exitFocusPill()
+        }
         focusTimer?.invalidate()
         focusTimer = nil
 
@@ -1182,11 +1465,20 @@ public final class WorkspaceCoordinator: ObservableObject {
         arrivingKeys.removeAll()
         activeFlight = nil
         celebrationSealVisible = false
+        inkBlooms.removeAll()
+        activeThemeReveal = nil
+        recentlyClearedSubtaskParentID = nil
+        isOverdueTriageOpen = false
+        isCommandPaletteOpen = false
+        isIncenseCurtainOpen = false
         expandedSubtaskParentIDs.removeAll()
         isShowingFoldedCompleted = false
         basketFilter = .all
         if isFocusLocked {
             toggleFocusZipper(locked: false)
+        }
+        if desktopStage == .focusPill {
+            exitFocusPill()
         }
         focusBoundTaskTitle = nil
         focusBoundTaskID = nil

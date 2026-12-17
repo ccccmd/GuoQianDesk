@@ -12,6 +12,7 @@ public struct ProgressSkewerView: View {
     public var maxVisible: Int = 8
     public var orbSize: CGFloat = 24
     public var onSelectTask: ((TaskItem) -> Void)?
+    public var onTapSummaryCounter: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -21,7 +22,8 @@ public struct ProgressSkewerView: View {
         palette: OrchardPalette,
         maxVisible: Int = 8,
         orbSize: CGFloat = 24,
-        onSelectTask: ((TaskItem) -> Void)? = nil
+        onSelectTask: ((TaskItem) -> Void)? = nil,
+        onTapSummaryCounter: (() -> Void)? = nil
     ) {
         self.tasks = tasks
         self.arrivingKeys = arrivingKeys
@@ -29,6 +31,7 @@ public struct ProgressSkewerView: View {
         self.maxVisible = maxVisible
         self.orbSize = orbSize
         self.onSelectTask = onSelectTask
+        self.onTapSummaryCounter = onTapSummaryCounter
     }
 
     private let tailSlotCount = 4
@@ -172,22 +175,50 @@ public struct ProgressSkewerView: View {
                     .foregroundStyle(palette.brand)
             }
 
-            // 里程表滚轮数字计数
-            HStack(spacing: 1.5) {
-                Text("\(settledDoneCount)")
-                    .font(.system(size: 12.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(settledDoneCount > 0 ? palette.brand : palette.inkSoft)
-                    .contentTransition(reduceMotion ? .identity : .numericText(value: Double(settledDoneCount)))
-                    .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.8), value: settledDoneCount)
-                Text("/")
-                    .font(.system(size: 11, weight: .regular, design: .monospaced))
-                    .foregroundStyle(palette.inkFaint)
-                Text("\(tasks.count)")
-                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(palette.inkFaint)
+            // 里程表滚轮数字计数（点击可一键生成 2x 杂志感宣纸日课微海报）
+            if let tapCounter = onTapSummaryCounter {
+                Button {
+                    HapticsEngine.tick()
+                    tapCounter()
+                } label: {
+                    HStack(spacing: 1.5) {
+                        Text("\(settledDoneCount)")
+                            .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(settledDoneCount > 0 ? palette.brand : palette.inkSoft)
+                            .contentTransition(reduceMotion ? .identity : .numericText(value: Double(settledDoneCount)))
+                            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.8), value: settledDoneCount)
+                        Text("/")
+                            .font(.system(size: 11, weight: .regular, design: .monospaced))
+                            .foregroundStyle(palette.inkFaint)
+                        Text("\(tasks.count)")
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(palette.inkFaint)
+                    }
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 2)
+                    .background(palette.card.opacity(0.76), in: Capsule())
+                    .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
+                .help("点击生成「今日宣纸日课 2x 海报」")
+                .accessibilityLabel("今日进度：已完成 \(settledDoneCount) 项，共 \(tasks.count) 项，点击生成日课海报")
+            } else {
+                HStack(spacing: 1.5) {
+                    Text("\(settledDoneCount)")
+                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(settledDoneCount > 0 ? palette.brand : palette.inkSoft)
+                        .contentTransition(reduceMotion ? .identity : .numericText(value: Double(settledDoneCount)))
+                        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.8), value: settledDoneCount)
+                    Text("/")
+                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                        .foregroundStyle(palette.inkFaint)
+                    Text("\(tasks.count)")
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(palette.inkFaint)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("今日进度：已完成 \(settledDoneCount) 项，共 \(tasks.count) 项")
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("今日进度：已完成 \(settledDoneCount) 项，共 \(tasks.count) 项")
         }
     }
 }

@@ -7,27 +7,36 @@ public struct ElementalThemeSwitcher: View {
     public let current: WorkspaceCoordinator.ThemeStyle
     public let palette: OrchardPalette
     public let onSelect: (WorkspaceCoordinator.ThemeStyle) -> Void
+    public var onSelectWithOrigin: ((WorkspaceCoordinator.ThemeStyle, Double) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         current: WorkspaceCoordinator.ThemeStyle,
         palette: OrchardPalette,
-        onSelect: @escaping (WorkspaceCoordinator.ThemeStyle) -> Void
+        onSelect: @escaping (WorkspaceCoordinator.ThemeStyle) -> Void,
+        onSelectWithOrigin: ((WorkspaceCoordinator.ThemeStyle, Double) -> Void)? = nil
     ) {
         self.current = current
         self.palette = palette
         self.onSelect = onSelect
+        self.onSelectWithOrigin = onSelectWithOrigin
     }
 
     public var body: some View {
+        let allStyles = WorkspaceCoordinator.ThemeStyle.allCases
         HStack(spacing: 6) {
-            ForEach(WorkspaceCoordinator.ThemeStyle.allCases, id: \.rawValue) { style in
+            ForEach(Array(allStyles.enumerated()), id: \.element.rawValue) { index, style in
                 let active = (current == style)
+                let approxOriginX = 0.18 + Double(index) * 0.22
                 Button {
                     HapticsEngine.snap()
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.80)) {
-                        onSelect(style)
+                    if let withOrigin = onSelectWithOrigin {
+                        withOrigin(style, approxOriginX)
+                    } else {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.80)) {
+                            onSelect(style)
+                        }
                     }
                 } label: {
                     ZStack {
@@ -59,6 +68,7 @@ public struct ElementalThemeSwitcher: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .magneticPull(strength: 0.18, maxOffset: 2.2)
                 .accessibilityLabel("主题：\(style.title)")
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
@@ -161,8 +171,10 @@ public struct TearOffDayBadge: View {
     public let dayYMD: String
     public let isToday: Bool
     public let almanac: SolarAlmanac.AlmanacSnapshot?
+    public let unlockedSealCount: Int
     public let palette: OrchardPalette
     public let onTapToday: () -> Void
+    public var onTapSolarTerm: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var tearing: Bool = false
@@ -171,14 +183,18 @@ public struct TearOffDayBadge: View {
         dayYMD: String,
         isToday: Bool,
         almanac: SolarAlmanac.AlmanacSnapshot?,
+        unlockedSealCount: Int = 0,
         palette: OrchardPalette,
-        onTapToday: @escaping () -> Void
+        onTapToday: @escaping () -> Void,
+        onTapSolarTerm: (() -> Void)? = nil
     ) {
         self.dayYMD = dayYMD
         self.isToday = isToday
         self.almanac = almanac
+        self.unlockedSealCount = unlockedSealCount
         self.palette = palette
         self.onTapToday = onTapToday
+        self.onTapSolarTerm = onTapSolarTerm
     }
 
     private var dayNumText: String {
@@ -263,6 +279,17 @@ public struct TearOffDayBadge: View {
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
 
+                    if isToday, let lunar = almanac?.lunarText {
+                        ViewThatFits(in: .horizontal) {
+                            Text(lunar)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(palette.inkFaint)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                            Color.clear.frame(width: 0, height: 1)
+                        }
+                    }
+
                     if !isToday {
                         Button("回今天") {
                             HapticsEngine.tick()
@@ -280,21 +307,43 @@ public struct TearOffDayBadge: View {
 
                 if let alm = almanac {
                     HStack(spacing: 4) {
-                        Text("\(alm.currentTerm)·\(alm.pentadOrder)")
-                            .font(.system(size: 9.5, weight: .semibold, design: .serif))
+                        Button {
+                            HapticsEngine.tick()
+                            onTapSolarTerm?()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text("\(alm.currentTerm)·\(alm.pentadOrder)")
+                                    .font(.system(size: 9.5, weight: .semibold, design: .serif))
+                                if unlockedSealCount > 0 {
+                                    Text("印\(unlockedSealCount)")
+                                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                                        .opacity(0.88)
+                                }
+                            }
                             .foregroundStyle(alm.isExactTermDay ? palette.onBrand : palette.brand)
-                            .padding(.horizontal, 4.5)
-                            .padding(.vertical, 1)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
                             .background(
                                 RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                                     .fill(alm.isExactTermDay ? palette.brand : palette.brandSoft)
                             )
-                            .fixedSize(horizontal: true, vertical: false)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                    .strokeBorder(palette.brand.opacity(0.32), lineWidth: 0.8)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help("掀开「四时印谱 · 二十四节气藏印匣」（已解锁 \(unlockedSealCount)/24 枚）")
 
-                        Text("\(alm.lunarText) · \(alm.phenology)")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(palette.inkFaint)
-                            .lineLimit(1)
+                        ViewThatFits(in: .horizontal) {
+                            Text(alm.phenology)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(palette.inkFaint)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                            Color.clear.frame(width: 0, height: 1)
+                        }
                     }
                 }
             }
