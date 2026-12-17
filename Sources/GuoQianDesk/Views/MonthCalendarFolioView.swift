@@ -50,115 +50,122 @@ public struct MonthCalendarFolioView: View {
         self.onCollapse = onCollapse
     }
 
+    private var monthHeaderBar: some View {
+        HStack(spacing: 6) {
+            Button {
+                flipDirection = -1
+                HapticsEngine.tick()
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                    onShiftMonth(-1)
+                }
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(palette.inkSoft)
+                    .frame(width: 22, height: 22)
+                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            Text(String(format: "%04d 年 %d 月", year, month))
+                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(palette.ink)
+                .contentTransition(.numericText())
+
+            Button {
+                flipDirection = 1
+                HapticsEngine.tick()
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                    onShiftMonth(1)
+                }
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(palette.inkSoft)
+                    .frame(width: 22, height: 22)
+                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            Button("今") {
+                HapticsEngine.snap()
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
+                    onJumpToday()
+                }
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(palette.brand)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+
+            Spacer()
+
+            Text("淡果未做 · 亮果已成")
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(palette.inkFaint)
+
+            Button {
+                HapticsEngine.tick()
+                onCollapse()
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(palette.inkSoft)
+                    .frame(width: 22, height: 22)
+                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help("折回紧凑周历贴纸（⌘E）")
+        }
+    }
+
+    private var weekdayHeaderRow: some View {
+        HStack(spacing: 3) {
+            ForEach(Array(weekHeaders.enumerated()), id: \.offset) { idx, w in
+                Text(w)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(idx >= 5 ? palette.brand.opacity(0.85) : palette.inkFaint)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.top, 1)
+    }
+
+    private var monthGridBody: some View {
+        LazyVGrid(columns: columns, spacing: 3) {
+            ForEach(gridDays, id: \.self) { ymd in
+                MonthDayCellView(
+                    ymd: ymd,
+                    viewingYear: year,
+                    viewingMonth: month,
+                    isSelected: ymd == selectedDayYMD,
+                    isToday: ymd == todayYMD,
+                    summary: summaries[ymd],
+                    palette: palette
+                ) {
+                    HapticsEngine.tick()
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        onSelectDay(ymd)
+                    }
+                }
+            }
+        }
+        .id("\(year)-\(month)")
+        .transition(
+            .asymmetric(
+                insertion: .opacity.combined(with: .offset(y: CGFloat(flipDirection) * 10)),
+                removal: .opacity.combined(with: .offset(y: CGFloat(-flipDirection) * 10))
+            )
+        )
+    }
+
     public var body: some View {
         VStack(spacing: 5) {
-            // 1. 月历导航条 + 四果图例
-            HStack(spacing: 6) {
-                Button {
-                    flipDirection = -1
-                    HapticsEngine.tick()
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                        onShiftMonth(-1)
-                    }
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(palette.inkSoft)
-                        .frame(width: 22, height: 22)
-                        .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                Text(String(format: "%04d 年 %d 月", year, month))
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(palette.ink)
-                    .contentTransition(.numericText())
-
-                Button {
-                    flipDirection = 1
-                    HapticsEngine.tick()
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                        onShiftMonth(1)
-                    }
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(palette.inkSoft)
-                        .frame(width: 22, height: 22)
-                        .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                Button("今") {
-                    HapticsEngine.snap()
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
-                        onJumpToday()
-                    }
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(palette.brand)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2.5)
-                .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-
-                Spacer()
-
-                Text("淡果未做 · 亮果已成")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(palette.inkFaint)
-
-                Button {
-                    HapticsEngine.tick()
-                    onCollapse()
-                } label: {
-                    Image(systemName: "chevron.up")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(palette.inkSoft)
-                        .frame(width: 22, height: 22)
-                        .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help("折回紧凑周历贴纸（⌘E）")
-            }
-
-            // 2. 星期表头行（独立高度，不参与等分）
-            HStack(spacing: 3) {
-                ForEach(Array(weekHeaders.enumerated()), id: \.offset) { idx, w in
-                    Text(w)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(idx >= 5 ? palette.brand.opacity(0.85) : palette.inkFaint)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .padding(.top, 1)
-
-            // 3. 6 × 7 月历网格（带拟物台历翻页 ID 过渡）
-            LazyVGrid(columns: columns, spacing: 3) {
-                ForEach(gridDays, id: \.self) { ymd in
-                    MonthDayCellView(
-                        ymd: ymd,
-                        viewingYear: year,
-                        viewingMonth: month,
-                        isSelected: ymd == selectedDayYMD,
-                        isToday: ymd == todayYMD,
-                        summary: summaries[ymd],
-                        palette: palette
-                    ) {
-                        HapticsEngine.tick()
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                            onSelectDay(ymd)
-                        }
-                    }
-                }
-            }
-            .id("\(year)-\(month)")
-            .transition(
-                .asymmetric(
-                    insertion: .opacity.combined(with: .offset(y: CGFloat(flipDirection) * 10)),
-                    removal: .opacity.combined(with: .offset(y: CGFloat(-flipDirection) * 10))
-                )
-            )
+            monthHeaderBar
+            weekdayHeaderRow
+            monthGridBody
         }
         .padding(8)
         .background(palette.card.opacity(0.84), in: RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous))

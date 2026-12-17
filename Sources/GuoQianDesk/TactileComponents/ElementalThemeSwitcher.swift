@@ -324,63 +324,58 @@ public struct HapticTimeDial: View {
         self.palette = palette
     }
 
-    public var body: some View {
-        let norm = Double(minutesValue - range.lowerBound) / Double(max(1, range.upperBound - range.lowerBound))
-        let angle = -135.0 + norm * 270.0
+    private var dialAngle: Double {
+        let span = max(1, range.upperBound - range.lowerBound)
+        let norm = Double(minutesValue - range.lowerBound) / Double(span)
+        return -135.0 + norm * 270.0
+    }
 
-        HStack(spacing: 8) {
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: palette.isDark
-                                ? [Color(hex: "#353029"), Color(hex: "#1E1A16")]
-                                : [Color(hex: "#FAF6EE"), Color(hex: "#E5DDD0")],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .overlay(Circle().strokeBorder(palette.lineStrong, lineWidth: 1))
+    private var dialBackgroundColors: [Color] {
+        palette.isDark
+            ? [Color(hex: "#353029"), Color(hex: "#1E1A16")]
+            : [Color(hex: "#FAF6EE"), Color(hex: "#E5DDD0")]
+    }
 
-                Canvas { ctx, size in
-                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                    let r = size.width / 2 - 2.5
-                    for i in 0...12 {
-                        let deg = (-135.0 + Double(i) * (270.0 / 12.0)) * .pi / 180.0
-                        let p1 = CGPoint(x: center.x + cos(deg) * (r - 2.5), y: center.y + sin(deg) * (r - 2.5))
-                        let p2 = CGPoint(x: center.x + cos(deg) * r, y: center.y + sin(deg) * r)
-                        var tick = Path()
-                        tick.move(to: p1)
-                        tick.addLine(to: p2)
-                        ctx.stroke(tick, with: .color(palette.inkFaint.opacity(0.55)), lineWidth: 1)
-                    }
+    private var dialKnobView: some View {
+        ZStack {
+            Circle()
+                .fill(LinearGradient(colors: dialBackgroundColors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(Circle().strokeBorder(palette.lineStrong, lineWidth: 1))
+
+            DialTicksCanvas(tickColor: palette.inkFaint.opacity(0.55))
+
+            Capsule()
+                .fill(palette.brand)
+                .frame(width: 2.4, height: 7)
+                .offset(y: -7)
+                .rotationEffect(.degrees(dialAngle))
+        }
+        .frame(width: 30, height: 30)
+        .shadow(color: Color.black.opacity(0.14), radius: 2, y: 1)
+        .gesture(dialDragGesture)
+        .help("上下/左右拨动棘轮旋钮调节专注分钟数")
+    }
+
+    private var dialDragGesture: some Gesture {
+        DragGesture(minimumDistance: 1)
+            .onChanged { g in
+                if dragStartValue == nil { dragStartValue = minutesValue }
+                let deltaSteps = Int((-g.translation.height + g.translation.width) / 10.0)
+                let raw = (dragStartValue ?? minutesValue) + deltaSteps * step
+                let clamped = min(range.upperBound, max(range.lowerBound, (raw / step) * step))
+                if clamped != minutesValue {
+                    minutesValue = clamped
+                    HapticsEngine.tick()
                 }
-
-                Capsule()
-                    .fill(palette.brand)
-                    .frame(width: 2.4, height: 7)
-                    .offset(y: -7)
-                    .rotationEffect(.degrees(angle))
             }
-            .frame(width: 30, height: 30)
-            .shadow(color: Color.black.opacity(0.14), radius: 2, y: 1)
-            .gesture(
-                DragGesture(minimumDistance: 1)
-                    .onChanged { g in
-                        if dragStartValue == nil { dragStartValue = minutesValue }
-                        let deltaSteps = Int((-g.translation.height + g.translation.width) / 10.0)
-                        let raw = (dragStartValue ?? minutesValue) + deltaSteps * step
-                        let clamped = min(range.upperBound, max(range.lowerBound, (raw / step) * step))
-                        if clamped != minutesValue {
-                            minutesValue = clamped
-                            HapticsEngine.tick()
-                        }
-                    }
-                    .onEnded { _ in
-                        dragStartValue = nil
-                    }
-            )
-            .help("上下/左右拨动棘轮旋钮调节专注分钟数")
+            .onEnded { _ in
+                dragStartValue = nil
+            }
+    }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            dialKnobView
 
             Text("\(minutesValue)m")
                 .font(.system(size: 11.5, weight: .bold, design: .monospaced))
@@ -399,6 +394,26 @@ public struct HapticTimeDial: View {
                 minutesValue = max(range.lowerBound, minutesValue - step)
             @unknown default:
                 break
+            }
+        }
+    }
+}
+
+private struct DialTicksCanvas: View {
+    let tickColor: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let r = size.width / 2 - 2.5
+            for i in 0...12 {
+                let deg = (-135.0 + Double(i) * (270.0 / 12.0)) * .pi / 180.0
+                let p1 = CGPoint(x: center.x + cos(deg) * (r - 2.5), y: center.y + sin(deg) * (r - 2.5))
+                let p2 = CGPoint(x: center.x + cos(deg) * r, y: center.y + sin(deg) * r)
+                var tick = Path()
+                tick.move(to: p1)
+                tick.addLine(to: p2)
+                ctx.stroke(tick, with: .color(tickColor), lineWidth: 1)
             }
         }
     }
