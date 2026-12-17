@@ -39,7 +39,7 @@ public struct FruitEmblemCanvas: View {
     }
 
     public var body: some View {
-        Canvas { ctx, canvasSize in
+        Canvas { (ctx: inout GraphicsContext, canvasSize: CGSize) in
             let scale = min(canvasSize.width, canvasSize.height) / 48.0
             ctx.scaleBy(x: scale, y: scale)
 

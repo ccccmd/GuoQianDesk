@@ -89,7 +89,7 @@ public struct EraserDeletePill: View {
 
                 // 3. 散落的软胶橡皮屑微粒子层
                 if !crumbs.isEmpty && !reduceMotion {
-                    Canvas { ctx, _ in
+                    Canvas { (ctx: inout GraphicsContext, _: CGSize) in
                         let pink = Color(hex: "#E88B84")
                         let deepPink = Color(hex: "#C96A63")
                         for (i, c) in crumbs.enumerated() {

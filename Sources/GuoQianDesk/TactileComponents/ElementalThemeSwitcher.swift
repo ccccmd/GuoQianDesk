@@ -403,13 +403,17 @@ private struct DialTicksCanvas: View {
     let tickColor: Color
 
     var body: some View {
-        Canvas { ctx, size in
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let r = size.width / 2 - 2.5
+        Canvas { (ctx: inout GraphicsContext, size: CGSize) in
+            let cx: CGFloat = size.width * 0.5
+            let cy: CGFloat = size.height * 0.5
+            let outerR: CGFloat = size.width * 0.5 - 2.5
+            let innerR: CGFloat = outerR - 2.5
             for i in 0...12 {
-                let deg = (-135.0 + Double(i) * (270.0 / 12.0)) * .pi / 180.0
-                let p1 = CGPoint(x: center.x + cos(deg) * (r - 2.5), y: center.y + sin(deg) * (r - 2.5))
-                let p2 = CGPoint(x: center.x + cos(deg) * r, y: center.y + sin(deg) * r)
+                let rad: Double = (-135.0 + Double(i) * 22.5) * Double.pi / 180.0
+                let dx: CGFloat = CGFloat(Foundation.cos(rad))
+                let dy: CGFloat = CGFloat(Foundation.sin(rad))
+                let p1 = CGPoint(x: cx + dx * innerR, y: cy + dy * innerR)
+                let p2 = CGPoint(x: cx + dx * outerR, y: cy + dy * outerR)
                 var tick = Path()
                 tick.move(to: p1)
                 tick.addLine(to: p2)

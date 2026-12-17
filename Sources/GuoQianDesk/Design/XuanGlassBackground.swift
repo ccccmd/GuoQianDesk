@@ -198,7 +198,7 @@ private struct XuanPaperFiberOverlay: View {
     let isDark: Bool
 
     var body: some View {
-        Canvas { ctx, size in
+        Canvas { (ctx: inout GraphicsContext, size: CGSize) in
             let cols = Int(size.width / 22) + 1
             let rows = Int(size.height / 22) + 1
             let dotColor = isDark ? Color.white.opacity(0.025) : Color(hex: "#625B50").opacity(0.032)

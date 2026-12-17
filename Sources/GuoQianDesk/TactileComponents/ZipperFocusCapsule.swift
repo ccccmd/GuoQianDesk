@@ -88,7 +88,7 @@ public struct ZipperFocusCapsule: View {
                     )
 
                 // 4. 动态几何咬合黄铜链齿 Canvas
-                Canvas { ctx, size in
+                Canvas { (ctx: inout GraphicsContext, size: CGSize) in
                     let midY = size.height / 2
                     let sliderCenter = zipperX + pullW * 0.45
                     let brassLight = Color(hex: "#F3D999")

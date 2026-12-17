@@ -76,7 +76,7 @@ public struct ProgressSkewerView: View {
                 GeometryReader { geo in
                     let midY = geo.size.height / 2
                     let w = geo.size.width
-                    Canvas { ctx, _ in
+                    Canvas { (ctx: inout GraphicsContext, _: CGSize) in
                         var core = Path()
                         core.move(to: CGPoint(x: 2, y: midY))
                         core.addLine(to: CGPoint(x: max(12, w - 7), y: midY))
