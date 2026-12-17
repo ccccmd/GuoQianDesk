@@ -1019,11 +1019,11 @@ namespace GuoQianDesk.Windows.Views
             // 顶唇半透明高光线
             pocketInner.Children.Add(new Border
             {
-                Height = 1.2,
-                CornerRadius = new CornerRadius(0.6),
-                Background = OrchardTheme.Brush(Colors.White, palette.IsDark ? 0.14 : 0.65),
+                Height = 1.0,
+                CornerRadius = new CornerRadius(0.5),
+                Background = OrchardTheme.Brush(Colors.White, palette.IsDark ? 0.06 : 0.62),
                 VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(5, 2, 5, 0),
+                Margin = new Thickness(6, 1.5, 6, 0),
                 IsHitTestVisible = false
             });
 

@@ -93,9 +93,7 @@ namespace GuoQianDesk.Windows.Views
                 Cursor = isSyntheticLog ? Cursors.Arrow : Cursors.Hand
             };
 
-            var titleWrap = new Grid();
-            titleWrap.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            titleWrap.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var titleWrap = new InlineTrailingPanel();
 
             var titleTb = new TextBlock
             {
@@ -109,7 +107,6 @@ namespace GuoQianDesk.Windows.Views
             };
             if (isDone)
                 titleTb.TextDecorations = TextDecorations.Strikethrough;
-            Grid.SetColumn(titleTb, 0);
             titleWrap.Children.Add(titleTb);
 
             var inlineBadges = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -124,7 +121,7 @@ namespace GuoQianDesk.Windows.Views
                     miniBadge,
                     "展开/收起子任务竹签串",
                     onClick: onToggleExpandSubtasks);
-                subToggleBtn.Margin = new Thickness(4, 0, 0, 0);
+                subToggleBtn.Margin = new Thickness(5, 0, 0, 0);
                 inlineBadges.Children.Add(subToggleBtn);
             }
 
@@ -133,17 +130,16 @@ namespace GuoQianDesk.Windows.Views
                 if (task.FruitKind == FruitKind.Bread)
                 {
                     var rack = FruitVectorRenderer.CreateBreadToastRackBadge(streak, palette);
-                    rack.Margin = new Thickness(4, 0, 0, 0);
+                    rack.Margin = new Thickness(5, 0, 0, 0);
                     inlineBadges.Children.Add(rack);
                 }
                 else if (task.FruitKind == FruitKind.Tennis || task.Recur != null)
                 {
                     var rally = FruitVectorRenderer.CreateTennisRallyBadge(streak, palette);
-                    rally.Margin = new Thickness(4, 0, 0, 0);
+                    rally.Margin = new Thickness(5, 0, 0, 0);
                     inlineBadges.Children.Add(rally);
                 }
             }
-            Grid.SetColumn(inlineBadges, 1);
             titleWrap.Children.Add(inlineBadges);
             centerCol.Children.Add(titleWrap);
 
@@ -558,6 +554,57 @@ namespace GuoQianDesk.Windows.Views
                 Child = OrchardTheme.CreateVectorIcon(icon, 10.5, palette.InkSoft)
             };
             return OrchardTheme.CreateBareButton(box, tooltip, onClick: onClick);
+        }
+
+        /// <summary>
+        /// 让子任务迷你签与连击徽标紧贴标题末尾排列（严守 AGENTS.md），同时在超长标题时自动为标题留出省略空间。
+        /// </summary>
+        private sealed class InlineTrailingPanel : Panel
+        {
+            protected override Size MeasureOverride(Size availableSize)
+            {
+                if (InternalChildren.Count == 0) return default;
+                if (InternalChildren.Count == 1)
+                {
+                    InternalChildren[0].Measure(availableSize);
+                    return InternalChildren[0].DesiredSize;
+                }
+
+                var lead = InternalChildren[0];
+                var trail = InternalChildren[1];
+                trail.Measure(new Size(double.PositiveInfinity, availableSize.Height));
+                double remW = double.IsInfinity(availableSize.Width)
+                    ? double.PositiveInfinity
+                    : Math.Max(36, availableSize.Width - trail.DesiredSize.Width);
+                lead.Measure(new Size(remW, availableSize.Height));
+
+                double totalW = lead.DesiredSize.Width + trail.DesiredSize.Width;
+                if (!double.IsInfinity(availableSize.Width))
+                    totalW = Math.Min(availableSize.Width, totalW);
+                return new Size(totalW, Math.Max(lead.DesiredSize.Height, trail.DesiredSize.Height));
+            }
+
+            protected override Size ArrangeOverride(Size finalSize)
+            {
+                if (InternalChildren.Count == 0) return finalSize;
+                if (InternalChildren.Count == 1)
+                {
+                    InternalChildren[0].Arrange(new Rect(0, 0, finalSize.Width, finalSize.Height));
+                    return finalSize;
+                }
+
+                var lead = InternalChildren[0];
+                var trail = InternalChildren[1];
+                double trailW = Math.Min(finalSize.Width, trail.DesiredSize.Width);
+                double leadW = Math.Min(lead.DesiredSize.Width, Math.Max(0, finalSize.Width - trailW));
+
+                double leadY = Math.Max(0, (finalSize.Height - lead.DesiredSize.Height) * 0.5);
+                double trailY = Math.Max(0, (finalSize.Height - trail.DesiredSize.Height) * 0.5);
+
+                lead.Arrange(new Rect(0, leadY, leadW, lead.DesiredSize.Height));
+                trail.Arrange(new Rect(leadW, trailY, trailW, trail.DesiredSize.Height));
+                return finalSize;
+            }
         }
 
         /// <summary>
@@ -1903,6 +1950,7 @@ namespace GuoQianDesk.Windows.Views
             bodyCol.Children.Add(WrapSectionBox("桌面驻留与双平台同源维护", sec3, palette));
 
             scroller.Content = bodyCol;
+            OrchardTheme.ApplySleekScrollViewerStyle(scroller, palette);
             Grid.SetRow(scroller, 1);
             rootGrid.Children.Add(scroller);
 

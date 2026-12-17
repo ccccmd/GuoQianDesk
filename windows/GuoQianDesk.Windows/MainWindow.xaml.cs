@@ -963,12 +963,14 @@ namespace GuoQianDesk.Windows
                     () => _store.RestoreFoldedCompletedForSelectedDay()));
             }
 
-            return new ScrollViewer
+            var sv = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 Content = listStack
             };
+            OrchardTheme.ApplySleekScrollViewerStyle(sv, palette);
+            return sv;
         }
 
         private async Task ClearHighlightLaterAsync(int taskId)

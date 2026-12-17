@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
@@ -279,6 +280,45 @@ namespace GuoQianDesk.Windows.Views
             => Brush(Hex(hex, opacity));
 
         /// <summary>
+        /// 为 ScrollViewer 应用极简宣纸细竹滚动条样式（消除 Windows 原生粗白灰 Aero 滚动条色块，深浅主题自适应）。
+        /// </summary>
+        public static void ApplySleekScrollViewerStyle(ScrollViewer sv, OrchardPalette palette)
+        {
+            var thumbTemplate = new ControlTemplate(typeof(Thumb));
+            var thumbBorder = new FrameworkElementFactory(typeof(Border));
+            thumbBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(2.2));
+            thumbBorder.SetValue(Border.BackgroundProperty, Brush(palette.LineStrong, palette.IsDark ? 0.65 : 0.72));
+            thumbBorder.SetValue(FrameworkElement.MarginProperty, new Thickness(1, 2, 1, 2));
+            thumbTemplate.VisualTree = thumbBorder;
+            thumbTemplate.Seal();
+
+            var sbTemplate = new ControlTemplate(typeof(ScrollBar));
+            var rootGrid = new FrameworkElementFactory(typeof(Grid));
+            rootGrid.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
+            rootGrid.SetValue(FrameworkElement.WidthProperty, 6.0);
+
+            var track = new FrameworkElementFactory(typeof(Track), "PART_Track");
+            track.SetValue(Track.IsDirectionReversedProperty, true);
+
+            var thumb = new FrameworkElementFactory(typeof(Thumb));
+            thumb.SetValue(Control.TemplateProperty, thumbTemplate);
+            track.SetValue(Track.ThumbProperty, thumb);
+
+            rootGrid.AppendChild(track);
+            sbTemplate.VisualTree = rootGrid;
+            sbTemplate.Seal();
+
+            var sbStyle = new Style(typeof(ScrollBar));
+            sbStyle.Setters.Add(new Setter(FrameworkElement.WidthProperty, 6.0));
+            sbStyle.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 6.0));
+            sbStyle.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.Transparent));
+            sbStyle.Setters.Add(new Setter(Control.TemplateProperty, sbTemplate));
+            sbStyle.Seal();
+
+            sv.Resources[typeof(ScrollBar)] = sbStyle;
+        }
+
+        /// <summary>
         /// 无原生灰壳的素雅纸签按钮（支持键盘焦点、无障碍名称与手型光标）。
         /// </summary>
         public static Button CreateBareButton(
@@ -455,7 +495,7 @@ namespace GuoQianDesk.Windows.Views
                 VectorIconKind.DockSidebar => "M 2.5,3.2 L 13.5,3.2 L 13.5,12.8 L 2.5,12.8 Z M 10.2,3.2 L 10.2,12.8",
                 VectorIconKind.ExpandDiagonal => "M 9.5,2.5 L 13.5,2.5 L 13.5,6.5 M 13.3,2.7 L 9.0,7.0 M 6.5,13.5 L 2.5,13.5 L 2.5,9.5 M 2.7,13.3 L 7.0,9.0",
                 VectorIconKind.CollapseDiagonal => "M 13.5,6.5 L 9.5,6.5 L 9.5,2.5 M 9.7,6.3 L 13.6,2.4 M 2.5,9.5 L 6.5,9.5 L 6.5,13.5 M 6.3,9.7 L 2.4,13.6",
-                VectorIconKind.Gear => "M 8,5.3 A 2.7,2.7 0 1 1 7.99,5.3 Z M 8,1.8 L 8,3.3 M 8,12.7 L 8,14.2 M 1.8,8 L 3.3,8 M 12.7,8 L 14.2,8 M 3.6,3.6 L 4.7,4.7 M 11.3,11.3 L 12.4,12.4 M 12.4,3.6 L 11.3,4.7 M 4.7,11.3 L 3.6,12.4",
+                VectorIconKind.Gear => "M 8,6.3 A 1.7,1.7 0 1 1 7.99,6.3 Z M 8,3.6 A 4.4,4.4 0 1 1 7.99,3.6 Z M 8,1.8 L 8,3.5 M 8,12.5 L 8,14.2 M 1.8,8 L 3.5,8 M 12.5,8 L 14.2,8 M 3.6,3.6 L 4.8,4.8 M 11.2,11.2 L 12.4,12.4 M 12.4,3.6 L 11.2,4.8 M 4.8,11.2 L 3.6,12.4",
                 VectorIconKind.ChevronLeft => "M 10.2,3.2 L 5.4,8.0 L 10.2,12.8",
                 VectorIconKind.ChevronRight => "M 5.8,3.2 L 10.6,8.0 L 5.8,12.8",
                 VectorIconKind.ChevronDown => "M 3.5,5.8 L 8.0,10.3 L 12.5,5.8",
