@@ -1,6 +1,24 @@
 # 更新日志 · Changelog
 
-本项目遵循语义化版本规范（Semantic Versioning），集中记录 `GuoQianDesk` 桌面端各版本的演进。
+本项目遵循语义化版本规范（Semantic Versioning），在同一仓库同源维护 `GuoQianDesk` **macOS & Windows 双平台**各版本的共同演进。
+
+## [2.0.0] - 2026-12-17
+
+### 新增（Added — Windows 10/11 原生桌面端同步发布与双平台同仓共进）
+- **零 Electron / 零 WebView 的 Windows 10/11 原生单文件插件（`windows/`，`.NET 8 + WPF + Win32`）**：
+  - 编译为自包含免安装便携单文件 `GuoQianDesk.exe`（内置原生 SQLite 运行时自动解包，无需用户额外安装 `.NET` 运行环境）；
+  - 完整复刻 **单卡三阶折笺悬浮窗**（`26×192` 贴边竹签呼吸条 ↔ `368×364` 紧凑日签贴纸 ↔ `404×752` 展卷全览月历笺）、左右边缘 `28px` 磁吸贴边、拖回屏幕中央自动解除贴边记忆及 `720p` 低分辨率屏幕高度自适应防截断；
+  - Win32 原生驻留控制器（`TrayAndWin32Controller`）：支持 **「钉在桌面壁纸层（`HWND_BOTTOM` 不挡工作窗口）」**、**「全局悬浮置顶（`HWND_TOPMOST`）」** 与 **「仅系统托盘常驻」**，设置 `WS_EX_TOOLWINDOW` 不污染任务栏与 `Alt + Tab`；
+  - 注册无冲突 Windows 全局快捷键 **`Ctrl + Alt + G`**（一键显隐桌面果签）与 **`Ctrl + Alt + K`**（在当前鼠标所在显示器中央唤出 Spotlight 一句话速记浮窗），支持在设置舱随时开关。
+- **1:1 同构「四果铺 · 宣纸琉璃」矢量渲染器与七大拟物触感交互套件**：
+  - 纯 WPF 几何矢量重绘糖葫芦、网球、面包、柠檬四果（线稿/实色双态、`≤34px` 单颗山楂、无果清单素圈与微倾墨印方章、全站零水果 Emoji 零字体图标依赖）与四槽立体竹签进度串；
+  - 完整移植 7 大触感拟物组件：`EraserDeletePill` 软胶橡皮擦掉屑无损收纳/软删胶囊、`CoinSlotActionPill` 3D 鎏金果币侧转入槽变青玉 `✓`、`ZipperFocusCapsule` 首帧确定性咬合黄铜拉链番茄专注舱、`FrostedBasketPocketBar` 磨砂果袋悬停扇形探卡、`ElementalThemeSwitcher` 三态元素辉光胶囊、`TearOffDayBadge` 双孔手撕台历日牌与 `HapticTimeDial` 鼠标拖拽/滚轮棘轮调时旋钮。
+- **C# 同构核心引擎、SQLite WAL 仓储、Windows DPAPI 凭据加密与双模同步**：
+  - `GuoQianDesk.Core` 100% 对齐 `v1.0.1` 全部 26 项审计加固（跨平台 IANA/Windows 时区换算、寿星二十四节气七十二候与农历缓存、2024–2030 法定调休、月末锚点循环推进、一句话自然语言全部 6 项边界解析）；
+  - 本地 `Microsoft.Data.Sqlite` WAL 仓储（Schema `v2` `ON UPDATE CASCADE`、零幽灵行撤销、句柄池即时清理防 NTFS 文件锁、`VACUUM INTO` 原子目录迁移与已有库加载/备份覆盖保护、兼容服务端 `guoqian-backup-v1` JSON 导入导出）；
+  - 基于 Windows **DPAPI（`ProtectedData` 当前用户级加密）** 的 JWT 凭据保险库、离线 `Outbox` 增量 `/sync/pull` + `/sync/push`、永久错误隔离恢复池与单机数据一键拓扑合并上云。
+- **双平台统一 CI / 无头 2x Retina 视觉快照与同源 Release 流水线**：
+  - `.github/workflows/ci-and-release.yml` 升级为 `macos-15` + `windows-latest` 并行测试、无头窗口几何自检（`--verify-window-mechanics`）、2x Retina WPF 快照渲染（`--render-snapshots`）及统一双平台 GitHub Release 产物发布（同时产出 `GuoQianDesk-macOS-arm64.zip` 与 `GuoQianDesk-Windows-x64.zip`）。
 
 ## [1.0.1] - 2026-12-17
 

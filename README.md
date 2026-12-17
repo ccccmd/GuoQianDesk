@@ -1,14 +1,16 @@
-# 果签桌面端 · GuoQianDesk
+# 果签桌面端 · GuoQianDesk（macOS & Windows 双平台原生版）
 
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-14.0%2B_(Apple_Silicon)-1E1B17?logo=apple&logoColor=white" alt="macOS 14+" />
-  <img src="https://img.shields.io/badge/Swift_6.0-AppKit_%2B_SwiftUI_Canvas-F05138?logo=swift&logoColor=white" alt="Swift 6" />
+  <img src="https://img.shields.io/badge/Windows-10_%2F_11_(x64_Single_File)-0078D4?logo=windows11&logoColor=white" alt="Windows 10/11" />
+  <img src="https://img.shields.io/badge/macOS_Core-Swift_6_%2B_AppKit_%2B_SwiftUI-F05138?logo=swift&logoColor=white" alt="Swift 6" />
+  <img src="https://img.shields.io/badge/Windows_Core-.NET_8_%2B_WPF_%2B_Win32-512BD4?logo=dotnet&logoColor=white" alt=".NET 8 WPF" />
   <img src="https://img.shields.io/badge/Storage-SQLite3_Local_%2B_GuoQian_Cloud_Sync-C23A2E" alt="Dual Storage" />
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" />
 </p>
 
-> **把日子串起来，贴在桌面上。**  
-> 基于「果签 GuoQian · 四果铺」设计体系打造的 **macOS 纯原生宣纸琉璃日历与待办桌面插件**（零 Electron / WebView 内存开销，隐藏时 `0%` CPU/GPU 占用；免完整 Xcode，仅需 macOS Command Line Tools 一行命令直出签名 `.app`）。
+> **把日子串起来，贴在桌面上——macOS 与 Windows 同仓同源，功能同步共进。**  
+> 基于「果签 GuoQian · 四果铺」设计体系打造的 **macOS（Swift 6 + AppKit/SwiftUI）与 Windows 10/11（.NET 8 + WPF/Win32）纯原生宣纸琉璃日历与待办桌面插件**。双端均坚持 **零 Electron / 零 WebView** 内存开销，单机本地 SQLite 与联机果签 REST API v1 增量同步自由切换。
 
 - **糖葫芦**（山楂红）—— 项目串：把一件大事拆成几颗小果，串在一根竖竹签上，点亮一颗少一颗
 - **网球**（荧光黄绿）—— 循环事：每天、每周、法定工作日，来回对打不断拍
@@ -17,79 +19,117 @@
 
 ---
 
-## 界面与交互预览
+## 双端界面与交互预览
 
+### macOS 原生端（AppKit `NSPanel` + SwiftUI `Canvas`）
 | 紧凑桌面贴纸（宣纸昼光 · 竹签 + 7日折页周历） | 展卷全览笺（6×7 节气月历 + 拉链专注舱 + 磨砂果袋） | 炉火夜读暗色主题（微火苗粒子 + 软胶橡皮擦滑轨） |
 | :---: | :---: | :---: |
-| ![紧凑桌面贴纸](docs/screenshots/compact-sticker.png) | ![展卷全览笺](docs/screenshots/expanded-folio.png) | ![炉火夜读](docs/screenshots/ember-night.png) |
+| ![macOS 紧凑桌面贴纸](docs/screenshots/compact-sticker.png) | ![macOS 展卷全览笺](docs/screenshots/expanded-folio.png) | ![macOS 炉火夜读](docs/screenshots/ember-night.png) |
+
+### Windows 10 / 11 原生端（.NET 8 + WPF Vector + Win32 单文件便携版）
+| 紧凑桌面贴纸（宣纸昼光 · 竹签 + 7日折页周历） | 展卷全览笺（6×7 节气月历 + 拉链专注舱 + 磨砂果袋） | 炉火夜读暗色主题（暖光辉映 + 软胶橡皮擦滑轨） |
+| :---: | :---: | :---: |
+| ![Windows 紧凑桌面贴纸](docs/screenshots/win-compact-sticker.png) | ![Windows 展卷全览笺](docs/screenshots/win-expanded-folio.png) | ![Windows 炉火夜读](docs/screenshots/win-ember-night.png) |
 
 ---
 
-## 核心特性
+## 双平台同仓架构（Co-Evolving Dual-Platform Architecture）
 
-### 1. 单卡三阶弹簧折笺 + 三种桌面驻留形态
-- **三阶连续弹簧形变**：桌面贴纸与菜单栏弹窗各自独立持有尺寸阶段，丝滑切换 **`26×192pt` 贴边竹签呼吸感应条 ↔ `368×364pt` 紧凑日签贴纸 ↔ `404×736pt` 展卷全览笺**（自动适配 13 寸等矮屏幕防遮挡）。
-- **写代码零遮挡驻留**：支持 **「钉在桌面壁纸层（`kCGDesktopIconWindowLevel + 1`，静卧壁纸之上不挡窗口，点击输入框或弹出编辑层时自动激活中文输入法与焦点）」**、**「全局悬浮置顶」** 与 **「仅顶部菜单栏常驻」** 一键切换，不污染 Dock 与 `⌘ + Tab`。
-- **局部隔离追光宣纸琉璃切边**：底层采用 `NSVisualEffectView` 实时透射桌面壁纸柔和散景，中层铺宣纸细纤维肌理（支持 `60%–98%` 通透度无极调节），顶层 `1pt` 琉璃边框在独立子图层追踪光标折射（业务列表 `0` 重绘开销，支持系统「减弱动态效果」自动降级）。
+与 `PaperPulse` 一致，`GuoQianDesk` 采用 **单仓双原生工程 + 统一语义化版本号（`VERSION`）+ 双端并行 GitHub Actions CI/Release** 架构维护，后续所有新功能与协议演进在双端同步落地：
 
-### 2. 触感微拟物组件库（Tactile Physical-Metaphor Suite）
-融合现代精工 UI 与真实物理桌面隐喻，所有滑轨均同时支持 **「按住跟手推拉（物理粒子 + MacBook Force Touch 触控板震动）」**、**「单击极速触发」** 与 **「VoiceOver 读屏无障碍动作」**：
-- **「抹去」朱砂软胶橡皮擦胶囊（`EraserDeletePill`）**：向右推动 3D 倒角软胶橡皮块，前缘实时擦净黑色墨字并散落重力橡皮屑微粒子——展卷态底部橡皮擦将本页已完成项**无损收纳折叠**（完整保留顶部竹签与月历 `✓N` 完成统计），单条编辑卡内的橡皮擦执行可一键「摘回」的回收站软删。
-- **「果币入槽」3D 鎏金铜钱滑轨（`CoinSlotActionPill`）**：推动浮雕方孔鎏金果币滑过胡桃松烟墨漆导轨，抵达右侧窄槽时绕 Y 轴作 `84°` 3D 透视侧转落入槽内，窄槽随即弹性变形点亮为青玉 `✓` 完成印记。
-- **「封签」黄铜细齿拉链专注舱（`ZipperFocusCapsule`）**：拉动竹节黄铜拉头，上下敞开的链齿逐颗咬合锁定，揭幕番茄专注倒计时并联动顶部菜单栏实时显示剩余时间，自然结束时自动记入联机专注记录（`focus.create`）。
-- **磨砂宣纸果袋「悬停扇形探卡」（`FrostedBasketPocketBar`）**：鼠标悬停在糖葫芦/网球/面包/柠檬任一果袋上，袋内待办小笺按物理弹簧扇形探出预览（计数与当前选中日严格同源，边缘果袋自动内收防越界）。
-- **昼 · 宣纸 / 夜 · 炉火 / 窗 · 琉璃 元素辉光胶囊 + 手撕台历日牌 + 触控板棘轮调时旋钮**。
-
-### 3. 单机本地 ↔ 联机自托管双模式自由切换
-- **单机本地模式（默认开箱即用，免注册登录）**：
-  - 基于 macOS 系统内置 `libsqlite3`（WAL 模式 + 原子级 `VACUUM INTO` 备份）毫秒级实时持久化，网盘未挂载时自动安全回退绝不崩溃；
-  - 支持**自选任意本地存储文件夹**（如 `iCloud Drive`、`Dropbox`、`坚果云` 同步目录，检测到已有库时弹窗询问「加载现有数据」或「自动备份后覆盖」），并双向兼容桌面快照与服务端 `guoqian-backup-v1` JSON 备份导入/导出。
-- **联机网络存储模式（100% 兼容果签服务端 REST API v1）**：
-  - 支持填入任意自托管果签服务地址（公网强制 HTTPS，局域网 / Tailscale `100.64.x.x` 支持勾选自托管 HTTP 许可，内置延迟探活灯），JWT 令牌安全存入 **macOS 系统钥匙串（Keychain）**；
-  - 内置离线 `Outbox` 变更队列、永久错误隔离恢复池（支持一键「改存至收集箱重试」）、手札备注离线缓冲同步、软删「摘回」远端还原以及 `/api/v1/sync/pull` + `/sync/push` 增量同步引擎；
-  - **单机数据一键合并上云**：推动「果币入槽」滑轨即可将单机积攒的四果任务、子任务串（含已存在父任务下的新增子任务）、自建清单与标签按拓扑顺序幂等合并至云端账号。
-
-### 4. 一句话自然语言水彩荧光笔速记 & 二十四节气月历
-- **实时分词高亮胶囊**：输入 `明早9点半组会汇报 @糖葫芦 #科研 !! 45分钟`、`今晚8点复盘` 或 `每周一三五 晚8点挥拍`，框上即时绽开水彩荧光笔识别胶囊，回车果子直接串上今日竹签。
-- **二十四节气七十二候 + 法定调休月历**：内置 2000–2099 寿星天文常数节气速算（带月度内存缓存）、系统农历初一/十五/传统节日与 2024–2030 法定休/班角标；循环引擎完整支持月末锚点恢复（1 月 31 日 -> 2 月 28 日 -> 3 月 31 日）与工作日顺延。
-
----
-
-## 安装与从源码一行构建
-
-### 方式一：下载预编译免安装版
-前往 [GitHub Releases](https://github.com/ccccmd/GuoQianDesk/releases) 下载最新 `GuoQianDesk-macOS-arm64.zip`，解压后双击 `GuoQianDesk.app`（或拖入 `/Applications`）即可运行。
-
-> 若首次打开提示未签名开发者，可在终端执行一次：`xattr -cr /Applications/GuoQianDesk.app`
-
-### 方式二：从源码一行命令构建（无需完整 Xcode，仅需 Command Line Tools）
-
-```bash
-git clone https://github.com/ccccmd/GuoQianDesk.git
-cd GuoQianDesk
-
-# 运行全套核心领域引擎、SQLite 迁移与离线同步协议自包含测试
-swift run GuoQianDeskTestRunner
-
-# 编译 Release (arm64) 二进制、自动绘制高清四果图标并签名打包 .app
-bash scripts/build_app.sh
-open dist/GuoQianDesk.app
+```text
+GuoQianDesk/
+├── VERSION                          # 双平台唯一语义化版本真源（如 2.0.0）
+├── CHANGELOG.md                     # 双平台统一版本演进日志
+├── Package.swift                    # macOS Swift 6 工程清单
+├── Sources/
+│   ├── GuoQianDeskCore/             # macOS 领域引擎、SQLite3 WAL 仓储、Keychain 与增量同步
+│   ├── GuoQianDesk/                 # macOS NSPanel 贴纸、SwiftUI Canvas 四果与七大拟物控件
+│   └── GuoQianDeskTestRunner/       # macOS 116 项自动化断言测试套件
+├── windows/
+│   ├── GuoQianDesk.sln              # Windows .NET 8 解决方案
+│   ├── GuoQianDesk.Core/            # C# 同构领域引擎、Microsoft.Data.Sqlite WAL、DPAPI 与增量同步
+│   ├── GuoQianDesk.Windows/         # WPF 纯矢量四果渲染器、七大拟物控件、三阶贴纸与 Win32 托盘热键
+│   ├── GuoQianDesk.Tests/           # Windows 自动化领域、SQLite、Outbox 与 DPAPI 测试套件
+│   └── scripts/build_windows.ps1    # Windows 单文件 .exe 发布、无头几何自检与 2x Retina 快照脚本
+└── .github/workflows/
+    └── ci-and-release.yml           # macOS-15 + Windows-Latest 并行构建测试与统一 Release 发布
 ```
 
 ---
 
-## 快捷键与一句话速记语法
+## 核心特性（macOS & Windows 100% 对齐）
 
-| 快捷键 / 操作 | 功能说明 |
-| :--- | :--- |
-| `⌃ + ⌥ + G`（全局，可开关） | 在任意应用中一键显示 / 隐藏果签桌面贴纸（不抢占 Finder `⌘⇧G`） |
-| `⌃ + ⌥ + K`（全局，可开关） | 在当前光标所在屏幕中央唤出「一句话灵动速记胶囊」，回车即记、`Esc` 即隐 |
-| `⌘ + E`（面板内） | 在「紧凑日签贴纸」与「6×7 展卷全览笺」之间弹簧切换 |
-| `⌘ + ,`（面板内） | 打开单机/联机存储切换、本地目录迁移与外观氛围设置舱 |
-| `⌘ + C / V / X / A / Z` | 全局速记框、手札编辑框与设置输入框完整支持标准剪贴板与撤销/重做 |
-| 状态栏图标左键 / 右键 | 左键即时弹出菜单栏果签匣；右键快速切换桌面驻留层级与同步模式 |
+### 1. 单卡三阶折笺悬浮窗 + 三种写代码零遮挡驻留形态
+- **三阶丝滑形变**：切换 **`26×192` 贴边竹签呼吸感应条 ↔ `368×364` 紧凑日签贴纸 ↔ `404×736/752` 展卷全览笺**（左右 `28px` 边缘磁吸贴靠，拖回屏幕中央自动解除贴边记忆，低分辨率屏幕自动钳制高度防底栏截断）。
+- **三种桌面驻留层级**：
+  - **钉在桌面壁纸层**（macOS `kCGDesktopIconWindowLevel + 1` / Windows `HWND_BOTTOM`）：静卧壁纸之上绝不遮挡工作窗口；
+  - **全局悬浮置顶**（macOS `.floating` / Windows `HWND_TOPMOST`）；
+  - **仅顶部菜单栏 / 系统托盘常驻**（不占用 Dock / 任务栏，不污染 `⌘+Tab` / `Alt+Tab`）。
+- **局部隔离追光宣纸琉璃切边**：宣纸细纤维肌理底纹（`60%–98%` 壁纸透景无极调节）+ 独立子层 `1px` 光标追光高光切边（业务列表 `0` 重排开销，自动响应系统「减弱动态效果 / 关闭客户端动画」无障碍设置）。
 
-**一句话速记示例**：
+### 2. 七大触感微拟物组件库（Tactile Physical-Metaphor Suite）
+所有拟物滑轨均同时支持 **「按住跟手推拉（实时物理粒子/透视形变）」** 与 **「单击一键触发」**：
+1. **「抹去」朱砂软胶橡皮擦胶囊（`EraserDeletePill`）**：向右推动 3D 倒角双色软胶橡皮块擦净墨字并剥落橡皮屑粒子——展卷态底部橡皮擦将本页已完成项**无损收纳折叠**（完整保留顶部竹签与月历 `✓N` 完成统计），单条编辑弹窗内橡皮擦执行可一键「摘回」的回收站软删。
+2. **「果币入槽」3D 鎏金铜钱滑轨（`CoinSlotActionPill`）**：推动浮雕方孔鎏金果币滑入右侧黄铜窄槽 `|`，果币透视侧转入匣后窄槽弹性变形点亮为青玉 `✓` 印记。
+3. **「封签」黄铜细齿拉链专注舱（`ZipperFocusCapsule`）**：拉动黄铜竹节拉头，上下链齿逐颗咬合锁定，揭幕 `专注封签中 · MM:SS` 皮牌倒计时并同步至菜单栏/系统托盘提示，自然结束时自动记入联机专注记录（`focus.create`）。
+4. **磨砂宣纸果袋「悬停扇形探卡」（`FrostedBasketPocketBar`）**：鼠标悬停在糖葫芦/网球/面包/柠檬任一果袋上，袋内前 3 张待办小笺扇形探出预览（计数与当前选中日严格同源）。
+5. **昼 · 宣纸 / 夜 · 炉火 / 窗 · 琉璃 元素辉光主题胶囊（`ElementalThemeSwitcher`）**。
+6. **双孔手撕台历日牌 + 二十四节气七十二候篆印（`TearOffDayBadge`）**。
+7. **机械棘轮调时旋钮（`HapticTimeDial`）**：支持鼠标上下左右拨动与滚轮 `5m` 步进调节。
+
+### 3. 单机本地 ↔ 联机自托管双模式自由切换
+- **单机本地模式（默认开箱即用，免注册登录）**：
+  - 原生 SQLite WAL 模式毫秒级持久化 + `wal_checkpoint(TRUNCATE)` & `VACUUM INTO` 原子全表迁移；
+  - 支持**自选任意本地存储文件夹**（如 `OneDrive`、`iCloud Drive`、`Dropbox`、`坚果云` 同步目录，检测到已有库时弹窗询问「直接加载现有数据库」或「自动备份旧库后覆盖」），双向兼容桌面快照与果签服务端 `guoqian-backup-v1` JSON 备份导入/导出。
+- **联机网络存储模式（100% 兼容同项目果签服务端 REST API v1）**：
+  - 支持填入任意自托管果签服务地址（公网强制 HTTPS，局域网 / Tailscale `100.64.x.x` 支持勾选自托管 HTTP 许可，内置延迟探活灯）；JWT 凭据分别加密存入 **macOS Keychain** 与 **Windows DPAPI（`ProtectedData` 当前用户加密库）**；
+  - 内置离线 `Outbox` 变更队列、永久错误隔离恢复池（一键「改存至收集箱重试」）、手札备注离线缓冲同步、软删「摘回」远端 `/restore` 还原以及 `/api/v1/sync/pull` + `/sync/push` 增量同步；
+  - **单机数据一键合并上云**：推动「果币入槽」滑轨即可将单机积攒的任务、子任务串、自建清单与标签按拓扑顺序幂等合并至云端账号。
+
+---
+
+## 下载安装与从源码构建
+
+### 方式一：直接下载预编译免安装版
+前往 [GitHub Releases](https://github.com/ccccmd/GuoQianDesk/releases) 下载对应平台发行包：
+- **macOS (`Apple Silicon`, macOS 14.0+)**：下载 `GuoQianDesk-macOS-arm64.zip`，解压后双击 `GuoQianDesk.app`（首次打开如遇提示可执行 `xattr -cr /Applications/GuoQianDesk.app`）。
+- **Windows (`x64`, Windows 10 / 11)**：下载 `GuoQianDesk-Windows-x64.zip`，解压后直接双击单文件 **`GuoQianDesk.exe`** 即可运行（自包含 `.NET 8` 与 SQLite 原生引擎，**无需安装任何额外运行时**）。
+
+### 方式二：从源码一行命令构建
+
+**在 macOS 上构建（无需完整 Xcode，仅需 Command Line Tools）：**
+```bash
+git clone https://github.com/ccccmd/GuoQianDesk.git
+cd GuoQianDesk
+
+swift run GuoQianDeskTestRunner
+bash scripts/build_app.sh
+open dist/GuoQianDesk.app
+```
+
+**在 Windows 10/11 上构建（仅需 `.NET 8 SDK`）：**
+```powershell
+git clone https://github.com/ccccmd/GuoQianDesk.git
+cd GuoQianDesk
+
+pwsh -File windows/scripts/build_windows.ps1
+Start-Process dist\win-x64\GuoQianDesk.exe
+```
+
+---
+
+## 双平台快捷键与一句话速记语法
+
+| 功能说明 | macOS 快捷键 | Windows 快捷键 |
+| :--- | :--- | :--- |
+| 全局一键显示 / 隐藏桌面果签贴纸（可在设置开关） | `⌃ + ⌥ + G` | `Ctrl + Alt + G` |
+| 在当前鼠标屏幕中央唤出「一句话速记浮窗」 | `⌃ + ⌥ + K` | `Ctrl + Alt + K` |
+| 在「紧凑日签贴纸」与「6×7 展卷全览笺」之间切换 | `⌘ + E` | `Ctrl + E` |
+| 打开单机/联机存储切换、目录迁移与外观设置舱 | `⌘ + ,` | `Ctrl + ,` |
+| 顶部菜单栏 / 右下角系统托盘图标 | 左键开签匣 / 右键快捷菜单 | 左键显隐贴纸 / 右键快捷菜单 |
+
+**一句话自然语言速记示例（双端同构解析）**：
 ```text
 明早9点提交实验图表 @糖葫芦 #论文 !! 45m   # 计划明天 09:00 · 糖葫芦篮 · #论文 · 急 · 45分钟
 今晚8点整理实验记录 #日常                   # 自动识别晚间 20:00（而非早上 08:00）
@@ -101,13 +141,12 @@ open dist/GuoQianDesk.app
 
 ---
 
-## 多版本发布规范
+## 双平台同源多版本发布规范
 
-仓库以根目录 [`VERSION`](VERSION) 与 [`CHANGELOG.md`](CHANGELOG.md) 作为唯一版本真源，配合 GitHub Actions（[`.github/workflows/ci-and-release.yml`](.github/workflows/ci-and-release.yml)）维护多版本演进：
+仓库以根目录 [`VERSION`](VERSION) 与 [`CHANGELOG.md`](CHANGELOG.md) 作为双端唯一版本真源，推送 `vX.Y.Z` 标签后由 GitHub Actions（[`.github/workflows/ci-and-release.yml`](.github/workflows/ci-and-release.yml)）并行验证并汇总发布 macOS 与 Windows 双端安装包：
 
 ```bash
-# 校验 Semver 与工作区干净度 -> 跑通测试门禁 -> 签名打包 -> 打 Tag 并发布 GitHub Release
-bash scripts/release.sh 1.0.1 "全面审计加固与跨端同步一致性升级"
+bash scripts/release.sh 2.0.0 "macOS & Windows 双平台原生桌面插件同步发布"
 ```
 
 ## License

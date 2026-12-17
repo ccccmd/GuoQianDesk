@@ -1,0 +1,576 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+
+namespace GuoQianDesk.Core.Models
+{
+    /// <summary>
+    /// 四果主角枚举（与 Web / Server / macOS 端 1:1 同构：糖葫芦、网球、面包、柠檬）。
+    /// </summary>
+    [JsonConverter(typeof(FruitKindJsonConverter))]
+    public enum FruitKind
+    {
+        Tanghulu = 1, // 项目串（山楂红）
+        Tennis = 2,   // 循环事（网球黄绿）
+        Bread = 3,    // 日常口粮（麦棕）
+        Lemon = 4     // 逾期酸任务（柠檬黄）
+    }
+
+    public static class FruitKindExtensions
+    {
+        public static readonly FruitKind[] All = { FruitKind.Tanghulu, FruitKind.Tennis, FruitKind.Bread, FruitKind.Lemon };
+
+        public static string ToWireValue(this FruitKind kind) => kind switch
+        {
+            FruitKind.Tanghulu => "tanghulu",
+            FruitKind.Tennis => "tennis",
+            FruitKind.Bread => "bread",
+            FruitKind.Lemon => "lemon",
+            _ => "tanghulu"
+        };
+
+        public static FruitKind? ParseWire(string? raw) => raw?.Trim().ToLowerInvariant() switch
+        {
+            "tanghulu" => FruitKind.Tanghulu,
+            "tennis" => FruitKind.Tennis,
+            "bread" => FruitKind.Bread,
+            "lemon" => FruitKind.Lemon,
+            _ => null
+        };
+
+        public static string Label(this FruitKind kind) => kind switch
+        {
+            FruitKind.Tanghulu => "糖葫芦",
+            FruitKind.Tennis => "网球",
+            FruitKind.Bread => "面包",
+            FruitKind.Lemon => "柠檬",
+            _ => "糖葫芦"
+        };
+
+        public static string DefaultColorHex(this FruitKind kind) => kind switch
+        {
+            FruitKind.Tanghulu => "#C8362B",
+            FruitKind.Tennis => "#9FB222",
+            FruitKind.Bread => "#BA8A49",
+            FruitKind.Lemon => "#D9A414",
+            _ => "#C8362B"
+        };
+
+        public static int SortRank(this FruitKind kind) => (int)kind;
+    }
+
+    public sealed class FruitKindJsonConverter : JsonConverter<FruitKind>
+    {
+        public override FruitKind Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+            => FruitKindExtensions.ParseWire(reader.GetString()) ?? FruitKind.Tanghulu;
+
+        public override void Write(Utf8JsonWriter writer, FruitKind value, JsonSerializerOptions options)
+            => writer.WriteStringValue(value.ToWireValue());
+    }
+
+    [JsonConverter(typeof(ListKindJsonConverter))]
+    public enum ListKind
+    {
+        Tanghulu,
+        Tennis,
+        Bread,
+        Lemon,
+        Custom,
+        None
+    }
+
+    public static class ListKindExtensions
+    {
+        public static string ToWireValue(this ListKind kind) => kind switch
+        {
+            ListKind.Tanghulu => "tanghulu",
+            ListKind.Tennis => "tennis",
+            ListKind.Bread => "bread",
+            ListKind.Lemon => "lemon",
+            ListKind.Custom => "custom",
+            ListKind.None => "none",
+            _ => "custom"
+        };
+
+        public static ListKind ParseWire(string? raw) => raw?.Trim().ToLowerInvariant() switch
+        {
+            "tanghulu" => ListKind.Tanghulu,
+            "tennis" => ListKind.Tennis,
+            "bread" => ListKind.Bread,
+            "lemon" => ListKind.Lemon,
+            "none" => ListKind.None,
+            _ => ListKind.Custom
+        };
+
+        public static FruitKind? ToFruit(this ListKind kind) => kind switch
+        {
+            ListKind.Tanghulu => FruitKind.Tanghulu,
+            ListKind.Tennis => FruitKind.Tennis,
+            ListKind.Bread => FruitKind.Bread,
+            ListKind.Lemon => FruitKind.Lemon,
+            _ => null
+        };
+    }
+
+    public sealed class ListKindJsonConverter : JsonConverter<ListKind>
+    {
+        public override ListKind Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+            => ListKindExtensions.ParseWire(reader.GetString());
+
+        public override void Write(Utf8JsonWriter writer, ListKind value, JsonSerializerOptions options)
+            => writer.WriteStringValue(value.ToWireValue());
+    }
+
+    public sealed class TaskList
+    {
+        [JsonPropertyName("id")] public int Id { get; set; }
+        [JsonPropertyName("name")] public string Name { get; set; } = "";
+        [JsonPropertyName("kind")] public ListKind Kind { get; set; } = ListKind.Custom;
+        [JsonPropertyName("color")] public string Color { get; set; } = "#86632F";
+        [JsonPropertyName("sort_order")] public int SortOrder { get; set; }
+        [JsonPropertyName("pending_count")] public int? PendingCount { get; set; }
+
+        [JsonIgnore]
+        public string ShortName => Kind.ToFruit() is FruitKind fk ? fk.Label() : Name;
+
+        public TaskList Clone() => (TaskList)MemberwiseClone();
+    }
+
+    public sealed class TaskTag
+    {
+        [JsonPropertyName("id")] public int Id { get; set; }
+        [JsonPropertyName("name")] public string Name { get; set; } = "";
+        [JsonPropertyName("color")] public string Color { get; set; } = "#86632F";
+        [JsonPropertyName("task_count")] public int? TaskCount { get; set; }
+    }
+
+    // MARK: - 循环规则模型
+
+    [JsonConverter(typeof(SnakeCaseLowerEnumConverter<Freq>))]
+    public enum Freq { Daily, Weekly, Monthly, Yearly }
+
+    [JsonConverter(typeof(SnakeCaseLowerEnumConverter<RecurMode>))]
+    public enum RecurMode { Schedule, Completion }
+
+    [JsonConverter(typeof(CalendarPolicyConverter))]
+    public enum CalendarPolicy { All, CnWorkday, SkipCnHoliday }
+
+    [JsonConverter(typeof(HolidayShiftConverter))]
+    public enum HolidayShift { Skip, NextWorkday }
+
+    [JsonConverter(typeof(SnakeCaseLowerEnumConverter<TaskBucket>))]
+    public enum TaskBucket { Active, Someday }
+
+    [JsonConverter(typeof(SnakeCaseLowerEnumConverter<TaskStatus>))]
+    public enum TaskStatus { Pending, Done }
+
+    public enum StorageMode { Standalone, Online }
+
+    public sealed class SnakeCaseLowerEnumConverter<TEnum> : JsonConverter<TEnum> where TEnum : struct, Enum
+    {
+        public override TEnum Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            var raw = reader.GetString() ?? "";
+            if (Enum.TryParse<TEnum>(raw.Replace("_", ""), ignoreCase: true, out var parsed))
+                return parsed;
+            return default;
+        }
+
+        public override void Write(Utf8JsonWriter writer, TEnum value, JsonSerializerOptions options)
+            => writer.WriteStringValue(value.ToString().ToLowerInvariant());
+    }
+
+    public sealed class CalendarPolicyConverter : JsonConverter<CalendarPolicy>
+    {
+        public override CalendarPolicy Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+            => reader.GetString()?.Trim().ToLowerInvariant() switch
+            {
+                "cn_workday" => CalendarPolicy.CnWorkday,
+                "skip_cn_holiday" => CalendarPolicy.SkipCnHoliday,
+                _ => CalendarPolicy.All
+            };
+
+        public override void Write(Utf8JsonWriter writer, CalendarPolicy value, JsonSerializerOptions options)
+            => writer.WriteStringValue(value switch
+            {
+                CalendarPolicy.CnWorkday => "cn_workday",
+                CalendarPolicy.SkipCnHoliday => "skip_cn_holiday",
+                _ => "all"
+            });
+    }
+
+    public sealed class HolidayShiftConverter : JsonConverter<HolidayShift>
+    {
+        public override HolidayShift Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+            => reader.GetString()?.Trim().ToLowerInvariant() == "next_workday"
+                ? HolidayShift.NextWorkday
+                : HolidayShift.Skip;
+
+        public override void Write(Utf8JsonWriter writer, HolidayShift value, JsonSerializerOptions options)
+            => writer.WriteStringValue(value == HolidayShift.NextWorkday ? "next_workday" : "skip");
+    }
+
+    public sealed class NthWeekday
+    {
+        [JsonPropertyName("nth")] public int Nth { get; set; }
+        [JsonPropertyName("weekday")] public int Weekday { get; set; }
+    }
+
+    public sealed class RecurRule
+    {
+        [JsonPropertyName("freq")] public Freq Freq { get; set; } = Freq.Daily;
+        [JsonPropertyName("interval")] public int Interval { get; set; } = 1;
+        [JsonPropertyName("byWeekday")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<int>? ByWeekday { get; set; }
+        [JsonPropertyName("byMonthday")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<int>? ByMonthday { get; set; }
+        [JsonPropertyName("nthWeekday")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public NthWeekday? NthWeekday { get; set; }
+        [JsonPropertyName("mode")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public RecurMode? Mode { get; set; }
+        [JsonPropertyName("calendarPolicy")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public CalendarPolicy? CalendarPolicy { get; set; }
+        [JsonPropertyName("holidayShift")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public HolidayShift? HolidayShift { get; set; }
+        [JsonPropertyName("until")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Until { get; set; }
+        [JsonPropertyName("anchor")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Anchor { get; set; }
+
+        public RecurRule Clone() => new RecurRule
+        {
+            Freq = Freq,
+            Interval = Math.Max(1, Interval),
+            ByWeekday = ByWeekday != null ? new List<int>(ByWeekday) : null,
+            ByMonthday = ByMonthday != null ? new List<int>(ByMonthday) : null,
+            NthWeekday = NthWeekday != null ? new NthWeekday { Nth = NthWeekday.Nth, Weekday = NthWeekday.Weekday } : null,
+            Mode = Mode,
+            CalendarPolicy = CalendarPolicy,
+            HolidayShift = HolidayShift,
+            Until = Until,
+            Anchor = Anchor
+        };
+
+        [JsonIgnore]
+        public string SummaryLabel
+        {
+            get
+            {
+                if (CalendarPolicy == Models.CalendarPolicy.CnWorkday && Freq == Freq.Daily && Interval == 1)
+                    return "法定工作日";
+
+                var prefix = Mode == RecurMode.Completion ? "完成后" : "";
+                switch (Freq)
+                {
+                    case Freq.Daily:
+                        return prefix + (Interval == 1 ? "每天" : $"每 {Interval} 天");
+                    case Freq.Weekly:
+                        if (ByWeekday != null && ByWeekday.Count > 0)
+                        {
+                            var sorted = ByWeekday.OrderBy(x => x).ToList();
+                            if (Interval == 1 && sorted.SequenceEqual(new[] { 1, 2, 3, 4, 5 }))
+                                return prefix + "工作日";
+                            string[] names = { "日", "一", "二", "三", "四", "五", "六" };
+                            var joined = string.Concat(sorted.Select(d => names[Math.Clamp(d, 0, 6)]));
+                            return prefix + (Interval == 1 ? $"每周{joined}" : $"每 {Interval} 周({joined})");
+                        }
+                        return prefix + (Interval == 1 ? "每周" : $"每 {Interval} 周");
+                    case Freq.Monthly:
+                        if (ByMonthday != null && ByMonthday.Count > 0)
+                        {
+                            var desc = string.Join("、", ByMonthday.Select(m => m == -1 ? "月末" : $"{m}号"));
+                            return prefix + (Interval == 1 ? $"每月{desc}" : $"每 {Interval} 月({desc})");
+                        }
+                        return prefix + (Interval == 1 ? "每月" : $"每 {Interval} 月");
+                    default:
+                        return prefix + (Interval == 1 ? "每年" : $"每 {Interval} 年");
+                }
+            }
+        }
+    }
+
+    // MARK: - 任务实体模型
+
+    public sealed class SubtaskSummary
+    {
+        [JsonPropertyName("done")] public int Done { get; set; }
+        [JsonPropertyName("total")] public int Total { get; set; }
+    }
+
+    public sealed class TaskItem
+    {
+        [JsonPropertyName("id")] public int Id { get; set; }
+        [JsonPropertyName("clientTempID")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ClientTempId { get; set; }
+
+        [JsonIgnore] public int? BackingTaskId { get; set; }
+        [JsonIgnore] public int? CompletionLogId { get; set; }
+        [JsonIgnore] public bool IsSyntheticCompletionRow => CompletionLogId.HasValue;
+        [JsonIgnore] public int RealTaskId => BackingTaskId ?? Id;
+
+        [JsonPropertyName("list_id")] public int? ListId { get; set; }
+        [JsonPropertyName("parent_id")] public int? ParentId { get; set; }
+        [JsonPropertyName("prev_id")] public int? PrevId { get; set; }
+        [JsonPropertyName("title")] public string Title { get; set; } = "";
+        [JsonPropertyName("notes")] public string Notes { get; set; } = "";
+        [JsonPropertyName("priority")] public int Priority { get; set; }
+        [JsonPropertyName("due_at")] public string? DueAt { get; set; }
+        [JsonPropertyName("plan_at")] public string? PlanAt { get; set; }
+        [JsonPropertyName("reminder_at")] public string? ReminderAt { get; set; }
+        [JsonPropertyName("remind_offset_min")] public int? RemindOffsetMin { get; set; }
+        [JsonPropertyName("duration_min")] public int? DurationMin { get; set; }
+        [JsonPropertyName("bucket")] public TaskBucket Bucket { get; set; } = TaskBucket.Active;
+        [JsonPropertyName("recur")] public RecurRule? Recur { get; set; }
+        [JsonPropertyName("status")] public TaskStatus Status { get; set; } = TaskStatus.Pending;
+        [JsonPropertyName("completed_at")] public string? CompletedAt { get; set; }
+        [JsonPropertyName("sort_order")] public int SortOrder { get; set; }
+        [JsonPropertyName("deleted_at")] public string? DeletedAt { get; set; }
+        [JsonPropertyName("list")] public TaskList? List { get; set; }
+        [JsonPropertyName("subtasks")] public SubtaskSummary Subtasks { get; set; } = new SubtaskSummary();
+        [JsonPropertyName("tags")] public List<TaskTag> Tags { get; set; } = new List<TaskTag>();
+        [JsonPropertyName("streak")] public int? Streak { get; set; }
+        [JsonPropertyName("virtual")] public bool VirtualOccurrence { get; set; }
+
+        [JsonIgnore] public string? EffectiveIso => PlanAt ?? DueAt;
+        [JsonIgnore] public FruitKind? FruitKind => List?.Kind.ToFruit();
+
+        public TaskItem Clone()
+        {
+            var copy = (TaskItem)MemberwiseClone();
+            copy.Recur = Recur?.Clone();
+            copy.List = List?.Clone();
+            copy.Subtasks = new SubtaskSummary { Done = Subtasks.Done, Total = Subtasks.Total };
+            copy.Tags = new List<TaskTag>(Tags);
+            return copy;
+        }
+    }
+
+    public sealed class TaskDraft
+    {
+        public string Title { get; set; } = "";
+        public string? Notes { get; set; }
+        public int? ListId { get; set; }
+        public int? ParentId { get; set; }
+        public string? DueAt { get; set; }
+        public string? PlanAt { get; set; }
+        public string? ReminderAt { get; set; }
+        public int Priority { get; set; }
+        public int? DurationMin { get; set; }
+        public TaskBucket? Bucket { get; set; }
+        public RecurRule? Recur { get; set; }
+        public List<int>? TagIds { get; set; }
+        public List<string>? TagNames { get; set; }
+    }
+
+    // MARK: - 认证与增量同步协议模型
+
+    public sealed class StoredUser
+    {
+        [JsonPropertyName("id")] public int Id { get; set; }
+        [JsonPropertyName("username")] public string Username { get; set; } = "";
+        [JsonPropertyName("timezone")] public string? Timezone { get; set; } = "Asia/Shanghai";
+    }
+
+    public sealed class AuthSession
+    {
+        [JsonPropertyName("origin")] public string Origin { get; set; } = "";
+        [JsonPropertyName("token")] public string Token { get; set; } = "";
+        [JsonPropertyName("user")] public StoredUser User { get; set; } = new StoredUser();
+        [JsonPropertyName("allowPrivateHTTP")] public bool AllowPrivateHttp { get; set; }
+    }
+
+    public sealed class WorkspaceStateResponse
+    {
+        [JsonPropertyName("protocol")] public int ProtocolVersion { get; set; }
+        [JsonPropertyName("today")] public string Today { get; set; } = "";
+        [JsonPropertyName("user")] public StoredUser User { get; set; } = new StoredUser();
+        [JsonPropertyName("revisions")] public Dictionary<string, int> Revisions { get; set; } = new Dictionary<string, int>();
+    }
+
+    [JsonConverter(typeof(MutationOpConverter))]
+    public enum MutationOp
+    {
+        TaskCreate,
+        TaskUpdate,
+        TaskComplete,
+        TaskUncomplete,
+        TaskSnooze,
+        TaskDelete,
+        FocusCreate
+    }
+
+    public static class MutationOpExtensions
+    {
+        public static string ToWireValue(this MutationOp op) => op switch
+        {
+            MutationOp.TaskCreate => "task.create",
+            MutationOp.TaskUpdate => "task.update",
+            MutationOp.TaskComplete => "task.complete",
+            MutationOp.TaskUncomplete => "task.uncomplete",
+            MutationOp.TaskSnooze => "task.snooze",
+            MutationOp.TaskDelete => "task.delete",
+            MutationOp.FocusCreate => "focus.create",
+            _ => "task.create"
+        };
+
+        public static MutationOp? ParseWire(string? raw) => raw?.Trim() switch
+        {
+            "task.create" => MutationOp.TaskCreate,
+            "task.update" => MutationOp.TaskUpdate,
+            "task.complete" => MutationOp.TaskComplete,
+            "task.uncomplete" => MutationOp.TaskUncomplete,
+            "task.snooze" => MutationOp.TaskSnooze,
+            "task.delete" => MutationOp.TaskDelete,
+            "focus.create" => MutationOp.FocusCreate,
+            _ => null
+        };
+    }
+
+    public sealed class MutationOpConverter : JsonConverter<MutationOp>
+    {
+        public override MutationOp Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+            => MutationOpExtensions.ParseWire(reader.GetString()) ?? MutationOp.TaskCreate;
+
+        public override void Write(Utf8JsonWriter writer, MutationOp value, JsonSerializerOptions options)
+            => writer.WriteStringValue(value.ToWireValue());
+    }
+
+    [JsonConverter(typeof(TargetRefConverter))]
+    public readonly struct TargetRef : IEquatable<TargetRef>
+    {
+        public int? NumericId { get; }
+        public string? TempId { get; }
+
+        private TargetRef(int? numericId, string? tempId)
+        {
+            NumericId = numericId;
+            TempId = tempId;
+        }
+
+        public static TargetRef FromId(int id) => new TargetRef(id, null);
+        public static TargetRef FromTemp(string temp) => new TargetRef(null, temp);
+
+        public bool Equals(TargetRef other) => NumericId == other.NumericId && TempId == other.TempId;
+        public override bool Equals(object? obj) => obj is TargetRef o && Equals(o);
+        public override int GetHashCode() => HashCode.Combine(NumericId, TempId);
+        public static bool operator ==(TargetRef left, TargetRef right) => left.Equals(right);
+        public static bool operator !=(TargetRef left, TargetRef right) => !left.Equals(right);
+    }
+
+    public sealed class TargetRefConverter : JsonConverter<TargetRef>
+    {
+        public override TargetRef Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var id))
+                return TargetRef.FromId(id);
+            return TargetRef.FromTemp(reader.GetString() ?? "");
+        }
+
+        public override void Write(Utf8JsonWriter writer, TargetRef value, JsonSerializerOptions options)
+        {
+            if (value.NumericId.HasValue)
+                writer.WriteNumberValue(value.NumericId.Value);
+            else
+                writer.WriteStringValue(value.TempId ?? "");
+        }
+    }
+
+    public sealed class MutationItem
+    {
+        [JsonPropertyName("mutation_id")] public string MutationId { get; set; } = Guid.NewGuid().ToString("D").ToLowerInvariant();
+        [JsonPropertyName("op")] public MutationOp Op { get; set; }
+        [JsonPropertyName("temp_id")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? TempId { get; set; }
+        [JsonPropertyName("target_id")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public TargetRef? TargetId { get; set; }
+        [JsonPropertyName("payload")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonObject? Payload { get; set; }
+        [JsonPropertyName("created_at")] public double CreatedAt { get; set; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        public MutationItem Rewritten(IReadOnlyDictionary<string, int> idMap)
+        {
+            var nextTarget = TargetId;
+            if (TargetId.HasValue && TargetId.Value.TempId is string tStr && idMap.TryGetValue(tStr, out var mappedTarget))
+            {
+                nextTarget = TargetRef.FromId(mappedTarget);
+            }
+
+            JsonObject? nextPayload = null;
+            if (Payload != null)
+            {
+                nextPayload = JsonNode.Parse(Payload.ToJsonString())?.AsObject() ?? new JsonObject();
+                foreach (var key in new[] { "parent_id", "prev_id", "task_id" })
+                {
+                    if (nextPayload[key] is JsonValue jv && jv.TryGetValue<string>(out var sVal) && idMap.TryGetValue(sVal, out var mappedVal))
+                    {
+                        nextPayload[key] = mappedVal;
+                    }
+                }
+            }
+
+            return new MutationItem
+            {
+                MutationId = MutationId,
+                Op = Op,
+                TempId = TempId,
+                TargetId = nextTarget,
+                Payload = nextPayload,
+                CreatedAt = CreatedAt
+            };
+        }
+    }
+
+    public sealed class MutationResultItem
+    {
+        [JsonPropertyName("mutation_id")] public string MutationId { get; set; } = "";
+        [JsonPropertyName("status")] public int Status { get; set; }
+        [JsonPropertyName("ok")] public bool Ok { get; set; }
+        [JsonPropertyName("entity_id")] public int? EntityId { get; set; }
+        [JsonPropertyName("error")] public string? Error { get; set; }
+    }
+
+    public sealed class SyncPushResponse
+    {
+        [JsonPropertyName("results")] public List<MutationResultItem> Results { get; set; } = new List<MutationResultItem>();
+        [JsonPropertyName("id_map")] public Dictionary<string, int> IdMap { get; set; } = new Dictionary<string, int>();
+    }
+
+    public sealed class SyncDeleteRecord
+    {
+        [JsonPropertyName("entity")] public string Entity { get; set; } = "";
+        [JsonPropertyName("id")] public int Id { get; set; }
+    }
+
+    public sealed class SyncUpsertPayload
+    {
+        [JsonPropertyName("tasks")] public List<TaskItem>? Tasks { get; set; }
+        [JsonPropertyName("lists")] public List<TaskList>? Lists { get; set; }
+        [JsonPropertyName("tags")] public List<TaskTag>? Tags { get; set; }
+    }
+
+    public sealed class SyncPullResponse
+    {
+        [JsonPropertyName("epoch")] public int Epoch { get; set; }
+        [JsonPropertyName("next_seq")] public int NextSeq { get; set; }
+        [JsonPropertyName("has_more")] public bool HasMore { get; set; }
+        [JsonPropertyName("full_reset")] public bool FullReset { get; set; }
+        [JsonPropertyName("today")] public string Today { get; set; } = "";
+        [JsonPropertyName("revisions")] public Dictionary<string, int> Revisions { get; set; } = new Dictionary<string, int>();
+        [JsonPropertyName("upserts")] public SyncUpsertPayload Upserts { get; set; } = new SyncUpsertPayload();
+        [JsonPropertyName("deletes")] public List<SyncDeleteRecord> Deletes { get; set; } = new List<SyncDeleteRecord>();
+    }
+
+    // MARK: - 单机快照与服务端 `guoqian-backup-v1` 双向兼容模型
+
+    public sealed class CompletionLogItem
+    {
+        [JsonPropertyName("id")] public int Id { get; set; }
+        [JsonPropertyName("task_id")] public int TaskId { get; set; }
+        [JsonPropertyName("task_title")] public string TaskTitle { get; set; } = "";
+        [JsonPropertyName("list_kind")] public ListKind ListKind { get; set; } = ListKind.None;
+        [JsonPropertyName("completed_at")] public string CompletedAt { get; set; } = "";
+        [JsonPropertyName("previous_due_at")] public string? PreviousDueAt { get; set; }
+    }
+
+    public sealed class StandaloneBackupSnapshot
+    {
+        [JsonPropertyName("version")] public int Version { get; set; } = 1;
+        [JsonPropertyName("exported_at")] public string ExportedAt { get; set; } = "";
+        [JsonPropertyName("timezone")] public string Timezone { get; set; } = "Asia/Shanghai";
+        [JsonPropertyName("lists")] public List<TaskList> Lists { get; set; } = new List<TaskList>();
+        [JsonPropertyName("tags")] public List<TaskTag> Tags { get; set; } = new List<TaskTag>();
+        [JsonPropertyName("tasks")] public List<TaskItem> Tasks { get; set; } = new List<TaskItem>();
+        [JsonPropertyName("completions")] public List<CompletionLogItem> Completions { get; set; } = new List<CompletionLogItem>();
+    }
+}

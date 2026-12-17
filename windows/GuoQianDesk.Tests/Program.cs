@@ -1,0 +1,561 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Text.Json.Nodes;
+using System.Threading;
+using GuoQianDesk.Core.Engine;
+using GuoQianDesk.Core.Models;
+using GuoQianDesk.Core.Storage;
+using GuoQianDesk.Core.Store;
+using GuoQianDesk.Core.Sync;
+using GuoQianDesk.Core.Time;
+
+namespace GuoQianDesk.Tests
+{
+    public static class Program
+    {
+        private static int _passed;
+        private static int _failed;
+
+        private static void Expect(bool condition, string message, [CallerLineNumber] int line = 0)
+        {
+            if (condition)
+            {
+                _passed++;
+            }
+            else
+            {
+                _failed++;
+                Console.Error.WriteLine($"✗ ASSERTION FAILED [Program.cs:{line}]: {message}");
+            }
+        }
+
+        private static void ExpectEqual<T>(T actual, T expected, string message, [CallerLineNumber] int line = 0)
+        {
+            if (EqualityComparer<T>.Default.Equals(actual, expected))
+            {
+                _passed++;
+            }
+            else
+            {
+                _failed++;
+                Console.Error.WriteLine($"✗ ASSERTION FAILED [Program.cs:{line}]: {message} — got '{actual}', expected '{expected}'");
+            }
+        }
+
+        public static int Main()
+        {
+            try
+            {
+                RunTimeZoneSuite();
+                RunAlmanacAndHolidaySuite();
+                RunRecurrenceSuite();
+                RunQuickCaptureSuite();
+                RunSqliteRepositorySuite();
+                RunOutboxAndWorkspaceCoordinatorSuite();
+                RunSyncProtocolVaultAndSemverSuite();
+
+                Console.WriteLine($"==> GuoQianDesk.Tests Summary: {_passed} passed, {_failed} failed.");
+                return _failed == 0 ? 0 : 1;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"✗ UNHANDLED TEST EXCEPTION: {ex}");
+                return 1;
+            }
+        }
+
+        // =====================================================================
+        // Suite 1: IANA/Windows 跨平台时区换算、全天徽标与 AGENTS.md 到期文案规矩
+        // =====================================================================
+        private static void RunTimeZoneSuite()
+        {
+            Console.WriteLine("==> [1/7] Running TimeZone, All-Day & Due Badge Suite...");
+            var shanghai = TimeZoneHelper.Resolve("Asia/Shanghai");
+            var la = TimeZoneHelper.Resolve("America/Los_Angeles");
+
+            Expect(TimeZoneHelper.ParseYmd("2026-02-30") == null, "2026-02-30 should be rejected");
+            Expect(TimeZoneHelper.ParseYmd("2026-12-17") != null, "2026-12-17 should be valid");
+
+            var instant = TimeZoneHelper.ParseIso("2026-11-25T18:00:00.000Z")!.Value;
+            ExpectEqual(TimeZoneHelper.GetWallParts(instant, shanghai).Ymd, "2026-11-26", "Shanghai date");
+            ExpectEqual(TimeZoneHelper.GetWallParts(instant, la).Ymd, "2026-11-25", "Los Angeles date");
+
+            // AGENTS.md 铁律：未来到期写「N 天后到期」，绝不写「还剩 N 天」
+            var futureIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(2026, 12, 26, 9, 0, 0, shanghai));
+            var badge = TimeZoneHelper.DueBadgeText(futureIso, "2026-12-17", shanghai);
+            ExpectEqual(badge?.Text, "9 天后到期", "Future due badge must read '9 天后到期'");
+            ExpectEqual(badge?.OverdueDays ?? -1, 0, "Future due overdueDays must be 0");
+
+            // 全天任务（00:00:00）显示「今天」而非午夜「00:00」
+            var todayAllDayIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(2026, 12, 17, 0, 0, 0, shanghai));
+            var todayTimedIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(2026, 12, 17, 14, 30, 0, shanghai));
+            ExpectEqual(
+                TimeZoneHelper.DueBadgeText(todayAllDayIso, "2026-12-17", shanghai)?.Text,
+                "今天",
+                "All-day 00:00 task displays '今天'");
+            ExpectEqual(
+                TimeZoneHelper.DueBadgeText(todayTimedIso, "2026-12-17", shanghai)?.Text,
+                "14:30",
+                "Timed today task displays '14:30'");
+
+            var overdueIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(2026, 12, 14, 9, 0, 0, shanghai));
+            var overdueBadge = TimeZoneHelper.DueBadgeText(overdueIso, "2026-12-17", shanghai);
+            ExpectEqual(overdueBadge?.Text, "逾期 3 天", "Overdue badge text");
+            ExpectEqual(overdueBadge?.OverdueDays ?? 0, 3, "Overdue days count");
+        }
+
+        // =====================================================================
+        // Suite 2: 二十四节气、七十二候、农历缓存与中国法定调休
+        // =====================================================================
+        private static void RunAlmanacAndHolidaySuite()
+        {
+            Console.WriteLine("==> [2/7] Running Solar Almanac Cache & CN Holiday Suite...");
+            var alm = SolarAlmanac.Compute("2026-12-17");
+            var almCached = SolarAlmanac.Compute("2026-12-17");
+            ExpectEqual(alm, almCached, "Almanac cache returns identical snapshot");
+            ExpectEqual(alm?.CurrentTerm, "大雪", "2026-12-17 falls in 大雪");
+            ExpectEqual(alm?.PentadOrder, "三候", "2026-12-17 is 大雪三候");
+            ExpectEqual(alm?.NextTerm, "冬至", "Next solar term after 大雪 is 冬至");
+            Expect(!string.IsNullOrEmpty(alm?.LunarText), "Lunar text computed");
+
+            var dongzhi = SolarAlmanac.ExactTermName("2026-12-22") ?? SolarAlmanac.ExactTermName("2026-12-21");
+            ExpectEqual(dongzhi, "冬至", "2026 冬至 exact day");
+
+            Expect(!CnHolidayCalendar.IsWorkday("2026-10-01"), "2026-10-01 is National Day holiday");
+            Expect(CnHolidayCalendar.IsWorkday("2026-10-10"), "2026-10-10 is makeup workday");
+            ExpectEqual(CnHolidayCalendar.GetBadge("2026-10-10"), CnHolidayCalendar.DayBadge.Makeup, "Makeup badge 班");
+        }
+
+        // =====================================================================
+        // Suite 3: 循环推进引擎（月末 31 号 -> 2-28 -> 3-31 锚点恢复 + 法定工作日顺延）
+        // =====================================================================
+        private static void RunRecurrenceSuite()
+        {
+            Console.WriteLine("==> [3/7] Running Recurrence Engine Suite...");
+            var tz = TimeZoneHelper.Resolve("Asia/Shanghai");
+            var jan31 = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(2026, 1, 31, 9, 30, 0, tz));
+            var rule = RecurrenceEngine.WithAnchor(new RecurRule { Freq = Freq.Monthly, Interval = 1 }, jan31);
+
+            var febNext = RecurrenceEngine.NextOccurrence(rule, jan31, tz);
+            ExpectEqual(TimeZoneHelper.Ymd(febNext, tz), "2026-02-28", "Monthly 31st clamps to Feb 28");
+            ExpectEqual(TimeZoneHelper.Hm(febNext, tz), "09:30", "Preserves 09:30 wall clock");
+
+            var marNext = RecurrenceEngine.NextOccurrence(rule, febNext!, tz);
+            ExpectEqual(TimeZoneHelper.Ymd(marNext, tz), "2026-03-31", "Monthly 31st restores to Mar 31 via anchor");
+
+            var fri = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(2026, 12, 18, 9, 0, 0, tz));
+            var workdayRule = RecurrenceEngine.WithAnchor(
+                new RecurRule { Freq = Freq.Daily, Interval = 1, CalendarPolicy = CalendarPolicy.CnWorkday },
+                fri);
+            var monNext = RecurrenceEngine.NextOccurrence(workdayRule, fri, tz);
+            ExpectEqual(TimeZoneHelper.Ymd(monNext, tz), "2026-12-21", "cn_workday skips weekend to Monday");
+        }
+
+        // =====================================================================
+        // Suite 4: 一句话自然语言实时分词解析器（含全部 6 项边界回归）
+        // =====================================================================
+        private static void RunQuickCaptureSuite()
+        {
+            Console.WriteLine("==> [4/7] Running QuickCapture NLP Parser Suite (all 6 boundaries)...");
+            var tz = TimeZoneHelper.Resolve("Asia/Shanghai");
+            var now = TimeZoneHelper.Instant(2026, 12, 17, 10, 0, 0, tz); // 周四
+            var lists = FruitKindExtensions.All.Select((fk, idx) => new TaskList
+            {
+                Id = idx + 1,
+                Name = fk.Label(),
+                Kind = ListKindExtensions.ParseWire(fk.ToWireValue()),
+                Color = fk.DefaultColorHex(),
+                SortOrder = idx + 1
+            }).ToList();
+            var tags = new List<TaskTag> { new() { Id = 10, Name = "科研", Color = "#C8362B" } };
+
+            var parsed = QuickCaptureParser.Parse("明早9点半组会汇报 @糖葫芦 #科研 #实验 !! 45分钟", lists, tags, tz, now);
+            ExpectEqual(parsed.Title, "组会汇报", "Cleaned NLP title");
+            ExpectEqual(parsed.FruitKind, FruitKind.Tanghulu, "Matched @糖葫芦 list");
+            ExpectEqual(parsed.Priority, 2, "Matched !! urgent priority");
+            ExpectEqual(parsed.DurationMin, 45, "Matched 45分钟 duration");
+            Expect(parsed.MatchedTagIds.SequenceEqual(new[] { 10 }), "Matched existing #科研 tag");
+            Expect(parsed.NewTagNames.SequenceEqual(new[] { "实验" }), "Detected new #实验 tag");
+            ExpectEqual(TimeZoneHelper.Ymd(parsed.PlanIso, tz), "2026-12-18", "Tomorrow date");
+            ExpectEqual(TimeZoneHelper.Hm(parsed.PlanIso, tz), "09:30", "09:30 wall clock");
+
+            // (1) 无前导空格的「周五截止」
+            var deadlineNoSpace = QuickCaptureParser.Parse("周五截止 终稿校对 !", lists, tags, tz, now);
+            ExpectEqual(deadlineNoSpace.Title, "终稿校对", "Cleaned deadline title");
+            ExpectEqual(deadlineNoSpace.Priority, 1, "Single ! priority");
+            Expect(deadlineNoSpace.PlanIso == null, "Deadline syntax must not set PlanIso");
+            ExpectEqual(TimeZoneHelper.Ymd(deadlineNoSpace.DueIso, tz), "2026-12-18", "Friday deadline DueIso");
+
+            // (2) 「今晚8点」-> 20:00
+            var tonight8 = QuickCaptureParser.Parse("今晚8点整理实验记录", lists, tags, tz, now);
+            ExpectEqual(tonight8.Title, "整理实验记录", "Tonight title");
+            ExpectEqual(TimeZoneHelper.Ymd(tonight8.PlanIso, tz), "2026-12-17", "Tonight YMD");
+            ExpectEqual(TimeZoneHelper.Hm(tonight8.PlanIso, tz), "20:00", "Tonight 8pm must be 20:00");
+
+            // (3) 「3200点」防误吞 + 时长在钟点之后提取
+            var stockIndex = QuickCaptureParser.Parse("关注上证3200点走势 30m", lists, tags, tz, now);
+            ExpectEqual(stockIndex.Title, "关注上证3200点走势", "3200点 preserved intact in title");
+            Expect(stockIndex.PlanIso == null && stockIndex.DueIso == null, "3200点 does not trigger clock match");
+            ExpectEqual(stockIndex.DurationMin, 30, "30m duration parsed after clock pass");
+
+            // (4) 普通「工作日」vs「法定工作日」
+            var normalWorkday = QuickCaptureParser.Parse("工作日 早上9点晨会", lists, tags, tz, now);
+            ExpectEqual(normalWorkday.Recur?.Freq, Freq.Weekly, "普通工作日 maps to Weekly");
+            Expect(normalWorkday.Recur?.ByWeekday?.SequenceEqual(new[] { 1, 2, 3, 4, 5 }) == true, "普通工作日 Mon..Fri");
+            Expect(normalWorkday.Recur?.CalendarPolicy == null, "普通工作日 has null CalendarPolicy");
+
+            var cnWorkday = QuickCaptureParser.Parse("法定工作日9点半写日报", lists, tags, tz, now);
+            ExpectEqual(cnWorkday.Recur?.Freq, Freq.Daily, "法定工作日 maps to Daily");
+            ExpectEqual(cnWorkday.Recur?.CalendarPolicy, CalendarPolicy.CnWorkday, "法定工作日 sets CnWorkday policy");
+
+            // (5) 「每周一三五」在周四创建时对齐到周五 2026-12-18
+            var recurParsed = QuickCaptureParser.Parse("每周一三五 晚上8点挥拍训练", lists, tags, tz, now);
+            ExpectEqual(recurParsed.FruitKind, FruitKind.Tennis, "Recurring task auto-assigns to 网球 basket");
+            Expect(recurParsed.Recur?.ByWeekday?.SequenceEqual(new[] { 1, 3, 5 }) == true, "Weekly Mon/Wed/Fri");
+            ExpectEqual(TimeZoneHelper.Ymd(recurParsed.DueIso, tz), "2026-12-18", "Aligned from Thu Dec 17 to Fri Dec 18");
+            ExpectEqual(TimeZoneHelper.Hm(recurParsed.DueIso, tz), "20:00", "20:00 evening training");
+
+            // (6) 完成后循环 + ~搁置与循环正交归一
+            var completionMode = QuickCaptureParser.Parse("完成后每3天给绿植浇水", lists, tags, tz, now);
+            ExpectEqual(completionMode.Recur?.Mode, RecurMode.Completion, "完成后每3天 sets Mode=Completion");
+            ExpectEqual(completionMode.Recur?.Interval ?? 0, 3, "interval 3");
+
+            var somedayWithRecur = QuickCaptureParser.Parse("每天背单词 ~搁置", lists, tags, tz, now);
+            ExpectEqual(somedayWithRecur.Bucket, TaskBucket.Active, "Recurring task overrides ~搁置 to Active");
+
+            var pureSomeday = QuickCaptureParser.Parse("读完《乡土中国》 ~搁置", lists, tags, tz, now);
+            ExpectEqual(pureSomeday.Bucket, TaskBucket.Someday, "Pure ~搁置 task stays in Someday bucket");
+        }
+
+        // =====================================================================
+        // Suite 5: SQLite WAL 仓储、零幽灵行撤销、子任务级联/顶层隔离、原子拷贝与双向备份
+        // =====================================================================
+        private static void RunSqliteRepositorySuite()
+        {
+            Console.WriteLine("==> [5/7] Running Standalone SQLite, Zero-Ghost Uncomplete & Backup Suite...");
+            var tz = TimeZoneHelper.Resolve("Asia/Shanghai");
+            string tempDbPath = Path.Combine(Path.GetTempPath(), $"gq_win_test_{Guid.NewGuid():N}.sqlite");
+            string copyDbPath = Path.Combine(Path.GetTempPath(), $"gq_win_copy_{Guid.NewGuid():N}.sqlite");
+
+            try
+            {
+                using var repo = new LocalTaskRepository(tempDbPath, seedStarterDataIfEmpty: false);
+                string today = "2026-12-17";
+                var now = TimeZoneHelper.Instant(2026, 12, 17, 12, 0, 0, tz);
+
+                var lists = repo.FetchLists(today, tz);
+                ExpectEqual(lists.Count, 4, "Four default fruit lists seeded");
+                int hawId = lists.First(l => l.Kind == ListKind.Tanghulu).Id;
+                int tennisId = lists.First(l => l.Kind == ListKind.Tennis).Id;
+
+                var parent = repo.CreateTask(new TaskDraft
+                {
+                    Title = "发布 Windows v2.0.0",
+                    ListId = hawId,
+                    Priority = 2,
+                    TagNames = new List<string> { "发布" }
+                }, tz);
+                var child1 = repo.CreateTask(new TaskDraft
+                {
+                    Title = "提前独立完成的子任务",
+                    ListId = hawId,
+                    ParentId = parent.Id
+                }, tz);
+                var child2 = repo.CreateTask(new TaskDraft
+                {
+                    Title = "随父任务一起级联完成的子任务",
+                    ListId = hawId,
+                    ParentId = parent.Id
+                }, tz);
+
+                // 独立完成子任务绝不混入顶层今日视图
+                repo.CompleteTask(child1.Id, tz, now.AddMinutes(-2));
+                var todayWithDoneSubtask = repo.FetchTodayTasks(today, tz);
+                Expect(todayWithDoneSubtask.All(t => t.RealTaskId != child1.Id), "Completed subtask must never leak into top-level TodayTasks");
+
+                repo.CompleteTask(parent.Id, tz, now);
+                Expect(repo.FetchSubtasks(parent.Id).All(s => s.Status == TaskStatus.Done), "Cascaded subtask completion");
+
+                // 取消完成绝不残留幽灵副本，且保留更早独立完成的 child1
+                repo.UncompleteTask(parent.Id, restoreDueAt: null, completionRowId: null, tz);
+                var todayAfterUndo = repo.FetchTodayTasks(today, tz);
+                ExpectEqual(todayAfterUndo.Count(t => t.RealTaskId == parent.Id), 1, "Zero ghost duplicate rows after UncompleteTask");
+                ExpectEqual(todayAfterUndo.First(t => t.Id == parent.Id).Status, TaskStatus.Pending, "Parent restored to Pending");
+
+                var subsAfterUndo = repo.FetchSubtasks(parent.Id);
+                ExpectEqual(subsAfterUndo.First(s => s.Id == child1.Id).Status, TaskStatus.Done, "Independently completed child1 stays Done");
+                ExpectEqual(subsAfterUndo.First(s => s.Id == child2.Id).Status, TaskStatus.Pending, "Cascade-completed child2 reverts to Pending");
+
+                // 循环任务当日打卡投影合成行 & 精准回拨
+                var todayMorning = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(2026, 12, 17, 8, 30, 0, tz));
+                var todayRemind = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(2026, 12, 17, 8, 0, 0, tz));
+                var recurTask = repo.CreateTask(new TaskDraft
+                {
+                    Title = "每日挥拍打卡",
+                    ListId = tennisId,
+                    DueAt = todayMorning,
+                    PlanAt = todayMorning,
+                    ReminderAt = todayRemind,
+                    Recur = RecurrenceEngine.WithAnchor(new RecurRule { Freq = Freq.Daily, Interval = 1 }, todayMorning)
+                }, tz);
+
+                repo.CompleteTask(recurTask.Id, tz, now);
+                var advanced = repo.FetchTaskById(recurTask.Id)!;
+                ExpectEqual(TimeZoneHelper.Ymd(advanced.DueAt, tz), "2026-12-18", "Recurring DueAt advanced to tomorrow");
+                ExpectEqual(TimeZoneHelper.Ymd(advanced.PlanAt, tz), "2026-12-18", "Recurring PlanAt advanced to tomorrow");
+                ExpectEqual(TimeZoneHelper.Ymd(advanced.ReminderAt, tz), "2026-12-18", "Recurring ReminderAt advanced to tomorrow");
+
+                var syntheticRow = repo.FetchTodayTasks(today, tz)
+                    .FirstOrDefault(t => t.IsSyntheticCompletionRow && t.RealTaskId == recurTask.Id);
+                Expect(syntheticRow != null, "Synthetic completion row projected for today's recurring check-in");
+
+                repo.UncompleteTask(syntheticRow!.RealTaskId, syntheticRow.DueAt, syntheticRow.CompletionLogId, tz);
+                ExpectEqual(TimeZoneHelper.Ymd(repo.FetchTaskById(recurTask.Id)!.DueAt, tz), "2026-12-17", "Recurring DueAt rolled back to today");
+                Expect(!repo.FetchTodayTasks(today, tz).Any(t => t.IsSyntheticCompletionRow), "Synthetic row removed cleanly after undo");
+
+                // 软删与同时间戳还原规矩（AGENTS.md）
+                repo.CompleteTask(parent.Id, tz, now);
+                repo.SoftDeleteTask(child1.Id);
+                Thread.Sleep(15);
+                var parentStamp = repo.SoftDeleteTask(parent.Id);
+                Expect(repo.FetchTodayTasks(today, tz).All(t => t.RealTaskId != parent.Id), "Soft-deleted task leaves zero ghost completion rows");
+
+                repo.RestoreSoftDeletedTask(parent.Id, parentStamp);
+                ExpectEqual(repo.FetchSubtasks(parent.Id).Count, 1, "Earlier separately deleted child1 remains deleted");
+
+                // AtomicCopyDatabase (VACUUM INTO) 与 Windows 文件句柄释放校验
+                repo.AtomicCopyDatabase(copyDbPath);
+                Expect(File.Exists(copyDbPath), "VACUUM INTO atomic copy created destination SQLite file");
+
+                // 快照导出/导入保留 completions 完成历史
+                var snap = repo.ExportSnapshot("Asia/Shanghai");
+                Expect(snap.Completions.Count > 0, "Exported snapshot includes completions");
+                using var repo2 = new LocalTaskRepository(":memory:", seedStarterDataIfEmpty: false);
+                repo2.ImportSnapshot(snap);
+                var snap2 = repo2.ExportSnapshot("Asia/Shanghai");
+                ExpectEqual(snap2.Tasks.Count, snap.Tasks.Count, "Snapshot round-trip preserves tasks");
+                ExpectEqual(snap2.Completions.Count, snap.Completions.Count, "Snapshot round-trip preserves completions");
+
+                // 兼容服务端 guoqian-backup-v1 JSON 导入
+                const string serverBackupJson = """
+                {
+                  "schema": "guoqian-backup-v1",
+                  "data": {
+                    "lists": [{"id": 1, "name": "糖葫芦", "kind": "tanghulu", "color": "#C8362B", "sort_order": 1}],
+                    "tags": [{"id": 5, "name": "双平台", "color": "#C23A2E"}],
+                    "tasks": [{"id": 42, "list_id": 1, "title": "来自服务端备份的果签", "notes": "手札完好", "priority": 1, "bucket": "active", "status": "done", "completed_at": "2026-12-17T04:00:00.000Z", "sort_order": 1}],
+                    "task_tags": [{"task_id": 42, "tag_id": 5}],
+                    "completions": [{"id": 9, "task_id": 42, "completed_at": "2026-12-17T04:00:00.000Z", "due_at": null}]
+                  }
+                }
+                """;
+                using var repo3 = new LocalTaskRepository(":memory:", seedStarterDataIfEmpty: false);
+                var imported = repo3.ImportFlexibleJsonData(serverBackupJson);
+                ExpectEqual(imported.TaskCount, 1, "Imported 1 task from guoqian-backup-v1");
+                ExpectEqual(imported.CompletionCount, 1, "Imported 1 completion from guoqian-backup-v1");
+                ExpectEqual(repo3.FetchTaskById(42)?.Tags.FirstOrDefault()?.Name, "双平台", "Reconstructed task_tags from server backup");
+            }
+            finally
+            {
+                try { if (File.Exists(tempDbPath)) File.Delete(tempDbPath); } catch { }
+                try { if (File.Exists(copyDbPath)) File.Delete(copyDbPath); } catch { }
+            }
+        }
+
+        // =====================================================================
+        // Suite 6: Outbox 主键晋升外键级联、永久错误隔离、循环基线保护与 Store 同源计数
+        // =====================================================================
+        private static void RunOutboxAndWorkspaceCoordinatorSuite()
+        {
+            Console.WriteLine("==> [6/7] Running Outbox PK Promotion, Permanent Error Isolation & Store Suite...");
+            var tz = TimeZoneHelper.Resolve("Asia/Shanghai");
+            using var repo = new LocalTaskRepository(":memory:", seedStarterDataIfEmpty: false);
+
+            var negParent = repo.CreateTask(
+                new TaskDraft { Title = "带标签的离线新建父签", TagNames = new List<string> { "外键测试", "v2.0.0" } },
+                tz,
+                useNegativeTempId: true,
+                clientTempId: "tmp_pk_parent");
+            Expect(negParent.Id < 0, "Created with negative temporary ID");
+
+            var negChild = repo.CreateTask(
+                new TaskDraft { Title = "离线子任务", ParentId = negParent.Id },
+                tz,
+                useNegativeTempId: true,
+                clientTempId: "tmp_pk_child");
+
+            repo.EnqueueMutation(new MutationItem
+            {
+                MutationId = "mut_p",
+                Op = MutationOp.TaskCreate,
+                TempId = "tmp_pk_parent",
+                Payload = new JsonObject { ["title"] = negParent.Title }
+            });
+
+            var negMap = repo.CompleteOutboxPush(
+                new HashSet<string> { "mut_p" },
+                new Dictionary<string, int> { ["tmp_pk_parent"] = 501 },
+                new Dictionary<string, (int Status, string Message)>());
+
+            ExpectEqual(negMap[negParent.Id], 501, "Returned negId -> serverId 501 mapping");
+            Expect(repo.FetchTaskById(negParent.Id) == null, "Old negative ID removed cleanly");
+            var promoted = repo.FetchTaskById(501);
+            Expect(promoted != null, "Promoted task #501 exists");
+            ExpectEqual(promoted?.Tags.Count ?? 0, 2, "Both tags migrated to promoted task #501 via ON UPDATE CASCADE");
+            ExpectEqual(repo.FetchTaskById(negChild.Id)?.ParentId, 501, "Child ParentId updated to 501");
+
+            // 永久 404 错误进入隔离池并支持一键改存收集箱重试
+            repo.EnqueueMutation(new MutationItem
+            {
+                MutationId = "mut_bad_404",
+                Op = MutationOp.TaskCreate,
+                TempId = "tmp_orphan",
+                Payload = new JsonObject { ["title"] = "清单被删的离线任务", ["list_id"] = 9999, ["parent_id"] = 8888 }
+            });
+            repo.CompleteOutboxPush(
+                new HashSet<string>(),
+                new Dictionary<string, int>(),
+                new Dictionary<string, (int Status, string Message)> { ["mut_bad_404"] = (404, "清单不存在") });
+
+            ExpectEqual(repo.LoadOutbox(includePermanentErrors: false).Count, 0, "Permanent 404 excluded from active retry loop");
+            var permPool = repo.LoadPermanentErrorOutbox();
+            ExpectEqual(permPool.Count, 1, "404 task.create preserved in permanent error pool");
+            ExpectEqual(permPool[0].LastError, "清单不存在", "Error reason recorded");
+
+            repo.RetryPermanentErrorsInInbox();
+            ExpectEqual(repo.LoadPermanentErrorOutbox().Count, 0, "Cleared from permanent error pool after Inbox rescue");
+            var rescued = repo.LoadOutbox(includePermanentErrors: false);
+            ExpectEqual(rescued.Count, 1, "Re-queued into active outbox");
+            Expect(rescued[0].Item.MutationId != "mut_bad_404", "Assigned fresh MutationId");
+            Expect(rescued[0].Item.Payload?["list_id"] == null && rescued[0].Item.Payload?["parent_id"] == null, "Stripped invalid list_id & parent_id");
+
+            // ReplaceRemoteBaseline 保护 pending 循环母任务不被覆写为 done
+            var tennisList = new TaskList { Id = 2, Name = "网球", Kind = ListKind.Tennis, Color = "#9FB222", SortOrder = 2 };
+            var pendingMother = new TaskItem
+            {
+                Id = 77,
+                ListId = 2,
+                Title = "每日晨跑",
+                DueAt = "2026-12-18T00:00:00.000Z",
+                Recur = new RecurRule { Freq = Freq.Daily, Interval = 1 },
+                Status = TaskStatus.Pending,
+                List = tennisList
+            };
+            var todayCheckinLog = new CompletionLogItem
+            {
+                Id = 0,
+                TaskId = 77,
+                TaskTitle = "每日晨跑",
+                ListKind = ListKind.Tennis,
+                CompletedAt = "2026-12-17T01:00:00.000Z",
+                PreviousDueAt = "2026-12-17T00:00:00.000Z"
+            };
+            repo.ReplaceRemoteBaseline(
+                new List<TaskList> { tennisList },
+                new List<TaskTag>(),
+                new List<TaskItem> { pendingMother },
+                new List<CompletionLogItem> { todayCheckinLog });
+            ExpectEqual(repo.FetchTaskById(77)?.Status, TaskStatus.Pending, "Mother recurring task #77 stays Pending for tomorrow");
+            Expect(repo.FetchTodayTasks("2026-12-17", tz).Any(t => t.RealTaskId == 77 && t.Status == TaskStatus.Done),
+                "Today view still projects today's completed recurring check-in");
+
+            // WorkspaceCoordinator 果袋同源计数 & 底部橡皮擦无损收纳
+            string wsDir = Path.Combine(Path.GetTempPath(), $"gq_win_ws_{Guid.NewGuid():N}");
+            try
+            {
+                using var store = new WorkspaceCoordinator(wsDir, "2.0.0");
+                int basketSum = FruitKindExtensions.All.Sum(fk => store.SelectedDayPendingByFruit.TryGetValue(fk, out int c) ? c : 0);
+                ExpectEqual(store.SelectedDayTotalPendingCount, basketSum, "全部 count strictly equals sum of 4 fruit baskets on starter data");
+
+                var firstPending = store.TodayTasks.FirstOrDefault(t => t.Status == TaskStatus.Pending);
+                if (firstPending != null)
+                    store.ToggleComplete(firstPending);
+
+                int doneBeforeSweep = store.TodayTasks.Count(t => t.Status == TaskStatus.Done);
+                Expect(doneBeforeSweep >= 1, "At least 1 task completed today");
+
+                store.SweepCompletedTodayWithEraser();
+                ExpectEqual(store.FoldedCompletedCountForSelectedDay, doneBeforeSweep, "Completed row folded by summary eraser");
+                Expect(!store.FilteredTasksForDisplay.Any(t => t.Status == TaskStatus.Done), "Folded completed rows hidden from display list");
+                ExpectEqual(store.TodayTasks.Count(t => t.Status == TaskStatus.Done), doneBeforeSweep, "ProgressSkewer TodayTasks done count preserved");
+                ExpectEqual(store.MonthSummaries[store.TodayYmd].DoneCount, doneBeforeSweep, "Month calendar ✓N DoneCount preserved");
+
+                var undo = store.UndoStack.First();
+                store.PerformUndo(undo);
+                ExpectEqual(store.FoldedCompletedCountForSelectedDay, 0, "Undo ticket restores folded completed rows");
+            }
+            finally
+            {
+                try { if (Directory.Exists(wsDir)) Directory.Delete(wsDir, recursive: true); } catch { }
+            }
+        }
+
+        // =====================================================================
+        // Suite 7: Outbox temp_id 重写、DPAPI 凭据保险库、Tailscale/HTTPS 校验与 Semver
+        // =====================================================================
+        private static void RunSyncProtocolVaultAndSemverSuite()
+        {
+            Console.WriteLine("==> [7/7] Running Outbox temp_id Rewrite, DPAPI Vault & Semver Suite...");
+            var childCreate = new MutationItem
+            {
+                MutationId = "m2",
+                Op = MutationOp.TaskCreate,
+                TempId = "tmp_child",
+                Payload = new JsonObject { ["title"] = "子任务", ["parent_id"] = "tmp_parent" }
+            };
+            var childComplete = new MutationItem
+            {
+                MutationId = "m3",
+                Op = MutationOp.TaskComplete,
+                TargetId = TargetRef.FromTemp("tmp_child")
+            };
+
+            var rewrittenCreate = childCreate.Rewritten(new Dictionary<string, int> { ["tmp_parent"] = 108 });
+            ExpectEqual(rewrittenCreate.Payload?["parent_id"]?.GetValue<int>(), 108, "parent_id temp string rewritten to server Int 108");
+
+            var rewrittenComplete = childComplete.Rewritten(new Dictionary<string, int> { ["tmp_child"] = 109 });
+            ExpectEqual(rewrittenComplete.TargetId, TargetRef.FromId(109), "target_id temp string rewritten to server Int 109");
+
+            // Windows DPAPI 凭据加密存取校验
+            string vaultDir = Path.Combine(Path.GetTempPath(), $"gq_vault_{Guid.NewGuid():N}");
+            try
+            {
+                var session = new AuthSession
+                {
+                    Origin = "https://todo.example.com",
+                    Token = "jwt_secret_token_v2",
+                    AllowPrivateHttp = false,
+                    User = new StoredUser { Id = 7, Username = "ned", Timezone = "Asia/Shanghai" }
+                };
+                CredentialVault.SaveSession(session, vaultDir);
+                var loaded = CredentialVault.LoadSession(vaultDir);
+                ExpectEqual(loaded?.Token, "jwt_secret_token_v2", "DPAPI CredentialVault round-trips JWT token");
+                ExpectEqual(loaded?.User.Username, "ned", "DPAPI CredentialVault round-trips username");
+                CredentialVault.DeleteSession(vaultDir);
+                Expect(CredentialVault.LoadSession(vaultDir) == null, "CredentialVault deletes session cleanly");
+            }
+            finally
+            {
+                try { if (Directory.Exists(vaultDir)) Directory.Delete(vaultDir, recursive: true); } catch { }
+            }
+
+            // Tailscale 100.64.x.x 自托管 HTTP 与公网 HTTPS 强制校验
+            ExpectEqual(
+                GuoQianApiClient.NormalizeOrigin("http://100.88.12.34:8787/api/v1", allowPrivateHttp: true),
+                "http://100.88.12.34:8787",
+                "Tailscale CGNAT HTTP origin allowed when toggle enabled");
+
+            bool blockedPublicHttp = false;
+            try { GuoQianApiClient.NormalizeOrigin("http://todo.public-domain.com", allowPrivateHttp: true); }
+            catch (GuoQianApiClient.ApiException) { blockedPublicHttp = true; }
+            Expect(blockedPublicHttp, "Public HTTP origin is strictly rejected even when LAN HTTP toggle is enabled");
+
+            Expect(GitHubReleaseChecker.CompareSemver("2.0.0", "1.0.1"), "2.0.0 > 1.0.1");
+            Expect(GitHubReleaseChecker.CompareSemver("2.0.1", "2.0.0"), "2.0.1 > 2.0.0");
+            Expect(!GitHubReleaseChecker.CompareSemver("2.0.0", "2.0.0"), "2.0.0 == 2.0.0");
+        }
+    }
+}

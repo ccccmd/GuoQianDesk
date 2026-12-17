@@ -9,3 +9,6 @@ DerivedData/
 *.sqlite-wal
 *.sqlite-shm
 *.log
+**/bin/
+**/obj/
+.vs/

@@ -1,0 +1,2220 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using GuoQianDesk.Core.Models;
+using GuoQianDesk.Core.Store;
+using GuoQianDesk.Core.Sync;
+using GuoQianDesk.Core.Time;
+using GuoQianDesk.Windows.Interop;
+using WinForms = System.Windows.Forms;
+
+namespace GuoQianDesk.Windows.Views
+{
+    /// <summary>
+    /// 四果任务行、竖竹签子任务串、二次确认任务编辑弹窗、全局一句话速记浮窗以及单机/联机双模存储设置舱。
+    /// </summary>
+    public static class TaskAndDialogsBuilder
+    {
+        // =====================================================================
+        // 1. 四果任务行 + 竖竹签子任务串 + 右键菜单
+        // =====================================================================
+        public static FrameworkElement CreateTaskRow(
+            TaskItem task,
+            IReadOnlyList<TaskItem> subtasks,
+            bool isSubtasksExpanded,
+            bool isHighlighted,
+            string todayYmd,
+            TimeZoneInfo timeZone,
+            IReadOnlyList<TaskList> lists,
+            OrchardPalette palette,
+            Action<TaskItem> onToggleComplete,
+            Action onToggleExpandSubtasks,
+            Action<string> onAddSubtask,
+            Action<int> onReschedule,
+            Action<int?> onMoveList,
+            Action onOpenEditor,
+            Action onFocusTask,
+            Action onEraseDelete)
+        {
+            bool isDone = task.Status == TaskStatus.Done;
+            bool isSyntheticLog = task.IsSyntheticCompletionRow;
+
+            (string Text, int OverdueDays)? dueInfo = task.Status == TaskStatus.Pending
+                ? TimeZoneHelper.DueBadgeText(task.EffectiveIso, todayYmd, timeZone)
+                : null;
+            int overdueDays = dueInfo?.OverdueDays ?? 0;
+
+            var outerCol = new StackPanel { Orientation = Orientation.Vertical };
+
+            var mainRow = new Grid { Margin = new Thickness(8, 6, 8, 6) };
+            mainRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            mainRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            mainRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            // 1. 左侧果子勾选钮（线稿未做 / 实色做完；无果任务做完手盖墨印；未来虚拟循环实例禁用勾选）
+            FrameworkElement checkVisual = task.FruitKind is FruitKind fk
+                ? FruitVectorRenderer.CreateFruitEmblem(fk, 21, isDone ? FruitVisualMode.Flat : FruitVisualMode.Line, palette, solo: true)
+                : FruitVectorRenderer.CreatePlainRingOrStamp(20, isDone, task.List?.Color, palette);
+
+            checkVisual.Opacity = task.VirtualOccurrence ? 0.48 : 1.0;
+
+            var checkBtn = OrchardTheme.CreateBareButton(
+                checkVisual,
+                task.VirtualOccurrence
+                    ? "未来循环实例不可提前勾选"
+                    : (isDone ? "点击撤回此次完成" : "点击完成点亮果子"),
+                onClick: () =>
+                {
+                    if (!task.VirtualOccurrence)
+                        onToggleComplete(task);
+                });
+            checkBtn.IsEnabled = !task.VirtualOccurrence;
+            checkBtn.VerticalAlignment = VerticalAlignment.Center;
+            checkBtn.Margin = new Thickness(0, 0, 8, 0);
+            Grid.SetColumn(checkBtn, 0);
+            mainRow.Children.Add(checkBtn);
+
+            // 2. 标题 + 子任务迷你竹签串 + 面包出炉 / 网球连打徽标 + 标签副行
+            var centerCol = new StackPanel
+            {
+                Orientation = Orientation.Vertical,
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = Brushes.Transparent,
+                Cursor = isSyntheticLog ? Cursors.Arrow : Cursors.Hand
+            };
+
+            var titleWrap = new Grid();
+            titleWrap.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            titleWrap.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var titleTb = new TextBlock
+            {
+                Text = task.Title,
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 12.5,
+                FontWeight = isDone ? FontWeights.Normal : FontWeights.Medium,
+                Foreground = OrchardTheme.Brush(isDone ? palette.InkFaint : palette.Ink),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            if (isDone)
+                titleTb.TextDecorations = TextDecorations.Strikethrough;
+            Grid.SetColumn(titleTb, 0);
+            titleWrap.Children.Add(titleTb);
+
+            var inlineBadges = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (task.Subtasks.Total > 0 && !isSyntheticLog)
+            {
+                var miniBadge = FruitVectorRenderer.CreateMiniSubtaskSkewerBadge(
+                    task.Subtasks.Done,
+                    task.Subtasks.Total,
+                    task.FruitKind ?? FruitKind.Tanghulu,
+                    palette);
+                var subToggleBtn = OrchardTheme.CreateBareButton(
+                    miniBadge,
+                    "展开/收起子任务竹签串",
+                    onClick: onToggleExpandSubtasks);
+                subToggleBtn.Margin = new Thickness(4, 0, 0, 0);
+                inlineBadges.Children.Add(subToggleBtn);
+            }
+
+            if (task.Streak is int streak && streak > 0)
+            {
+                if (task.FruitKind == FruitKind.Bread)
+                {
+                    var rack = FruitVectorRenderer.CreateBreadToastRackBadge(streak, palette);
+                    rack.Margin = new Thickness(4, 0, 0, 0);
+                    inlineBadges.Children.Add(rack);
+                }
+                else if (task.FruitKind == FruitKind.Tennis || task.Recur != null)
+                {
+                    var rally = FruitVectorRenderer.CreateTennisRallyBadge(streak, palette);
+                    rally.Margin = new Thickness(4, 0, 0, 0);
+                    inlineBadges.Children.Add(rally);
+                }
+            }
+            Grid.SetColumn(inlineBadges, 1);
+            titleWrap.Children.Add(inlineBadges);
+            centerCol.Children.Add(titleWrap);
+
+            if (task.Tags.Count > 0 || task.Recur != null || isSyntheticLog)
+            {
+                var subRow = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Margin = new Thickness(0, 1.5, 0, 0)
+                };
+                if (isSyntheticLog)
+                {
+                    subRow.Children.Add(new TextBlock
+                    {
+                        Text = "今日已打卡",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = OrchardTheme.Brush(palette.InkFaint),
+                        Margin = new Thickness(0, 0, 5, 0)
+                    });
+                }
+                else if (task.Recur != null)
+                {
+                    subRow.Children.Add(new TextBlock
+                    {
+                        Text = task.Recur.SummaryLabel,
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = OrchardTheme.Brush(palette.FruitCat(FruitKind.Tennis)),
+                        Margin = new Thickness(0, 0, 5, 0)
+                    });
+                }
+                foreach (var tag in task.Tags.Take(2))
+                {
+                    subRow.Children.Add(new TextBlock
+                    {
+                        Text = $"#{tag.Name}",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = OrchardTheme.Brush(palette.InkFaint),
+                        Margin = new Thickness(0, 0, 4, 0)
+                    });
+                }
+                centerCol.Children.Add(subRow);
+            }
+
+            centerCol.MouseLeftButtonUp += (_, e) =>
+            {
+                if (!isSyntheticLog && e.OriginalSource is not Button)
+                {
+                    onOpenEditor();
+                }
+            };
+            Grid.SetColumn(centerCol, 1);
+            mainRow.Children.Add(centerCol);
+
+            // 3. 行尾：优先级朱印 + 逾期柠檬标 / 悬停快捷动作钮
+            var rightHost = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+
+            var statusGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (task.Priority >= 2 && !isDone)
+            {
+                statusGroup.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(3.5),
+                    Background = OrchardTheme.Brush(palette.BrandSoft),
+                    Padding = new Thickness(4, 0.8, 4, 0.8),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    Child = new TextBlock
+                    {
+                        Text = "急",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = OrchardTheme.Brush(palette.Brand)
+                    }
+                });
+            }
+            else if (task.Priority == 1 && !isDone)
+            {
+                statusGroup.Children.Add(new TextBlock
+                {
+                    Text = "要紧",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(palette.Brand, 0.85),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+
+            if (dueInfo is var (dueText, ovDays))
+            {
+                if (ovDays >= 7)
+                {
+                    statusGroup.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(3.5),
+                        Background = OrchardTheme.Brush(palette.FruitTone(FruitKind.Lemon)),
+                        Padding = new Thickness(4.5, 1, 4.5, 1),
+                        Child = new TextBlock
+                        {
+                            Text = $"酸 {ovDays} 天",
+                            FontFamily = OrchardTheme.MonoFont,
+                            FontSize = 10,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = OrchardTheme.Brush(palette.FruitCat(FruitKind.Lemon))
+                        }
+                    });
+                }
+                else
+                {
+                    statusGroup.Children.Add(new TextBlock
+                    {
+                        Text = dueText,
+                        FontFamily = OrchardTheme.MonoFont,
+                        FontSize = 10.5,
+                        FontWeight = ovDays > 0 ? FontWeights.SemiBold : FontWeights.Medium,
+                        Foreground = OrchardTheme.Brush(ovDays > 0 ? palette.FruitCat(FruitKind.Lemon) : palette.InkFaint),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+            }
+            rightHost.Children.Add(statusGroup);
+
+            var hoverTools = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed
+            };
+            hoverTools.Children.Add(CreateRowQuickToolButton(
+                VectorIconKind.SubtaskIndent,
+                "展开/添加子任务竹签串",
+                palette,
+                onToggleExpandSubtasks));
+            var editToolBtn = CreateRowQuickToolButton(
+                VectorIconKind.SlidersEdit,
+                "编辑或用软胶橡皮擦抹去",
+                palette,
+                onOpenEditor);
+            editToolBtn.Margin = new Thickness(3, 0, 0, 0);
+            hoverTools.Children.Add(editToolBtn);
+            rightHost.Children.Add(hoverTools);
+
+            Grid.SetColumn(rightHost, 2);
+            mainRow.Children.Add(rightHost);
+            outerCol.Children.Add(mainRow);
+
+            // 4. 竖竹签子任务串展开区
+            if (isSubtasksExpanded && !isSyntheticLog)
+            {
+                var subArena = new StackPanel
+                {
+                    Orientation = Orientation.Vertical,
+                    Margin = new Thickness(0, 0, 8, 6)
+                };
+
+                var spineGrid = new Grid();
+                spineGrid.Children.Add(new Border
+                {
+                    Width = 2,
+                    CornerRadius = new CornerRadius(1),
+                    Background = OrchardTheme.Brush(palette.StickCore),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Margin = new Thickness(18, 3, 0, 3)
+                });
+
+                var subListStack = new StackPanel { Orientation = Orientation.Vertical };
+                foreach (var sub in subtasks)
+                {
+                    var capturedSub = sub;
+                    bool subDone = capturedSub.Status == TaskStatus.Done;
+                    var subRow = new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Margin = new Thickness(11.5, 2, 0, 2)
+                    };
+
+                    FruitKind? subFruit = capturedSub.FruitKind ?? task.FruitKind;
+                    FrameworkElement subIcon = subFruit.HasValue
+                        ? FruitVectorRenderer.CreateFruitEmblem(
+                            subFruit.Value, 15, subDone ? FruitVisualMode.Flat : FruitVisualMode.Line, palette, solo: true, tiny: true)
+                        : FruitVectorRenderer.CreatePlainRingOrStamp(
+                            14, subDone, capturedSub.List?.Color ?? task.List?.Color, palette);
+
+                    var subCheckBtn = OrchardTheme.CreateBareButton(
+                        subIcon,
+                        subDone ? "撤回子任务完成" : "完成子任务",
+                        onClick: () => onToggleComplete(capturedSub));
+                    subCheckBtn.Margin = new Thickness(0, 0, 7, 0);
+                    subRow.Children.Add(subCheckBtn);
+
+                    var subTb = new TextBlock
+                    {
+                        Text = capturedSub.Title,
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 11.5,
+                        Foreground = OrchardTheme.Brush(subDone ? palette.InkFaint : palette.InkSoft),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    };
+                    if (subDone)
+                        subTb.TextDecorations = TextDecorations.Strikethrough;
+                    subRow.Children.Add(subTb);
+                    subListStack.Children.Add(subRow);
+                }
+                spineGrid.Children.Add(subListStack);
+                subArena.Children.Add(spineGrid);
+
+                // 添加子任务输入框
+                var addSubGrid = new Grid { Margin = new Thickness(12, 4, 4, 0) };
+                addSubGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                addSubGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                Color plusCol = task.FruitKind is FruitKind pfk ? palette.FruitCat(pfk) : palette.Brand;
+                var plusIcon = OrchardTheme.CreateVectorIcon(VectorIconKind.PlusCircle, 11, plusCol);
+                plusIcon.Margin = new Thickness(0, 0, 5, 0);
+                plusIcon.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(plusIcon, 0);
+                addSubGrid.Children.Add(plusIcon);
+
+                var subInputHost = new Grid();
+                var subHint = new TextBlock
+                {
+                    Text = "串入一颗子任务，回车添加…",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 11,
+                    Foreground = OrchardTheme.Brush(palette.InkFaint),
+                    IsHitTestVisible = false,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                subInputHost.Children.Add(subHint);
+
+                var subBox = new TextBox
+                {
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 11,
+                    Foreground = OrchardTheme.Brush(palette.Ink),
+                    CaretBrush = OrchardTheme.Brush(palette.Brand),
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0)
+                };
+                subBox.TextChanged += (_, _) =>
+                {
+                    subHint.Visibility = string.IsNullOrEmpty(subBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+                };
+                subBox.PreviewKeyDown += (_, e) =>
+                {
+                    if (e.Key == Key.Enter)
+                    {
+                        e.Handled = true;
+                        string t = subBox.Text.Trim();
+                        if (!string.IsNullOrEmpty(t))
+                        {
+                            subBox.Text = "";
+                            onAddSubtask(t);
+                        }
+                    }
+                };
+                subInputHost.Children.Add(subBox);
+                Grid.SetColumn(subInputHost, 1);
+                addSubGrid.Children.Add(subInputHost);
+                subArena.Children.Add(addSubGrid);
+
+                outerCol.Children.Add(subArena);
+            }
+
+            // 背景：宣纸行卡 + 逾期柠檬晕染
+            var bgLayers = new Grid();
+            double baseCardAlpha = isDone ? 0.48 : 0.80;
+            var cardFillBorder = new Border
+            {
+                CornerRadius = new CornerRadius(OrchardRadius.S),
+                Background = isHighlighted
+                    ? OrchardTheme.Brush(palette.BrandSoft)
+                    : OrchardTheme.Brush(palette.Card, baseCardAlpha)
+            };
+            bgLayers.Children.Add(cardFillBorder);
+
+            if (overdueDays > 0 && !isDone)
+            {
+                double sourAlpha = Math.Min(0.28, overdueDays * 0.042);
+                bgLayers.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(OrchardRadius.S),
+                    Background = new LinearGradientBrush(
+                        OrchardTheme.WithAlpha(palette.FruitFill(FruitKind.Lemon), sourAlpha),
+                        Colors.Transparent,
+                        new Point(0, 0.5),
+                        new Point(0.55, 0.5)),
+                    IsHitTestVisible = false
+                });
+            }
+            bgLayers.Children.Add(outerCol);
+
+            var rowCard = new Border
+            {
+                CornerRadius = new CornerRadius(OrchardRadius.S),
+                BorderBrush = isHighlighted
+                    ? OrchardTheme.Brush(palette.Brand)
+                    : OrchardTheme.Brush(palette.Line, isDone ? 0.48 : 0.88),
+                BorderThickness = new Thickness(isHighlighted ? 1.3 : 1.0),
+                Margin = new Thickness(0, 0, 0, 4.5),
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = (overdueDays >= 7 && !isDone && !OrchardTheme.ReduceMotion)
+                    ? new RotateTransform(-0.55)
+                    : Transform.Identity,
+                Child = bgLayers
+            };
+
+            rowCard.MouseEnter += (_, _) =>
+            {
+                if (!isHighlighted)
+                {
+                    cardFillBorder.Background = OrchardTheme.Brush(palette.Card, isDone ? 0.62 : 0.96);
+                    rowCard.BorderBrush = OrchardTheme.Brush(palette.LineStrong);
+                }
+                if (!isDone && !isSyntheticLog)
+                {
+                    statusGroup.Visibility = Visibility.Collapsed;
+                    hoverTools.Visibility = Visibility.Visible;
+                }
+            };
+            rowCard.MouseLeave += (_, _) =>
+            {
+                if (!isHighlighted)
+                {
+                    cardFillBorder.Background = OrchardTheme.Brush(palette.Card, baseCardAlpha);
+                    rowCard.BorderBrush = OrchardTheme.Brush(palette.Line, isDone ? 0.48 : 0.88);
+                }
+                hoverTools.Visibility = Visibility.Collapsed;
+                statusGroup.Visibility = Visibility.Visible;
+            };
+
+            // 右键快捷菜单
+            var ctxMenu = new ContextMenu();
+            if (isSyntheticLog)
+            {
+                var undoItem = new MenuItem { Header = "撤回此次完成打卡" };
+                undoItem.Click += (_, _) => onToggleComplete(task);
+                ctxMenu.Items.Add(undoItem);
+            }
+            else
+            {
+                var toToday = new MenuItem { Header = "改期至今天" };
+                toToday.Click += (_, _) => onReschedule(0);
+                ctxMenu.Items.Add(toToday);
+
+                var toTmr = new MenuItem { Header = "顺延至明天" };
+                toTmr.Click += (_, _) => onReschedule(1);
+                ctxMenu.Items.Add(toTmr);
+
+                var toNextWk = new MenuItem { Header = "顺延至 7 天后" };
+                toNextWk.Click += (_, _) => onReschedule(7);
+                ctxMenu.Items.Add(toNextWk);
+
+                ctxMenu.Items.Add(new Separator());
+
+                var moveSubMenu = new MenuItem { Header = "移入清单" };
+                foreach (var lst in lists)
+                {
+                    var capturedList = lst;
+                    var li = new MenuItem { Header = capturedList.ShortName };
+                    li.Click += (_, _) => onMoveList(capturedList.Id);
+                    moveSubMenu.Items.Add(li);
+                }
+                var toInbox = new MenuItem { Header = "移回收集箱（无果篮）" };
+                toInbox.Click += (_, _) => onMoveList(null);
+                moveSubMenu.Items.Add(toInbox);
+                ctxMenu.Items.Add(moveSubMenu);
+
+                var expSub = new MenuItem { Header = isSubtasksExpanded ? "收起子任务串" : "展开子任务串" };
+                expSub.Click += (_, _) => onToggleExpandSubtasks();
+                ctxMenu.Items.Add(expSub);
+
+                var focusItem = new MenuItem { Header = "设为此轮番茄专注目标" };
+                focusItem.Click += (_, _) => onFocusTask();
+                ctxMenu.Items.Add(focusItem);
+
+                var editItem = new MenuItem { Header = "编辑详情…" };
+                editItem.Click += (_, _) => onOpenEditor();
+                ctxMenu.Items.Add(editItem);
+
+                ctxMenu.Items.Add(new Separator());
+
+                var delItem = new MenuItem { Header = "抹去任务（可摘回）" };
+                delItem.Click += (_, _) => onEraseDelete();
+                ctxMenu.Items.Add(delItem);
+            }
+            rowCard.ContextMenu = ctxMenu;
+
+            return rowCard;
+        }
+
+        private static FrameworkElement CreateRowQuickToolButton(
+            VectorIconKind icon,
+            string tooltip,
+            OrchardPalette palette,
+            Action onClick)
+        {
+            var box = new Border
+            {
+                Width = 20,
+                Height = 20,
+                CornerRadius = new CornerRadius(5),
+                Background = OrchardTheme.Brush(palette.TrayBg),
+                Child = OrchardTheme.CreateVectorIcon(icon, 10.5, palette.InkSoft)
+            };
+            return OrchardTheme.CreateBareButton(box, tooltip, onClick: onClick);
+        }
+
+        /// <summary>
+        /// 已无损收纳折叠提示条（方便用户随时展开查看或恢复常显）。
+        /// </summary>
+        public static FrameworkElement CreateFoldedCompletedSummaryBar(
+            int foldedCount,
+            bool isShowingFolded,
+            OrchardPalette palette,
+            Action onToggleShow,
+            Action onRestoreAll)
+        {
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var labelTb = new TextBlock
+            {
+                Text = $"已无损收纳 {foldedCount} 项已完成（统计保留）",
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 10,
+                FontWeight = FontWeights.Medium,
+                Foreground = OrchardTheme.Brush(palette.InkFaint),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(labelTb, 0);
+            row.Children.Add(labelTb);
+
+            var toggleBtn = OrchardTheme.CreateBareButton(
+                new TextBlock
+                {
+                    Text = isShowingFolded ? "重新折起" : "展开查看",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(palette.InkSoft),
+                    Margin = new Thickness(6, 0, 6, 0)
+                },
+                onClick: onToggleShow);
+            Grid.SetColumn(toggleBtn, 1);
+            row.Children.Add(toggleBtn);
+
+            var restoreBtn = OrchardTheme.CreateBareButton(
+                new TextBlock
+                {
+                    Text = "恢复常显",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(palette.Brand)
+                },
+                onClick: onRestoreAll);
+            Grid.SetColumn(restoreBtn, 2);
+            row.Children.Add(restoreBtn);
+
+            return new Border
+            {
+                CornerRadius = new CornerRadius(OrchardRadius.Xs),
+                Background = OrchardTheme.Brush(palette.TrayBg),
+                Padding = new Thickness(8, 4, 8, 4),
+                Margin = new Thickness(0, 2, 0, 2),
+                Child = row
+            };
+        }
+    }
+
+    // =========================================================================
+    // 2. 内联任务编辑弹窗（完整实现 AGENTS.md 未保存改动二次确认、防按键连发、全清单选择与 saveThen 改期）
+    // =========================================================================
+    public sealed class TaskEditWindow : Window
+    {
+        private readonly TaskItem _task;
+        private readonly IReadOnlyList<TaskList> _lists;
+        private readonly OrchardPalette _palette;
+        private readonly WorkspaceCoordinator.ThemeStyle _themeStyle;
+        private readonly Action<string, string, int> _onSave;
+        private readonly Action<int> _onReschedule;
+        private readonly Action<int?> _onMoveList;
+        private readonly Action _onErase;
+
+        private string _titleValue;
+        private string _notesValue;
+        private int _priorityValue;
+        private int? _selectedListId;
+        private bool _confirmDiscard;
+
+        public TaskEditWindow(
+            Window owner,
+            TaskItem task,
+            IReadOnlyList<TaskList> lists,
+            OrchardPalette palette,
+            WorkspaceCoordinator.ThemeStyle themeStyle,
+            Action<string, string, int> onSave,
+            Action<int> onReschedule,
+            Action<int?> onMoveList,
+            Action onErase)
+        {
+            Owner = owner;
+            _task = task;
+            _lists = lists;
+            _palette = palette;
+            _themeStyle = themeStyle;
+            _onSave = onSave;
+            _onReschedule = onReschedule;
+            _onMoveList = onMoveList;
+            _onErase = onErase;
+
+            _titleValue = task.Title;
+            _notesValue = task.Notes;
+            _priorityValue = task.Priority;
+            _selectedListId = task.ListId;
+
+            Title = "编辑果签";
+            Width = 316;
+            SizeToContent = SizeToContent.Height;
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            Topmost = true;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
+
+            SourceInitialized += (_, _) =>
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                TrayAndWin32Controller.HideFromAltTab(hwnd);
+            };
+
+            PreviewKeyDown += (_, e) =>
+            {
+                if (e.IsRepeat) return; // 严守 AGENTS.md：拦截系统长按连发 keydown 跳过二次确认
+                if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    RequestSafeClose();
+                }
+            };
+
+            RebuildUi();
+        }
+
+        private bool IsDirty =>
+            _titleValue != _task.Title ||
+            _notesValue != _task.Notes ||
+            _priorityValue != _task.Priority;
+
+        private void RequestSafeClose()
+        {
+            if (IsDirty && !_confirmDiscard)
+            {
+                _confirmDiscard = true;
+                RebuildUi();
+                return;
+            }
+            _confirmDiscard = false;
+            Close();
+        }
+
+        private void SaveIfDirty()
+        {
+            if (!IsDirty) return;
+            string clean = _titleValue.Trim();
+            if (!string.IsNullOrEmpty(clean))
+            {
+                _onSave(clean, _notesValue, _priorityValue);
+            }
+        }
+
+        private void RebuildUi()
+        {
+            var col = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(12) };
+
+            // 顶栏：编辑果签 + 二次确认关闭钮
+            var topGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var headTb = new TextBlock
+            {
+                Text = "编辑果签",
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 12.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = OrchardTheme.Brush(_palette.Ink),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(headTb, 0);
+            topGrid.Children.Add(headTb);
+
+            var closeVisual = _confirmDiscard
+                ? (UIElement)new Border
+                {
+                    CornerRadius = new CornerRadius(5),
+                    Background = OrchardTheme.Brush(_palette.Brand),
+                    Padding = new Thickness(7, 2.5, 7, 2.5),
+                    Child = new TextBlock
+                    {
+                        Text = "放弃修改",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = OrchardTheme.Brush(_palette.OnBrand)
+                    }
+                }
+                : new Border
+                {
+                    Width = 22,
+                    Height = 22,
+                    CornerRadius = new CornerRadius(6),
+                    Background = OrchardTheme.Brush(_palette.TrayBg),
+                    Child = OrchardTheme.CreateVectorIcon(VectorIconKind.CloseX, 10, _palette.InkFaint, 1.8)
+                };
+
+            var closeBtn = OrchardTheme.CreateBareButton(closeVisual, "关闭编辑器（Esc）", onClick: RequestSafeClose);
+            Grid.SetColumn(closeBtn, 1);
+            topGrid.Children.Add(closeBtn);
+            col.Children.Add(topGrid);
+
+            // 标题框
+            var titleBox = new TextBox
+            {
+                Text = _titleValue,
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 12,
+                Foreground = OrchardTheme.Brush(_palette.Ink),
+                CaretBrush = OrchardTheme.Brush(_palette.Brand),
+                Background = OrchardTheme.Brush(_palette.CardRaised),
+                BorderBrush = OrchardTheme.Brush(_palette.LineStrong),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(7, 5, 7, 5)
+            };
+            titleBox.TextChanged += (_, _) =>
+            {
+                _titleValue = titleBox.Text;
+                if (_confirmDiscard) _confirmDiscard = false;
+            };
+            col.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Margin = new Thickness(0, 0, 0, 6),
+                Child = titleBox
+            });
+
+            // 备注框
+            var notesBox = new TextBox
+            {
+                Text = _notesValue,
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 11,
+                Foreground = OrchardTheme.Brush(_palette.InkSoft),
+                CaretBrush = OrchardTheme.Brush(_palette.Brand),
+                Background = OrchardTheme.Brush(_palette.CardRaised),
+                BorderBrush = OrchardTheme.Brush(_palette.Line),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(7, 4, 7, 4),
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                MinLines = 2,
+                MaxLines = 3
+            };
+            notesBox.TextChanged += (_, _) =>
+            {
+                _notesValue = notesBox.Text;
+                if (_confirmDiscard) _confirmDiscard = false;
+            };
+            col.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Margin = new Thickness(0, 0, 0, 8),
+                Child = notesBox
+            });
+
+            // 清单选择（收集箱 + 四果实色 Flat + 全体自建清单）
+            var listScroller = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var listRow = new StackPanel { Orientation = Orientation.Horizontal };
+
+            // 收集箱芯片
+            bool inboxSelected = !_selectedListId.HasValue;
+            var inboxChipContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            inboxChipContent.Children.Add(FruitVectorRenderer.CreatePlainRingOrStamp(12, false, null, _palette, isSquare: true));
+            inboxChipContent.Children.Add(new TextBlock
+            {
+                Text = "收集箱",
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 10,
+                FontWeight = FontWeights.Medium,
+                Foreground = OrchardTheme.Brush(_palette.Ink),
+                Margin = new Thickness(3.5, 0, 0, 0)
+            });
+            var inboxBorder = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Background = OrchardTheme.Brush(inboxSelected ? _palette.CardRaised : _palette.TrayBg),
+                BorderBrush = OrchardTheme.Brush(inboxSelected ? _palette.Ink : _palette.Line),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(6, 3, 6, 3),
+                Margin = new Thickness(0, 0, 4, 0),
+                Child = inboxChipContent
+            };
+            listRow.Children.Add(OrchardTheme.CreateBareButton(inboxBorder, "移回收集箱", onClick: () =>
+            {
+                _selectedListId = null;
+                _onMoveList(null);
+                RebuildUi();
+            }));
+
+            foreach (var lst in _lists)
+            {
+                var capturedList = lst;
+                bool active = _selectedListId == capturedList.Id;
+                var chipStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                if (capturedList.Kind.ToFruit() is FruitKind fk)
+                {
+                    chipStack.Children.Add(FruitVectorRenderer.CreateFruitEmblem(fk, 12, FruitVisualMode.Flat, _palette, solo: true, tiny: true));
+                }
+                else
+                {
+                    chipStack.Children.Add(FruitVectorRenderer.CreatePlainRingOrStamp(12, false, capturedList.Color, _palette, isSquare: true));
+                }
+                chipStack.Children.Add(new TextBlock
+                {
+                    Text = capturedList.ShortName,
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = OrchardTheme.Brush(_palette.Ink),
+                    Margin = new Thickness(3.5, 0, 0, 0)
+                });
+
+                Brush chipBg = !active
+                    ? OrchardTheme.Brush(_palette.TrayBg)
+                    : (capturedList.Kind.ToFruit() is FruitKind fk2
+                        ? OrchardTheme.Brush(_palette.FruitTone(fk2))
+                        : OrchardTheme.HexBrush(capturedList.Color, 0.20));
+
+                Brush chipBorder = !active
+                    ? OrchardTheme.Brush(_palette.Line)
+                    : (capturedList.Kind.ToFruit() is FruitKind fk3
+                        ? OrchardTheme.Brush(_palette.FruitCat(fk3))
+                        : OrchardTheme.HexBrush(capturedList.Color));
+
+                var lstBorder = new Border
+                {
+                    CornerRadius = new CornerRadius(5),
+                    Background = chipBg,
+                    BorderBrush = chipBorder,
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(6, 3, 6, 3),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    Child = chipStack
+                };
+                listRow.Children.Add(OrchardTheme.CreateBareButton(lstBorder, capturedList.Name, onClick: () =>
+                {
+                    _selectedListId = capturedList.Id;
+                    _onMoveList(capturedList.Id);
+                    RebuildUi();
+                }));
+            }
+            listScroller.Content = listRow;
+            col.Children.Add(listScroller);
+
+            // 优先级（平常墨色细线，要紧/急朱砂）+ 今天/明天快捷改期（saveThen 自动先保存）
+            var prioGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            prioGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            prioGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var prioLeft = new StackPanel { Orientation = Orientation.Horizontal };
+            string[] pLabels = { "平常", "要紧", "急" };
+            for (int p = 0; p < 3; p++)
+            {
+                int capturedP = p;
+                bool pActive = _priorityValue == capturedP;
+                var pBorder = new Border
+                {
+                    CornerRadius = new CornerRadius(5),
+                    Background = pActive
+                        ? OrchardTheme.Brush(capturedP == 0 ? _palette.CardRaised : _palette.BrandSoft)
+                        : OrchardTheme.Brush(_palette.TrayBg),
+                    BorderBrush = pActive
+                        ? OrchardTheme.Brush(capturedP == 0 ? _palette.Ink : _palette.Brand)
+                        : OrchardTheme.Brush(_palette.Line),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(7, 2.5, 7, 2.5),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    Child = new TextBlock
+                    {
+                        Text = pLabels[capturedP],
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10,
+                        FontWeight = pActive ? FontWeights.SemiBold : FontWeights.Normal,
+                        Foreground = OrchardTheme.Brush(
+                            pActive ? (capturedP == 0 ? _palette.Ink : _palette.Brand) : _palette.InkSoft)
+                    }
+                };
+                prioLeft.Children.Add(OrchardTheme.CreateBareButton(pBorder, pLabels[capturedP], onClick: () =>
+                {
+                    _priorityValue = capturedP;
+                    _confirmDiscard = false;
+                    RebuildUi();
+                }));
+            }
+            Grid.SetColumn(prioLeft, 0);
+            prioGrid.Children.Add(prioLeft);
+
+            var dateRight = new StackPanel { Orientation = Orientation.Horizontal };
+            dateRight.Children.Add(CreateSmallOutlineAction("今天", _palette, () =>
+            {
+                SaveIfDirty();
+                _onReschedule(0);
+                Close();
+            }));
+            var tmrBtn = CreateSmallOutlineAction("明天", _palette, () =>
+            {
+                SaveIfDirty();
+                _onReschedule(1);
+                Close();
+            });
+            tmrBtn.Margin = new Thickness(4, 0, 0, 0);
+            dateRight.Children.Add(tmrBtn);
+            Grid.SetColumn(dateRight, 1);
+            prioGrid.Children.Add(dateRight);
+            col.Children.Add(prioGrid);
+
+            // 单条软胶橡皮擦抹去滑轨
+            var eraser = TactileControlsBuilder.CreateEraserDeletePill(
+                "滑动橡皮擦 · 抹去此条果签",
+                "已抹去",
+                _palette,
+                28,
+                () =>
+                {
+                    _onErase();
+                    Close();
+                });
+            eraser.Margin = new Thickness(0, 0, 0, 9);
+            col.Children.Add(eraser);
+
+            // 底部取消 / 保存按钮
+            var footerRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            footerRow.Children.Add(CreateSmallOutlineAction(_confirmDiscard ? "确认放弃" : "取消", _palette, RequestSafeClose));
+
+            var saveCard = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Background = OrchardTheme.Brush(_palette.Brand),
+                Padding = new Thickness(12, 4, 12, 4),
+                Margin = new Thickness(6, 0, 0, 0),
+                Child = new TextBlock
+                {
+                    Text = "保存",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = OrchardTheme.Brush(_palette.OnBrand)
+                }
+            };
+            footerRow.Children.Add(OrchardTheme.CreateBareButton(saveCard, "保存修改", onClick: () =>
+            {
+                string clean = _titleValue.Trim();
+                if (!string.IsNullOrEmpty(clean))
+                {
+                    _onSave(clean, _notesValue, _priorityValue);
+                    Close();
+                }
+            }));
+            col.Children.Add(footerRow);
+
+            var card = OrchardTheme.CreateXuanGlassCard(
+                _palette,
+                _themeStyle,
+                0.96,
+                OrchardRadius.M,
+                col,
+                trackHoverRim: false,
+                includeDropShadow: true);
+            card.Margin = new Thickness(12);
+            Content = card;
+        }
+
+        private static FrameworkElement CreateSmallOutlineAction(string text, OrchardPalette palette, Action onClick)
+        {
+            var box = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Background = OrchardTheme.Brush(palette.CardRaised, 0.8),
+                BorderBrush = OrchardTheme.Brush(palette.LineStrong),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(7, 3, 7, 3),
+                Child = new TextBlock
+                {
+                    Text = text,
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = OrchardTheme.Brush(palette.InkSoft)
+                }
+            };
+            return OrchardTheme.CreateBareButton(box, text, onClick: onClick);
+        }
+    }
+
+    // =========================================================================
+    // 3. Ctrl+Alt+K 屏幕中央 Spotlight 一句话速记浮窗
+    // =========================================================================
+    public sealed class SpotlightQuickCaptureWindow : Window
+    {
+        public SpotlightQuickCaptureWindow(WorkspaceCoordinator store, Rect monitorWorkArea)
+        {
+            var palette = OrchardPalette.Resolve(store.CurrentTheme);
+
+            Title = "果签速记";
+            Width = 456;
+            SizeToContent = SizeToContent.Height;
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            Topmost = true;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+
+            Left = monitorWorkArea.Left + (monitorWorkArea.Width - Width) * 0.5;
+            Top = monitorWorkArea.Top + monitorWorkArea.Height * 0.24;
+
+            SourceInitialized += (_, _) =>
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                TrayAndWin32Controller.HideFromAltTab(hwnd);
+            };
+
+            Deactivated += (_, _) =>
+            {
+                if (IsVisible) Close();
+            };
+
+            var col = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(14, 12, 14, 12) };
+
+            var headGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var titleStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            titleStack.Children.Add(FruitVectorRenderer.CreateFruitEmblem(FruitKind.Tanghulu, 16, FruitVisualMode.Flat, palette, solo: true));
+            titleStack.Children.Add(new TextBlock
+            {
+                Text = "果签速记  ·  支持 @清单 #标签 明天9点 每周一 !!",
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = OrchardTheme.Brush(palette.InkSoft),
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            Grid.SetColumn(titleStack, 0);
+            headGrid.Children.Add(titleStack);
+
+            var escHint = new TextBlock
+            {
+                Text = "Esc 关闭",
+                FontFamily = OrchardTheme.MonoFont,
+                FontSize = 10,
+                Foreground = OrchardTheme.Brush(palette.InkFaint),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(escHint, 1);
+            headGrid.Children.Add(escHint);
+            col.Children.Add(headGrid);
+
+            col.Children.Add(CalendarAndCaptureBuilder.CreateQuickCaptureBar(
+                store.Lists,
+                store.Tags,
+                store.ActiveTimeZone,
+                palette,
+                raw =>
+                {
+                    store.QuickAdd(raw);
+                    Close();
+                },
+                autoFocus: true,
+                onCancelEscape: Close));
+
+            var card = OrchardTheme.CreateXuanGlassCard(
+                palette,
+                store.CurrentTheme,
+                0.96,
+                OrchardRadius.L,
+                col,
+                trackHoverRim: false,
+                includeDropShadow: true);
+            card.Margin = new Thickness(16);
+            Content = card;
+        }
+    }
+
+    // =========================================================================
+    // 4. 单机本地自定义路径 ↔ 联机自托管同步 & 3D 鎏金果币合并上云设置舱
+    // =========================================================================
+    public sealed class StorageSettingsWindow : Window
+    {
+        private readonly WorkspaceCoordinator _store;
+
+        private string _serverUrlInput;
+        private bool _allowPrivateHttp;
+        private string _usernameInput = "";
+        private string _passwordInput = "";
+        private bool _isRegisterTab;
+
+        private string? _probeText;
+        private string? _authStatusMessage;
+        private string? _backupStatusMessage;
+        private bool _backupIsError;
+        private bool _isAuthenticating;
+        private string? _mergeReportMessage;
+        private string? _versionCheckMessage;
+        private string? _latestReleaseUrl;
+
+        public StorageSettingsWindow(Window owner, WorkspaceCoordinator store)
+        {
+            Owner = owner;
+            _store = store;
+            _serverUrlInput = store.AuthSession?.Origin ?? "http://127.0.0.1:8787";
+            _allowPrivateHttp = store.AuthSession?.AllowPrivateHttp ?? true;
+
+            Title = "果签桌面端 · 存储与外观设置";
+            Width = 396;
+            Height = 568;
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            Topmost = true;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
+
+            SourceInitialized += (_, _) =>
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                TrayAndWin32Controller.HideFromAltTab(hwnd);
+            };
+
+            PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    Close();
+                }
+            };
+
+            RebuildUi();
+        }
+
+        private void RebuildUi()
+        {
+            var palette = OrchardPalette.Resolve(_store.CurrentTheme);
+            var rootGrid = new Grid { Margin = new Thickness(14) };
+            rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            // 顶部标题栏（可拖动窗口）
+            var headerGrid = new Grid { Margin = new Thickness(0, 0, 0, 10), Background = Brushes.Transparent };
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            headerGrid.MouseLeftButtonDown += (_, e) =>
+            {
+                if (e.ButtonState == MouseButtonState.Pressed) DragMove();
+            };
+
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            titleRow.Children.Add(FruitVectorRenderer.CreateFruitEmblem(FruitKind.Tanghulu, 20, FruitVisualMode.Flat, palette, solo: true));
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = "果签桌面端 · 存储与外观设置",
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 13.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = OrchardTheme.Brush(palette.Ink),
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            Grid.SetColumn(titleRow, 0);
+            headerGrid.Children.Add(titleRow);
+
+            var closeBox = new Border
+            {
+                Width = 24,
+                Height = 24,
+                CornerRadius = new CornerRadius(12),
+                Background = OrchardTheme.Brush(palette.TrayBg),
+                Child = OrchardTheme.CreateVectorIcon(VectorIconKind.CloseX, 10, palette.InkFaint, 1.8)
+            };
+            var closeBtn = OrchardTheme.CreateBareButton(closeBox, "关闭设置（Esc）", onClick: Close);
+            Grid.SetColumn(closeBtn, 1);
+            headerGrid.Children.Add(closeBtn);
+
+            Grid.SetRow(headerGrid, 0);
+            rootGrid.Children.Add(headerGrid);
+
+            // 滚动内容区
+            var scroller = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            var bodyCol = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 0, 4, 0) };
+
+            if (!string.IsNullOrEmpty(_store.SyncErrorBanner))
+            {
+                bodyCol.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(OrchardRadius.S),
+                    Background = OrchardTheme.Brush(palette.FruitTone(FruitKind.Lemon)),
+                    BorderBrush = OrchardTheme.Brush(palette.FruitCat(FruitKind.Lemon), 0.55),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(8, 6, 8, 6),
+                    Margin = new Thickness(0, 0, 0, 10),
+                    Child = new TextBlock
+                    {
+                        Text = "⚠ " + _store.SyncErrorBanner,
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = OrchardTheme.Brush(palette.Ink),
+                        TextWrapping = TextWrapping.Wrap
+                    }
+                });
+            }
+
+            // Section 1: 宣纸琉璃氛围与专注棘轮
+            var sec1 = new StackPanel { Orientation = Orientation.Vertical };
+            sec1.Children.Add(TactileControlsBuilder.CreateElementalThemeSwitcher(
+                _store.CurrentTheme,
+                palette,
+                nextTheme =>
+                {
+                    _store.SetTheme(nextTheme);
+                    RebuildUi();
+                }));
+
+            var opacityGrid = new Grid { Margin = new Thickness(0, 9, 0, 8) };
+            opacityGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            opacityGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            opacityGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var opLabel = new TextBlock
+            {
+                Text = "壁纸透景",
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 11,
+                FontWeight = FontWeights.Medium,
+                Foreground = OrchardTheme.Brush(palette.InkSoft),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(opLabel, 0);
+            opacityGrid.Children.Add(opLabel);
+
+            var opValueTb = new TextBlock
+            {
+                Text = $"{(int)Math.Round((1.0 - _store.PaperOpacity) * 100)}% 透",
+                FontFamily = OrchardTheme.MonoFont,
+                FontSize = 10.5,
+                Foreground = OrchardTheme.Brush(palette.InkFaint),
+                Width = 48,
+                TextAlignment = TextAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(opValueTb, 2);
+            opacityGrid.Children.Add(opValueTb);
+
+            var slider = new Slider
+            {
+                Minimum = 0.60,
+                Maximum = 0.98,
+                Value = _store.PaperOpacity,
+                Margin = new Thickness(10, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            slider.ValueChanged += (_, e) =>
+            {
+                _store.SetPaperOpacity(e.NewValue);
+                opValueTb.Text = $"{(int)Math.Round((1.0 - _store.PaperOpacity) * 100)}% 透";
+            };
+            Grid.SetColumn(slider, 1);
+            opacityGrid.Children.Add(slider);
+            sec1.Children.Add(opacityGrid);
+
+            var dialRow = new Grid();
+            dialRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            dialRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var dialText = new TextBlock
+            {
+                Text = "专注默认时长（拨动或滚轮调节棘轮）",
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 11,
+                FontWeight = FontWeights.Medium,
+                Foreground = OrchardTheme.Brush(palette.InkSoft),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(dialText, 0);
+            dialRow.Children.Add(dialText);
+
+            var dialCtrl = TactileControlsBuilder.CreateHapticTimeDial(
+                _store.FocusDurationMinutes,
+                palette,
+                mins => _store.SetFocusDurationMinutes(mins));
+            Grid.SetColumn(dialCtrl, 1);
+            dialRow.Children.Add(dialCtrl);
+            sec1.Children.Add(dialRow);
+
+            bodyCol.Children.Add(WrapSectionBox("宣纸琉璃氛围与专注棘轮", sec1, palette));
+
+            // Section 2: 数据存储模式双轨切换
+            var sec2 = new StackPanel { Orientation = Orientation.Vertical };
+            var modeSwitchGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            modeSwitchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            modeSwitchGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var standaloneCard = BuildStorageModeCard(
+                _store.StorageMode == StorageMode.Standalone,
+                "单机本地存储",
+                "零网络依赖 · 可选网盘目录",
+                palette,
+                () =>
+                {
+                    _store.SwitchStorageMode(StorageMode.Standalone);
+                    RebuildUi();
+                });
+            standaloneCard.Margin = new Thickness(0, 0, 3, 0);
+            Grid.SetColumn(standaloneCard, 0);
+            modeSwitchGrid.Children.Add(standaloneCard);
+
+            var onlineCard = BuildStorageModeCard(
+                _store.StorageMode == StorageMode.Online,
+                "联机网络同步",
+                "连接果签服务 · 离线自动重放",
+                palette,
+                () =>
+                {
+                    if (_store.AuthSession != null)
+                    {
+                        _store.SwitchStorageMode(StorageMode.Online);
+                        RebuildUi();
+                    }
+                    else
+                    {
+                        _authStatusMessage = "请先在下方填写果签服务地址并登录账号";
+                        RebuildUi();
+                    }
+                });
+            onlineCard.Margin = new Thickness(3, 0, 0, 0);
+            Grid.SetColumn(onlineCard, 1);
+            modeSwitchGrid.Children.Add(onlineCard);
+            sec2.Children.Add(modeSwitchGrid);
+
+            // A. 单机本地配置盒
+            var localBoxCol = new StackPanel { Orientation = Orientation.Vertical };
+            var localHead = new Grid();
+            localHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            localHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            localHead.Children.Add(new TextBlock
+            {
+                Text = "单机库位置",
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = OrchardTheme.Brush(palette.InkSoft)
+            });
+            var changeDirBtn = OrchardTheme.CreateBareButton(
+                new TextBlock
+                {
+                    Text = "更改目录 (OneDrive/iCloud/坚果云)…",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(palette.Brand)
+                },
+                onClick: PickCustomStandaloneDirectory);
+            Grid.SetColumn(changeDirBtn, 1);
+            localHead.Children.Add(changeDirBtn);
+            localBoxCol.Children.Add(localHead);
+
+            localBoxCol.Children.Add(new TextBlock
+            {
+                Text = _store.StandaloneDbPath,
+                FontFamily = OrchardTheme.MonoFont,
+                FontSize = 9.5,
+                Foreground = OrchardTheme.Brush(palette.InkFaint),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 6)
+            });
+
+            var backupBtns = new StackPanel { Orientation = Orientation.Horizontal };
+            backupBtns.Children.Add(BuildMiniActionPill("导出 JSON 备份…", palette, isPrimary: false, ExportBackupJson));
+            var impBtn = BuildMiniActionPill("导入 JSON 备份…", palette, isPrimary: false, ImportBackupJson);
+            impBtn.Margin = new Thickness(8, 0, 0, 0);
+            backupBtns.Children.Add(impBtn);
+            localBoxCol.Children.Add(backupBtns);
+
+            if (!string.IsNullOrEmpty(_backupStatusMessage))
+            {
+                localBoxCol.Children.Add(new TextBlock
+                {
+                    Text = _backupStatusMessage,
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = OrchardTheme.Brush(_backupIsError ? palette.Brand : palette.FruitCat(FruitKind.Tennis)),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 5, 0, 0)
+                });
+            }
+
+            sec2.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(OrchardRadius.S),
+                Background = OrchardTheme.Brush(palette.TrayBg),
+                Padding = new Thickness(8),
+                Margin = new Thickness(0, 0, 0, 8),
+                Child = localBoxCol
+            });
+
+            // B. 联机登录 / 已连接工作区 / 永久错误恢复 / 3D 果币合并滑轨
+            if (_store.AuthSession is AuthSession session)
+            {
+                var onlineConnected = new StackPanel { Orientation = Orientation.Vertical };
+                var accHead = new Grid();
+                accHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                accHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                accHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                accHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var dot = new Ellipse
+                {
+                    Width = 7,
+                    Height = 7,
+                    Fill = _store.FailedOutboxCount > 0
+                        ? OrchardTheme.Brush(palette.FruitFill(FruitKind.Lemon))
+                        : OrchardTheme.HexBrush("#36B37E"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 5, 0)
+                };
+                Grid.SetColumn(dot, 0);
+                accHead.Children.Add(dot);
+
+                var accTb = new TextBlock
+                {
+                    Text = $"{session.User.Username} @ {session.Origin}",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(palette.Ink),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(accTb, 1);
+                accHead.Children.Add(accTb);
+
+                var syncBtn = BuildMiniActionPill("立即同步", palette, isPrimary: false, async () =>
+                {
+                    await _store.TriggerSyncNowAsync();
+                    RebuildUi();
+                });
+                syncBtn.Margin = new Thickness(6, 0, 6, 0);
+                Grid.SetColumn(syncBtn, 2);
+                accHead.Children.Add(syncBtn);
+
+                var logoutBtn = OrchardTheme.CreateBareButton(
+                    new TextBlock
+                    {
+                        Text = "退出",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = OrchardTheme.Brush(palette.Brand),
+                        VerticalAlignment = VerticalAlignment.Center
+                    },
+                    onClick: () =>
+                    {
+                        _store.LogoutOnlineAccount();
+                        RebuildUi();
+                    });
+                Grid.SetColumn(logoutBtn, 3);
+                accHead.Children.Add(logoutBtn);
+                onlineConnected.Children.Add(accHead);
+
+                onlineConnected.Children.Add(new TextBlock
+                {
+                    Text = $"{_store.LastSyncText} · 时区 {session.User.Timezone ?? "Asia/Shanghai"}",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    Foreground = OrchardTheme.Brush(palette.InkFaint),
+                    Margin = new Thickness(0, 4, 0, 7)
+                });
+
+                if (_store.FailedOutboxCount > 0)
+                {
+                    var recoverCol = new StackPanel { Orientation = Orientation.Vertical };
+                    recoverCol.Children.Add(new TextBlock
+                    {
+                        Text = $"有 {_store.FailedOutboxCount} 项离线变更被服务端拒绝：{_store.FailedOutboxFirstError ?? "关联实体已失效"}",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = OrchardTheme.Brush(palette.Brand),
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 0, 0, 6)
+                    });
+
+                    var recBtns = new StackPanel { Orientation = Orientation.Horizontal };
+                    recBtns.Children.Add(BuildMiniActionPill("改存至收集箱重试", palette, isPrimary: true, async () =>
+                    {
+                        await _store.RetryFailedOutboxInInboxAsync();
+                        RebuildUi();
+                    }));
+                    var discardBtn = BuildMiniActionPill("放弃失败项", palette, isPrimary: false, () =>
+                    {
+                        _store.DiscardFailedOutbox();
+                        RebuildUi();
+                    });
+                    discardBtn.Margin = new Thickness(8, 0, 0, 0);
+                    recBtns.Children.Add(discardBtn);
+                    recoverCol.Children.Add(recBtns);
+
+                    onlineConnected.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(OrchardRadius.S),
+                        Background = OrchardTheme.Brush(palette.BrandSoft),
+                        Padding = new Thickness(8),
+                        Margin = new Thickness(0, 0, 0, 8),
+                        Child = recoverCol
+                    });
+                }
+
+                // 3D 鎏金果币入槽合并单机数据上云
+                onlineConnected.Children.Add(TactileControlsBuilder.CreateCoinSlotActionPill(
+                    "推动果币入匣 · 将单机数据合并上云",
+                    "单机果签已并入云匣",
+                    palette,
+                    _store.IsSyncing,
+                    async () =>
+                    {
+                        try
+                        {
+                            var report = await _store.MergeLocalDataToCloudAsync();
+                            _mergeReportMessage = report.FailedCount > 0
+                                ? $"合并完成：上传 {report.PushedTasks} 项、新建 {report.CreatedLists} 清单，{report.FailedCount} 项未通过（{report.FirstError ?? ""}）"
+                                : $"合并完成：上传 {report.PushedTasks} 项任务、新建 {report.CreatedLists} 个清单（跳过已存在 {report.SkippedAlreadyMerged} 项）";
+                            RebuildUi();
+                            return true;
+                        }
+                        catch (Exception ex)
+                        {
+                            _mergeReportMessage = $"合并失败：{ex.Message}";
+                            RebuildUi();
+                            return false;
+                        }
+                    }));
+
+                if (!string.IsNullOrEmpty(_mergeReportMessage))
+                {
+                    onlineConnected.Children.Add(new TextBlock
+                    {
+                        Text = _mergeReportMessage,
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = OrchardTheme.Brush(palette.InkSoft),
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 5, 0, 0)
+                    });
+                }
+
+                sec2.Children.Add(onlineConnected);
+            }
+            else
+            {
+                var loginCol = new StackPanel { Orientation = Orientation.Vertical };
+                var loginHead = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+                loginHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                loginHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                loginHead.Children.Add(new TextBlock
+                {
+                    Text = "添加网络存储位置（同项目果签服务端）",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(palette.Ink),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+
+                var tabRow = new StackPanel { Orientation = Orientation.Horizontal };
+                tabRow.Children.Add(BuildMiniActionPill("登录", palette, !_isRegisterTab, () =>
+                {
+                    _isRegisterTab = false;
+                    RebuildUi();
+                }));
+                var regTab = BuildMiniActionPill("注册", palette, _isRegisterTab, () =>
+                {
+                    _isRegisterTab = true;
+                    RebuildUi();
+                });
+                regTab.Margin = new Thickness(4, 0, 0, 0);
+                tabRow.Children.Add(regTab);
+                Grid.SetColumn(tabRow, 1);
+                loginHead.Children.Add(tabRow);
+                loginCol.Children.Add(loginHead);
+
+                var urlGrid = new Grid { Margin = new Thickness(0, 0, 0, 5) };
+                urlGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                urlGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var urlBox = CreateStyledTextBox(_serverUrlInput, palette);
+                urlBox.TextChanged += (_, _) => _serverUrlInput = urlBox.Text;
+                Grid.SetColumn(urlBox, 0);
+                urlGrid.Children.Add(urlBox);
+
+                var probeBtn = BuildMiniActionPill("探活", palette, isPrimary: false, ProbeServerHealthAsync);
+                probeBtn.Margin = new Thickness(6, 0, 0, 0);
+                Grid.SetColumn(probeBtn, 1);
+                urlGrid.Children.Add(probeBtn);
+                loginCol.Children.Add(urlGrid);
+
+                var lanCheck = new CheckBox
+                {
+                    Content = "允许局域网 / Tailscale 自托管 HTTP",
+                    IsChecked = _allowPrivateHttp,
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10.5,
+                    Foreground = OrchardTheme.Brush(palette.InkSoft),
+                    Margin = new Thickness(0, 0, 0, 6)
+                };
+                lanCheck.Checked += (_, _) => _allowPrivateHttp = true;
+                lanCheck.Unchecked += (_, _) => _allowPrivateHttp = false;
+                loginCol.Children.Add(lanCheck);
+
+                if (!string.IsNullOrEmpty(_probeText))
+                {
+                    loginCol.Children.Add(new TextBlock
+                    {
+                        Text = _probeText,
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = OrchardTheme.Brush(palette.FruitCat(FruitKind.Tennis)),
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 0, 0, 6)
+                    });
+                }
+
+                var credGrid = new Grid();
+                credGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                credGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                credGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var userBox = CreateStyledTextBox(_usernameInput, palette, "用户名");
+                userBox.TextChanged += (_, _) => _usernameInput = userBox.Text;
+                userBox.Margin = new Thickness(0, 0, 5, 0);
+                Grid.SetColumn(userBox, 0);
+                credGrid.Children.Add(userBox);
+
+                var passHost = new Grid { Margin = new Thickness(0, 0, 6, 0) };
+                var passHint = new TextBlock
+                {
+                    Text = _isRegisterTab ? "密码（≥8位）" : "密码",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10.5,
+                    Foreground = OrchardTheme.Brush(palette.InkFaint),
+                    Margin = new Thickness(7, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false,
+                    Visibility = string.IsNullOrEmpty(_passwordInput) ? Visibility.Visible : Visibility.Collapsed
+                };
+                var passBox = new PasswordBox
+                {
+                    Password = _passwordInput,
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 11,
+                    Foreground = OrchardTheme.Brush(palette.Ink),
+                    Background = OrchardTheme.Brush(palette.CardRaised),
+                    BorderBrush = OrchardTheme.Brush(palette.LineStrong),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(6, 4, 6, 4)
+                };
+                passBox.PasswordChanged += (_, _) =>
+                {
+                    _passwordInput = passBox.Password;
+                    passHint.Visibility = string.IsNullOrEmpty(_passwordInput) ? Visibility.Visible : Visibility.Collapsed;
+                };
+                passHost.Children.Add(passBox);
+                passHost.Children.Add(passHint);
+                Grid.SetColumn(passHost, 1);
+                credGrid.Children.Add(passHost);
+
+                var connBtn = BuildMiniActionPill(
+                    _isAuthenticating ? "连接中…" : (_isRegisterTab ? "注册并连接" : "登录并同步"),
+                    palette,
+                    isPrimary: true,
+                    PerformOnlineConnectAsync);
+                Grid.SetColumn(connBtn, 2);
+                credGrid.Children.Add(connBtn);
+                loginCol.Children.Add(credGrid);
+
+                if (!string.IsNullOrEmpty(_authStatusMessage))
+                {
+                    loginCol.Children.Add(new TextBlock
+                    {
+                        Text = _authStatusMessage,
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = OrchardTheme.Brush(palette.Brand),
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 5, 0, 0)
+                    });
+                }
+
+                sec2.Children.Add(loginCol);
+            }
+
+            bodyCol.Children.Add(WrapSectionBox("数据存储模式（随时自由切换）", sec2, palette));
+
+            // Section 3: 桌面驻留与多版本维护
+            var sec3 = new StackPanel { Orientation = Orientation.Vertical };
+            var pinRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 7) };
+            pinRow.Children.Add(new TextBlock
+            {
+                Text = "窗口层级：",
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 11,
+                Foreground = OrchardTheme.Brush(palette.InkSoft),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 4, 0)
+            });
+
+            (WorkspaceCoordinator.WindowPinMode Mode, string Label)[] pinModes =
+            {
+                (WorkspaceCoordinator.WindowPinMode.DesktopWallpaper, "钉在桌面"),
+                (WorkspaceCoordinator.WindowPinMode.FloatingTop, "悬浮置顶"),
+                (WorkspaceCoordinator.WindowPinMode.TrayOnly, "仅托盘")
+            };
+            foreach (var (pm, label) in pinModes)
+            {
+                var capturedPm = pm;
+                bool active = _store.PinMode == capturedPm;
+                var pill = BuildMiniActionPill(label, palette, active, () =>
+                {
+                    _store.SetPinMode(capturedPm);
+                    RebuildUi();
+                });
+                pill.Margin = new Thickness(0, 0, 5, 0);
+                pinRow.Children.Add(pill);
+            }
+            sec3.Children.Add(pinRow);
+
+            var hkCheck = new CheckBox
+            {
+                Content = "启用全局快捷键（Ctrl+Alt+G 显隐贴纸 · Ctrl+Alt+K 屏幕速记）",
+                IsChecked = _store.GlobalHotkeysEnabled,
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 10.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = OrchardTheme.Brush(palette.InkSoft),
+                Margin = new Thickness(0, 0, 0, 5)
+            };
+            hkCheck.Checked += (_, _) => _store.SetGlobalHotkeysEnabled(true);
+            hkCheck.Unchecked += (_, _) => _store.SetGlobalHotkeysEnabled(false);
+            sec3.Children.Add(hkCheck);
+
+            sec3.Children.Add(new TextBlock
+            {
+                Text = "窗口内快捷键：Ctrl+E 展卷/折叠月历  ·  Ctrl+, 打开设置",
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 10,
+                Foreground = OrchardTheme.Brush(palette.InkFaint),
+                Margin = new Thickness(0, 0, 0, 7)
+            });
+
+            var verRow = new Grid();
+            verRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            verRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var verTb = new TextBlock
+            {
+                Text = $"版本 v{_store.AppVersion} · GitHub: {GitHubReleaseChecker.RepoSlug}",
+                FontFamily = OrchardTheme.MonoFont,
+                FontSize = 10.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = OrchardTheme.Brush(palette.InkSoft),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(verTb, 0);
+            verRow.Children.Add(verTb);
+
+            var checkUpBtn = BuildMiniActionPill("检查更新", palette, isPrimary: false, CheckGitHubUpdateAsync);
+            Grid.SetColumn(checkUpBtn, 1);
+            verRow.Children.Add(checkUpBtn);
+            sec3.Children.Add(verRow);
+
+            if (!string.IsNullOrEmpty(_versionCheckMessage))
+            {
+                var verMsgRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 5, 0, 0) };
+                verMsgRow.Children.Add(new TextBlock
+                {
+                    Text = _versionCheckMessage,
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    Foreground = OrchardTheme.Brush(palette.Brand),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                if (!string.IsNullOrEmpty(_latestReleaseUrl))
+                {
+                    var openRel = OrchardTheme.CreateBareButton(
+                        new TextBlock
+                        {
+                            Text = "  打开下载页 ↗",
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 10,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = OrchardTheme.Brush(palette.Brand)
+                        },
+                        onClick: () =>
+                        {
+                            try { Process.Start(new ProcessStartInfo(_latestReleaseUrl) { UseShellExecute = true }); }
+                            catch { }
+                        });
+                    verMsgRow.Children.Add(openRel);
+                }
+                sec3.Children.Add(verMsgRow);
+            }
+
+            bodyCol.Children.Add(WrapSectionBox("桌面驻留与双平台同源维护", sec3, palette));
+
+            scroller.Content = bodyCol;
+            Grid.SetRow(scroller, 1);
+            rootGrid.Children.Add(scroller);
+
+            var outerCard = OrchardTheme.CreateXuanGlassCard(
+                palette,
+                _store.CurrentTheme,
+                0.97,
+                OrchardRadius.L,
+                rootGrid,
+                trackHoverRim: false,
+                includeDropShadow: true);
+            outerCard.Margin = new Thickness(12);
+            Content = outerCard;
+        }
+
+        private static FrameworkElement WrapSectionBox(string title, UIElement content, OrchardPalette palette)
+        {
+            var col = new StackPanel { Orientation = Orientation.Vertical };
+            col.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 11,
+                FontWeight = FontWeights.Bold,
+                Foreground = OrchardTheme.Brush(palette.InkSoft),
+                Margin = new Thickness(0, 0, 0, 7)
+            });
+            col.Children.Add(content);
+
+            return new Border
+            {
+                CornerRadius = new CornerRadius(OrchardRadius.M),
+                Background = OrchardTheme.Brush(palette.Card, 0.90),
+                BorderBrush = OrchardTheme.Brush(palette.Line),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 9, 10, 9),
+                Margin = new Thickness(0, 0, 0, 10),
+                Child = col
+            };
+        }
+
+        private static FrameworkElement BuildStorageModeCard(
+            bool active,
+            string title,
+            string subtitle,
+            OrchardPalette palette,
+            Action onClick)
+        {
+            var col = new StackPanel { Orientation = Orientation.Vertical };
+            var head = new StackPanel { Orientation = Orientation.Horizontal };
+            head.Children.Add(new Ellipse
+            {
+                Width = 6,
+                Height = 6,
+                Fill = OrchardTheme.Brush(active ? palette.Brand : palette.InkFaint),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 5, 0)
+            });
+            head.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = OrchardTheme.Brush(active ? palette.Ink : palette.InkSoft)
+            });
+            col.Children.Add(head);
+            col.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 9.5,
+                Foreground = OrchardTheme.Brush(palette.InkFaint),
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(OrchardRadius.S),
+                Background = OrchardTheme.Brush(active ? palette.BrandSoft : palette.TrayBg),
+                BorderBrush = OrchardTheme.Brush(active ? palette.Brand : palette.Line),
+                BorderThickness = new Thickness(active ? 1.3 : 1.0),
+                Padding = new Thickness(8, 7, 8, 7),
+                Child = col
+            };
+            return OrchardTheme.CreateBareButton(card, title, onClick: onClick);
+        }
+
+        private static FrameworkElement BuildMiniActionPill(
+            string label,
+            OrchardPalette palette,
+            bool isPrimary,
+            Action onClick)
+        {
+            var pill = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Background = OrchardTheme.Brush(isPrimary ? palette.Brand : palette.CardRaised),
+                BorderBrush = OrchardTheme.Brush(isPrimary ? palette.Brand : palette.LineStrong),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 3.5, 8, 3.5),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = label,
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(isPrimary ? palette.OnBrand : palette.InkSoft)
+                }
+            };
+            return OrchardTheme.CreateBareButton(pill, label, onClick: onClick);
+        }
+
+        private static TextBox CreateStyledTextBox(string initialText, OrchardPalette palette, string? tooltip = null)
+        {
+            return new TextBox
+            {
+                Text = initialText,
+                ToolTip = tooltip,
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 11,
+                Foreground = OrchardTheme.Brush(palette.Ink),
+                CaretBrush = OrchardTheme.Brush(palette.Brand),
+                Background = OrchardTheme.Brush(palette.CardRaised),
+                BorderBrush = OrchardTheme.Brush(palette.LineStrong),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(6, 4, 6, 4),
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+        }
+
+        // =====================================================================
+        // 存储操作回调：单机目录迁移保护、JSON 备份导入导出、服务端探活与登录
+        // =====================================================================
+
+        private void PickCustomStandaloneDirectory()
+        {
+            using var dlg = new WinForms.FolderBrowserDialog
+            {
+                Description = "选择果签单机本地数据库存储目录（可选择 OneDrive / iCloud / 坚果云 同步文件夹）",
+                UseDescriptionForTitle = true,
+                ShowNewFolderButton = true
+            };
+
+            string? curDir = Path.GetDirectoryName(_store.StandaloneDbPath);
+            if (!string.IsNullOrEmpty(curDir) && Directory.Exists(curDir))
+                dlg.InitialDirectory = curDir;
+
+            if (dlg.ShowDialog() != WinForms.DialogResult.OK || string.IsNullOrWhiteSpace(dlg.SelectedPath))
+                return;
+
+            string chosenDir = dlg.SelectedPath;
+            try
+            {
+                if (_store.StandaloneDatabaseExists(chosenDir))
+                {
+                    var res = MessageBox.Show(
+                        this,
+                        $"所选目录中已存在果签单机数据库（guoqian_local.sqlite）：\n{chosenDir}\n\n" +
+                        "• 点击「是(Y)」：直接加载并切换到该目录现有数据库（推荐多设备网盘接入）\n" +
+                        "• 点击「否(N)」：自动备份旧库为 .bak 后，用当前窗口数据覆盖过去\n" +
+                        "• 点击「取消」：不作任何更改",
+                        "检测到已有单机数据库",
+                        MessageBoxButton.YesNoCancel,
+                        MessageBoxImage.Question);
+
+                    if (res == MessageBoxResult.Cancel) return;
+                    bool copyCurrent = (res == MessageBoxResult.No);
+                    _store.ChangeStandaloneDirectory(chosenDir, copyCurrentData: copyCurrent, backupExistingFirst: true);
+                    _backupIsError = false;
+                    _backupStatusMessage = copyCurrent
+                        ? "已自动备份目标旧库并迁入当前单机数据"
+                        : "已切换并加载目标目录现有单机数据库";
+                }
+                else
+                {
+                    _store.ChangeStandaloneDirectory(chosenDir, copyCurrentData: true, backupExistingFirst: true);
+                    _backupIsError = false;
+                    _backupStatusMessage = "已成功迁移单机数据库至所选目录";
+                }
+            }
+            catch (Exception ex)
+            {
+                _backupIsError = true;
+                _backupStatusMessage = $"更改单机目录失败：{ex.Message}";
+            }
+            RebuildUi();
+        }
+
+        private void ExportBackupJson()
+        {
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "导出果签 JSON 备份",
+                Filter = "JSON 备份文件 (*.json)|*.json",
+                FileName = $"guoqian-backup-{_store.TodayYmd}.json"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+
+            try
+            {
+                _store.ExportStandaloneJson(dlg.FileName);
+                _backupIsError = false;
+                _backupStatusMessage = $"已导出备份（含清单、标签、待办与完成打卡日志）：{Path.GetFileName(dlg.FileName)}";
+            }
+            catch (Exception ex)
+            {
+                _backupIsError = true;
+                _backupStatusMessage = $"导出备份失败：{ex.Message}";
+            }
+            RebuildUi();
+        }
+
+        private void ImportBackupJson()
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "导入果签 JSON 备份（兼容桌面端快照与服务端 guoqian-backup-v1）",
+                Filter = "JSON 备份文件 (*.json)|*.json"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+
+            try
+            {
+                var (taskCount, compCount) = _store.ImportStandaloneJson(dlg.FileName);
+                _backupIsError = false;
+                _backupStatusMessage = $"导入成功：已恢复 {taskCount} 项任务与 {compCount} 条完成记录";
+            }
+            catch (Exception ex)
+            {
+                _backupIsError = true;
+                _backupStatusMessage = $"导入失败：{ex.Message}";
+            }
+            RebuildUi();
+        }
+
+        private async void ProbeServerHealthAsync()
+        {
+            _probeText = "正在探测服务可达性…";
+            RebuildUi();
+            try
+            {
+                string origin = GuoQianApiClient.NormalizeOrigin(_serverUrlInput, _allowPrivateHttp);
+                var (health, ms) = await _store.ApiClient.CheckHealthAsync(origin);
+                _probeText = $"服务可达 · 延迟 {ms}ms · 版本 {health.Version ?? "v1"}";
+            }
+            catch (Exception ex)
+            {
+                _probeText = ex.Message;
+            }
+            RebuildUi();
+        }
+
+        private async void PerformOnlineConnectAsync()
+        {
+            if (_isAuthenticating) return;
+            if (string.IsNullOrWhiteSpace(_serverUrlInput) || string.IsNullOrWhiteSpace(_usernameInput) || string.IsNullOrEmpty(_passwordInput))
+            {
+                _authStatusMessage = "请完整填写服务地址、用户名和密码";
+                RebuildUi();
+                return;
+            }
+
+            _isAuthenticating = true;
+            _authStatusMessage = null;
+            RebuildUi();
+
+            try
+            {
+                await _store.ConnectOnlineAccountAsync(
+                    _serverUrlInput,
+                    _allowPrivateHttp,
+                    _usernameInput.Trim(),
+                    _passwordInput,
+                    _isRegisterTab);
+                _passwordInput = "";
+            }
+            catch (Exception ex)
+            {
+                _authStatusMessage = ex.Message;
+            }
+            finally
+            {
+                _isAuthenticating = false;
+                RebuildUi();
+            }
+        }
+
+        private async void CheckGitHubUpdateAsync()
+        {
+            _versionCheckMessage = "正在查询 GitHub 最新多平台版本…";
+            _latestReleaseUrl = null;
+            RebuildUi();
+            try
+            {
+                var (latest, hasNewer) = await GitHubReleaseChecker.CheckLatestAsync(_store.AppVersion);
+                if (hasNewer)
+                {
+                    _versionCheckMessage = $"发现新版本 {latest.TagName}（{latest.Name}）";
+                    _latestReleaseUrl = latest.HtmlUrl;
+                }
+                else
+                {
+                    _versionCheckMessage = $"当前已是最新版本（{latest.TagName}）";
+                }
+            }
+            catch
+            {
+                _versionCheckMessage = $"可前往 github.com/{GitHubReleaseChecker.RepoSlug}/releases 查看双平台版本";
+                _latestReleaseUrl = $"https://github.com/{GitHubReleaseChecker.RepoSlug}/releases";
+            }
+            RebuildUi();
+        }
+    }
+}

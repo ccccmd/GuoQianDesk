@@ -1,0 +1,1414 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using GuoQianDesk.Core.Engine;
+using GuoQianDesk.Core.Models;
+using GuoQianDesk.Core.Storage;
+using GuoQianDesk.Core.Sync;
+using GuoQianDesk.Core.Time;
+
+namespace GuoQianDesk.Core.Store
+{
+    /// <summary>
+    /// Windows 单机本地模式与联机增量同步模式的统一工作区协调状态机（与 macOS `WorkspaceCoordinator.swift` v1.0.1 100% 行为同构）。
+    /// </summary>
+    public sealed class WorkspaceCoordinator : INotifyPropertyChanged, IDisposable
+    {
+        public enum ThemeStyle { SolarPaper, EmberNight, MorningGlass }
+
+        public enum WindowPinMode { DesktopWallpaper, FloatingTop, TrayOnly }
+
+        public enum CardStage { EdgeRibbon, Compact, Expanded }
+
+        public enum DockSide { None, Left, Right }
+
+        public readonly record struct BasketFilter(bool IsAll, FruitKind? Fruit, int? CustomListId)
+        {
+            public static BasketFilter All => new(true, null, null);
+            public static BasketFilter FromFruit(FruitKind fk) => new(false, fk, null);
+            public static BasketFilter FromCustomList(int id) => new(false, null, id);
+        }
+
+        public enum UndoActionType { Completed, SoftDeleted, FoldedCompleted }
+
+        public sealed class UndoTicket
+        {
+            public string Id { get; init; } = Guid.NewGuid().ToString("N");
+            public string Message { get; init; } = "";
+            public UndoActionType ActionType { get; init; }
+            public int TaskId { get; set; }
+            public string? PrevDueAt { get; init; }
+            public int? CompletionRowId { get; init; }
+            public List<int> SoftDeletedIds { get; set; } = new();
+            public string DeletedStamp { get; init; } = "";
+            public List<TargetRef> OnlineTargets { get; init; } = new();
+            public string FoldedDayYmd { get; init; } = "";
+            public HashSet<string> PreviousFoldedKeys { get; init; } = new();
+        }
+
+        public sealed record FlyingFruitEvent(string Id, string TaskKey, FruitKind? Fruit, string? ColorHex);
+
+        private sealed class PersistedPreferences
+        {
+            public string StorageMode { get; set; } = "Standalone";
+            public string? CustomStandaloneDir { get; set; }
+            public string ThemeStyle { get; set; } = "SolarPaper";
+            public double PaperOpacity { get; set; } = 0.88;
+            public string PinMode { get; set; } = "FloatingTop";
+            public bool GlobalHotkeysEnabled { get; set; } = true;
+            public int FocusDurationMinutes { get; set; } = 25;
+            public string DockedSide { get; set; } = "Right";
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+        public event Action? StateChanged;
+
+        public string AppVersion { get; }
+        public GuoQianApiClient ApiClient { get; } = new();
+        private readonly string _appSupportRoot;
+        private readonly string _prefsPath;
+        private PersistedPreferences _prefs;
+
+        private LocalTaskRepository _standaloneRepo;
+        private LocalTaskRepository? _onlineRepo;
+        private int? _lastKnownRemoteTaskRev;
+        private HashSet<string> _foldedDoneKeysForSelectedDay = new();
+
+        public StorageMode StorageMode { get; private set; }
+        public ThemeStyle CurrentTheme { get; private set; } = ThemeStyle.SolarPaper;
+        public double PaperOpacity { get; private set; } = 0.88;
+        public WindowPinMode PinMode { get; private set; } = WindowPinMode.FloatingTop;
+        public bool GlobalHotkeysEnabled { get; private set; } = true;
+        public DockSide DockedSide { get; set; } = DockSide.Right;
+
+        public CardStage DesktopStage { get; private set; } = CardStage.Compact;
+        public CardStage TrayFlyoutStage { get; private set; } = CardStage.Compact;
+
+        public string TodayYmd { get; private set; } = "";
+        public string SelectedDayYmd { get; private set; } = "";
+        public int ViewingYear { get; private set; }
+        public int ViewingMonth { get; private set; }
+        public BasketFilter ActiveFilter { get; private set; } = BasketFilter.All;
+        public HashSet<int> ExpandedSubtaskParentIds { get; } = new();
+        public bool IsShowingFoldedCompleted { get; private set; }
+
+        public SolarAlmanac.AlmanacSnapshot? Almanac { get; private set; }
+        public List<TaskList> Lists { get; private set; } = new();
+        public List<TaskTag> Tags { get; private set; } = new();
+        public List<TaskItem> TodayTasks { get; private set; } = new();
+        public List<TaskItem> SelectedDayTasks { get; private set; } = new();
+        public Dictionary<int, List<TaskItem>> SubtasksByParent { get; private set; } = new();
+        public List<string> MonthGridDays { get; private set; } = new();
+        public Dictionary<string, LocalTaskRepository.DaySummary> MonthSummaries { get; private set; } = new();
+
+        public Dictionary<FruitKind, List<TaskItem>> PreviewTasksByFruit { get; private set; } = new();
+        public Dictionary<FruitKind, int> SelectedDayPendingByFruit { get; private set; } = new();
+        public int SelectedDayTotalPendingCount { get; private set; }
+        public int FoldedCompletedCountForSelectedDay { get; private set; }
+
+        public AuthSession? AuthSession { get; private set; }
+        public string StandaloneDbPath { get; private set; } = "";
+        public bool IsSyncing { get; private set; }
+        public int PendingOutboxCount { get; private set; }
+        public int FailedOutboxCount { get; private set; }
+        public string? FailedOutboxFirstError { get; private set; }
+        public string LastSyncText { get; private set; } = "单机本地 · 实时保存";
+        public string? SyncErrorBanner { get; private set; }
+
+        public List<UndoTicket> UndoStack { get; } = new();
+        public HashSet<string> ArrivingKeys { get; } = new();
+        public FlyingFruitEvent? ActiveFlight { get; private set; }
+        public bool CelebrationSealVisible { get; private set; }
+
+        public bool IsFocusLocked { get; private set; }
+        public int FocusDurationMinutes { get; private set; } = 25;
+        public int FocusRemainingSeconds { get; private set; } = 25 * 60;
+        public string? FocusBoundTaskTitle { get; private set; }
+        public int? FocusBoundTaskId { get; private set; }
+
+        public WorkspaceCoordinator(string? appSupportRoot = null, string appVersion = "2.0.0")
+        {
+            AppVersion = appVersion;
+            _appSupportRoot = appSupportRoot ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "GuoQianDesk");
+            Directory.CreateDirectory(_appSupportRoot);
+            _prefsPath = Path.Combine(_appSupportRoot, "preferences.json");
+            _prefs = LoadPreferences();
+
+            if (Enum.TryParse<ThemeStyle>(_prefs.ThemeStyle, true, out var th)) CurrentTheme = th;
+            PaperOpacity = Math.Clamp(_prefs.PaperOpacity, 0.60, 0.98);
+            if (Enum.TryParse<WindowPinMode>(_prefs.PinMode, true, out var pm)) PinMode = pm;
+            GlobalHotkeysEnabled = _prefs.GlobalHotkeysEnabled;
+            FocusDurationMinutes = Math.Clamp(_prefs.FocusDurationMinutes, 5, 90);
+            FocusRemainingSeconds = FocusDurationMinutes * 60;
+            if (Enum.TryParse<DockSide>(_prefs.DockedSide, true, out var ds)) DockedSide = ds;
+
+            var defaultFile = Path.Combine(_appSupportRoot, "standalone", "guoqian_local.sqlite");
+            var preferredFile = !string.IsNullOrWhiteSpace(_prefs.CustomStandaloneDir)
+                ? Path.Combine(_prefs.CustomStandaloneDir, "guoqian_local.sqlite")
+                : defaultFile;
+
+            var opened = OpenStandaloneSafely(preferredFile, defaultFile);
+            _standaloneRepo = opened.Repo;
+            StandaloneDbPath = opened.ActualPath;
+            SyncErrorBanner = opened.WarningMessage;
+
+            AuthSession = CredentialVault.LoadSession(_appSupportRoot);
+            if (string.Equals(_prefs.StorageMode, "Online", StringComparison.OrdinalIgnoreCase) && AuthSession != null)
+            {
+                StorageMode = StorageMode.Online;
+                _onlineRepo = OpenOnlineCacheRepo(_appSupportRoot, AuthSession);
+            }
+            else
+            {
+                StorageMode = StorageMode.Standalone;
+            }
+
+            var tz = ActiveTimeZone;
+            var nowParts = TimeZoneHelper.GetWallParts(DateTimeOffset.UtcNow, tz);
+            TodayYmd = nowParts.Ymd;
+            SelectedDayYmd = nowParts.Ymd;
+            ViewingYear = nowParts.Year;
+            ViewingMonth = nowParts.Month;
+            Almanac = SolarAlmanac.Compute(nowParts.Ymd);
+
+            ReloadAllFromActiveRepo();
+        }
+
+        public void Dispose()
+        {
+            _standaloneRepo.Dispose();
+            _onlineRepo?.Dispose();
+        }
+
+        public TimeZoneInfo ActiveTimeZone
+            => StorageMode == StorageMode.Online && AuthSession?.User.Timezone is string tzId
+                ? TimeZoneHelper.Resolve(tzId)
+                : TimeZoneInfo.Local;
+
+        private LocalTaskRepository ActiveRepo
+            => StorageMode == StorageMode.Online && _onlineRepo != null ? _onlineRepo : _standaloneRepo;
+
+        private static (LocalTaskRepository Repo, string ActualPath, string? WarningMessage) OpenStandaloneSafely(string preferred, string fallback)
+        {
+            try
+            {
+                return (new LocalTaskRepository(preferred, true), preferred, null);
+            }
+            catch
+            {
+                if (!string.Equals(preferred, fallback, StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        return (new LocalTaskRepository(fallback, true), fallback,
+                            "原自定义数据目录暂不可访问（可能未挂载或无权限），已安全回退至本地默认目录");
+                    }
+                    catch { }
+                }
+                return (new LocalTaskRepository(":memory:", true), ":memory:",
+                    "本地磁盘受限，当前以临时保护库运行，请在设置中更换数据目录");
+            }
+        }
+
+        private static LocalTaskRepository? OpenOnlineCacheRepo(string root, AuthSession session)
+        {
+            try
+            {
+                var safeHost = Regex.Replace(
+                    session.Origin.Replace("https://", "").Replace("http://", ""),
+                    @"[^a-zA-Z0-9._-]", "_");
+                var cachePath = Path.Combine(root, "accounts", $"{safeHost}_u{session.User.Id}", "cache.sqlite");
+                return new LocalTaskRepository(cachePath, seedStarterDataIfEmpty: false);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private PersistedPreferences LoadPreferences()
+        {
+            try
+            {
+                if (File.Exists(_prefsPath))
+                    return JsonSerializer.Deserialize<PersistedPreferences>(File.ReadAllText(_prefsPath)) ?? new PersistedPreferences();
+            }
+            catch { }
+            return new PersistedPreferences();
+        }
+
+        public void SavePreferences()
+        {
+            _prefs.StorageMode = StorageMode.ToString();
+            _prefs.ThemeStyle = CurrentTheme.ToString();
+            _prefs.PaperOpacity = PaperOpacity;
+            _prefs.PinMode = PinMode.ToString();
+            _prefs.GlobalHotkeysEnabled = GlobalHotkeysEnabled;
+            _prefs.FocusDurationMinutes = FocusDurationMinutes;
+            _prefs.DockedSide = DockedSide.ToString();
+            try
+            {
+                File.WriteAllText(_prefsPath, JsonSerializer.Serialize(_prefs, new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch { }
+        }
+
+        // MARK: - 配置变更动作
+
+        public void SetTheme(ThemeStyle theme)
+        {
+            if (CurrentTheme == theme) return;
+            CurrentTheme = theme;
+            SavePreferences();
+            NotifyAll();
+        }
+
+        public void SetPaperOpacity(double opacity)
+        {
+            PaperOpacity = Math.Clamp(opacity, 0.60, 0.98);
+            SavePreferences();
+            NotifyAll();
+        }
+
+        public void SetPinMode(WindowPinMode mode)
+        {
+            PinMode = mode;
+            SavePreferences();
+            NotifyAll();
+        }
+
+        public void SetGlobalHotkeysEnabled(bool enabled)
+        {
+            GlobalHotkeysEnabled = enabled;
+            SavePreferences();
+            NotifyAll();
+        }
+
+        public void SetFocusDurationMinutes(int minutes)
+        {
+            FocusDurationMinutes = Math.Clamp(minutes, 5, 90);
+            if (!IsFocusLocked)
+                FocusRemainingSeconds = FocusDurationMinutes * 60;
+            SavePreferences();
+            NotifyAll();
+        }
+
+        public void SetDesktopStage(CardStage stage)
+        {
+            if (DesktopStage == stage) return;
+            DesktopStage = stage;
+            NotifyAll();
+        }
+
+        public void SetTrayFlyoutStage(CardStage stage)
+        {
+            if (TrayFlyoutStage == stage) return;
+            TrayFlyoutStage = stage;
+            NotifyAll();
+        }
+
+        public void SetDockedSide(DockSide side)
+        {
+            if (DockedSide == side) return;
+            DockedSide = side;
+            SavePreferences();
+            NotifyAll();
+        }
+
+        public void SetBasketFilter(BasketFilter filter)
+        {
+            ActiveFilter = filter;
+            NotifyAll();
+        }
+
+        // MARK: - 数据加载与同源计数
+
+        public FruitKind? EffectiveBasketFruit(TaskItem task, TimeZoneInfo tz)
+        {
+            if (task.Status == TaskStatus.Pending &&
+                TimeZoneHelper.Ymd(task.EffectiveIso, tz) is string effYmd &&
+                string.CompareOrdinal(effYmd, TodayYmd) < 0)
+            {
+                return FruitKind.Lemon;
+            }
+            return task.List?.Kind.ToFruit();
+        }
+
+        private static string CompletedRowHideKey(TaskItem task)
+            => $"done:{task.RealTaskId}:{task.CompletionLogId ?? 0}:{task.CompletedAt ?? ""}";
+
+        private HashSet<string> LoadFoldedDoneKeys(string dayYmd, LocalTaskRepository repo)
+        {
+            var raw = repo.GetMeta($"folded_done_{dayYmd}");
+            if (string.IsNullOrEmpty(raw)) return new HashSet<string>();
+            try
+            {
+                var arr = JsonSerializer.Deserialize<List<string>>(raw);
+                return arr != null ? new HashSet<string>(arr) : new HashSet<string>();
+            }
+            catch
+            {
+                return new HashSet<string>();
+            }
+        }
+
+        private static void SaveFoldedDoneKeys(ISet<string> keys, string dayYmd, LocalTaskRepository repo)
+        {
+            if (keys.Count == 0)
+                repo.SetMeta($"folded_done_{dayYmd}", null);
+            else
+                repo.SetMeta($"folded_done_{dayYmd}", JsonSerializer.Serialize(keys.OrderBy(x => x).ToList()));
+        }
+
+        public void ReloadAllFromActiveRepo()
+        {
+            var tz = ActiveTimeZone;
+            var curParts = TimeZoneHelper.GetWallParts(DateTimeOffset.UtcNow, tz);
+            if (TodayYmd != curParts.Ymd)
+            {
+                bool wasViewingOldToday = SelectedDayYmd == TodayYmd;
+                TodayYmd = curParts.Ymd;
+                if (wasViewingOldToday) SelectedDayYmd = curParts.Ymd;
+            }
+            Almanac = SolarAlmanac.Compute(SelectedDayYmd);
+
+            var repo = ActiveRepo;
+            Lists = repo.FetchLists(TodayYmd, tz);
+            Tags = repo.FetchTags();
+            TodayTasks = repo.FetchTodayTasks(TodayYmd, tz);
+            SelectedDayTasks = repo.FetchTasksForDay(SelectedDayYmd, TodayYmd, tz);
+
+            var subMap = new Dictionary<int, List<TaskItem>>();
+            foreach (var task in SelectedDayTasks)
+            {
+                if (!task.IsSyntheticCompletionRow && (task.Subtasks.Total > 0 || ExpandedSubtaskParentIds.Contains(task.Id)))
+                {
+                    subMap[task.Id] = repo.FetchSubtasks(task.Id);
+                }
+            }
+            SubtasksByParent = subMap;
+
+            var (days, sumMap) = repo.BuildMonthSummaries(ViewingYear, ViewingMonth, TodayYmd, tz);
+            MonthGridDays = days;
+            MonthSummaries = sumMap;
+
+            var pendingOnDay = SelectedDayTasks.Where(t => t.Status == TaskStatus.Pending).ToList();
+            SelectedDayTotalPendingCount = pendingOnDay.Count;
+            var countsMap = new Dictionary<FruitKind, int>();
+            var previewsMap = new Dictionary<FruitKind, List<TaskItem>>();
+            foreach (var fk in FruitKindExtensions.All)
+            {
+                var matched = pendingOnDay.Where(t => EffectiveBasketFruit(t, tz) == fk).ToList();
+                countsMap[fk] = matched.Count;
+                previewsMap[fk] = matched.Take(3).ToList();
+            }
+            SelectedDayPendingByFruit = countsMap;
+            PreviewTasksByFruit = previewsMap;
+
+            var foldedKeys = LoadFoldedDoneKeys(SelectedDayYmd, repo);
+            _foldedDoneKeysForSelectedDay = foldedKeys;
+            FoldedCompletedCountForSelectedDay = SelectedDayTasks.Count(t =>
+                t.Status == TaskStatus.Done && foldedKeys.Contains(CompletedRowHideKey(t)));
+
+            PendingOutboxCount = repo.LoadOutbox(includePermanentErrors: false).Count;
+            var permFailed = repo.LoadPermanentErrorOutbox();
+            FailedOutboxCount = permFailed.Count;
+            FailedOutboxFirstError = permFailed.FirstOrDefault()?.LastError;
+
+            if (StorageMode == StorageMode.Standalone)
+                LastSyncText = "单机本地 · 实时保存";
+
+            NotifyAll();
+        }
+
+        public List<TaskItem> FilteredTasksForDisplay
+        {
+            get
+            {
+                var tz = ActiveTimeZone;
+                return SelectedDayTasks.Where(task =>
+                {
+                    if (task.Status == TaskStatus.Done &&
+                        !IsShowingFoldedCompleted &&
+                        _foldedDoneKeysForSelectedDay.Contains(CompletedRowHideKey(task)))
+                    {
+                        return false;
+                    }
+                    if (ActiveFilter.IsAll) return true;
+                    if (ActiveFilter.Fruit is FruitKind fk)
+                        return EffectiveBasketFruit(task, tz) == fk;
+                    if (ActiveFilter.CustomListId is int lid)
+                        return task.ListId == lid;
+                    return true;
+                }).ToList();
+            }
+        }
+
+        public List<TaskItem> PreviewTasks(FruitKind fruit, int limit = 3)
+            => PreviewTasksByFruit.TryGetValue(fruit, out var list) ? list.Take(limit).ToList() : new List<TaskItem>();
+
+        public string TrayStatusTitle
+        {
+            get
+            {
+                if (IsFocusLocked)
+                {
+                    int mm = FocusRemainingSeconds / 60;
+                    int ss = FocusRemainingSeconds % 60;
+                    return $"专注封签 {mm:D2}:{ss:D2}";
+                }
+                int done = TodayTasks.Count(t => t.Status == TaskStatus.Done && !ArrivingKeys.Contains($"t-{t.RealTaskId}"));
+                return $"今日果签 {done}/{TodayTasks.Count}";
+            }
+        }
+
+        // MARK: - 日历导航
+
+        public void SelectDay(string ymd)
+        {
+            SelectedDayYmd = ymd;
+            IsShowingFoldedCompleted = false;
+            if (TimeZoneHelper.ParseYmd(ymd) is var (y, m, _))
+            {
+                ViewingYear = y;
+                ViewingMonth = m;
+            }
+            ReloadAllFromActiveRepo();
+        }
+
+        public void JumpToToday()
+        {
+            var p = TimeZoneHelper.GetWallParts(DateTimeOffset.UtcNow, ActiveTimeZone);
+            ViewingYear = p.Year;
+            ViewingMonth = p.Month;
+            SelectedDayYmd = p.Ymd;
+            IsShowingFoldedCompleted = false;
+            ReloadAllFromActiveRepo();
+        }
+
+        public void ShiftMonth(int delta)
+        {
+            int total = Math.Max(2000 * 12, ViewingYear * 12 + (ViewingMonth - 1) + delta);
+            ViewingYear = total / 12;
+            ViewingMonth = (total % 12) + 1;
+            ReloadAllFromActiveRepo();
+        }
+
+        public List<string> CurrentWeekDays
+        {
+            get
+            {
+                if (TimeZoneHelper.DaysFromYmd(SelectedDayYmd) is not int curDays)
+                    return new List<string>();
+                int dow0Sun = TimeZoneHelper.Weekday0Sun(curDays);
+                int monday = curDays - ((dow0Sun + 6) % 7);
+                return Enumerable.Range(0, 7).Select(i => TimeZoneHelper.YmdFromDays(monday + i)).ToList();
+            }
+        }
+
+        // MARK: - 任务增删改与底部橡皮擦无损收纳
+
+        public TaskItem? QuickAdd(string rawInput, FruitKind? defaultFruit = null)
+        {
+            var trimmed = rawInput.Trim();
+            if (string.IsNullOrEmpty(trimmed)) return null;
+
+            var tz = ActiveTimeZone;
+            var parsed = QuickCaptureParser.Parse(trimmed, Lists, Tags, tz);
+
+            int? chosenListId = parsed.ListId;
+            if (!chosenListId.HasValue && defaultFruit.HasValue)
+                chosenListId = Lists.FirstOrDefault(l => l.Kind.ToFruit() == defaultFruit.Value)?.Id;
+            if (!chosenListId.HasValue)
+            {
+                if (ActiveFilter.Fruit is FruitKind fk && fk != FruitKind.Lemon)
+                    chosenListId = Lists.FirstOrDefault(l => l.Kind.ToFruit() == fk)?.Id;
+                else if (ActiveFilter.CustomListId is int lid)
+                    chosenListId = lid;
+            }
+
+            var planIso = parsed.PlanIso;
+            if (parsed.Bucket != TaskBucket.Someday &&
+                planIso == null &&
+                parsed.DueIso == null &&
+                SelectedDayYmd != TodayYmd &&
+                TimeZoneHelper.ParseYmd(SelectedDayYmd) is var (y, m, d))
+            {
+                planIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(y, m, d, 9, 0, 0, tz));
+            }
+
+            var effectiveBucket = (parsed.Recur != null || parsed.DueIso != null || planIso != null)
+                ? TaskBucket.Active
+                : parsed.Bucket;
+
+            return CreateTask(new TaskDraft
+            {
+                Title = parsed.Title,
+                ListId = chosenListId,
+                DueAt = parsed.DueIso,
+                PlanAt = planIso,
+                Priority = parsed.Priority,
+                DurationMin = parsed.DurationMin,
+                Bucket = effectiveBucket,
+                Recur = parsed.Recur,
+                TagIds = parsed.MatchedTagIds.Count > 0 ? parsed.MatchedTagIds : null,
+                TagNames = parsed.NewTagNames.Count > 0 ? parsed.NewTagNames : null
+            });
+        }
+
+        public TaskItem? CreateTask(TaskDraft draft)
+        {
+            var tz = ActiveTimeZone;
+            var repo = ActiveRepo;
+            bool isOnline = StorageMode == StorageMode.Online && AuthSession != null;
+            var tempId = isOnline ? $"tmp_{Guid.NewGuid():D}".ToLowerInvariant() : null;
+
+            TaskItem created;
+            try
+            {
+                created = repo.CreateTask(draft, tz, useNegativeTempId: isOnline, clientTempId: tempId);
+            }
+            catch
+            {
+                return null;
+            }
+
+            if (isOnline && tempId != null)
+            {
+                var safeBucket = (created.Recur != null || created.DueAt != null || created.PlanAt != null)
+                    ? "active"
+                    : (draft.Bucket ?? TaskBucket.Active).ToString().ToLowerInvariant();
+                var payload = new JsonObject
+                {
+                    ["title"] = draft.Title,
+                    ["priority"] = draft.Priority,
+                    ["bucket"] = safeBucket
+                };
+                if (!string.IsNullOrEmpty(draft.Notes)) payload["notes"] = draft.Notes;
+                if (draft.ListId is int lid && lid > 0) payload["list_id"] = lid;
+                if (draft.ParentId is int pid)
+                {
+                    if (pid > 0) payload["parent_id"] = pid;
+                    else if (repo.FetchTaskById(pid)?.ClientTempId is string pTemp) payload["parent_id"] = pTemp;
+                }
+                if (created.DueAt != null) payload["due_at"] = created.DueAt;
+                if (created.PlanAt != null) payload["plan_at"] = created.PlanAt;
+                if (created.ReminderAt != null) payload["reminder_at"] = created.ReminderAt;
+                if (created.DurationMin.HasValue) payload["duration_min"] = created.DurationMin.Value;
+                if (created.Recur != null)
+                {
+                    var rc = created.Recur.Clone();
+                    rc.Anchor = null;
+                    payload["recur"] = JsonSerializer.SerializeToNode(rc);
+                }
+                if (draft.TagIds != null)
+                {
+                    var posIds = draft.TagIds.Where(x => x > 0).ToList();
+                    if (posIds.Count > 0)
+                    {
+                        var arr = new JsonArray();
+                        foreach (int x in posIds) arr.Add(x);
+                        payload["tag_ids"] = arr;
+                    }
+                }
+                if (draft.TagNames != null && draft.TagNames.Count > 0)
+                {
+                    var arr = new JsonArray();
+                    foreach (var s in draft.TagNames) arr.Add(s);
+                    payload["tag_names"] = arr;
+                }
+
+                repo.EnqueueMutation(new MutationItem { Op = MutationOp.TaskCreate, TempId = tempId, Payload = payload });
+                _ = TriggerSyncNowAsync();
+            }
+
+            ReloadAllFromActiveRepo();
+            return created;
+        }
+
+        public void ToggleComplete(TaskItem task)
+        {
+            if (task.VirtualOccurrence) return;
+
+            if (task.Status == TaskStatus.Done)
+            {
+                UndoComplete(
+                    task.RealTaskId,
+                    task.IsSyntheticCompletionRow ? task.DueAt : null,
+                    task.CompletionLogId);
+                return;
+            }
+
+            var repo = ActiveRepo;
+            var outcome = repo.CompleteTask(task.RealTaskId, ActiveTimeZone);
+            if (outcome == null) return;
+
+            var key = $"t-{task.RealTaskId}";
+            ActiveFlight = new FlyingFruitEvent(Guid.NewGuid().ToString("N"), key, task.FruitKind, task.List?.Color);
+
+            PushUndoTicket(new UndoTicket
+            {
+                Message = $"已点亮「{task.Title}」",
+                ActionType = UndoActionType.Completed,
+                TaskId = task.RealTaskId,
+                PrevDueAt = outcome.PreviousDueAt,
+                CompletionRowId = outcome.CompletionRowId
+            });
+
+            if (StorageMode == StorageMode.Online && AuthSession != null)
+            {
+                var payload = new JsonObject();
+                if (task.Recur != null && outcome.PreviousDueAt != null)
+                    payload["occurrence"] = outcome.PreviousDueAt;
+
+                repo.EnqueueMutation(new MutationItem
+                {
+                    Op = MutationOp.TaskComplete,
+                    TargetId = GetTargetRef(task),
+                    Payload = payload
+                });
+                _ = TriggerSyncNowAsync();
+            }
+
+            ReloadAllFromActiveRepo();
+
+            if (TodayTasks.Count > 0 && TodayTasks.All(t => t.Status == TaskStatus.Done))
+            {
+                CelebrationSealVisible = true;
+                NotifyAll();
+                _ = ClearCelebrationLaterAsync();
+            }
+        }
+
+        private async Task ClearCelebrationLaterAsync()
+        {
+            await Task.Delay(2200);
+            CelebrationSealVisible = false;
+            ActiveFlight = null;
+            NotifyAll();
+        }
+
+        public void ClearActiveFlight()
+        {
+            ActiveFlight = null;
+            NotifyAll();
+        }
+
+        public void UpdateTask(
+            TaskItem task,
+            string? title = null,
+            string? notes = null,
+            bool updateListId = false,
+            int? listId = null,
+            int? priority = null,
+            bool updatePlanAt = false,
+            string? planAt = null,
+            bool updateDueAt = false,
+            string? dueAt = null)
+        {
+            if (task.IsSyntheticCompletionRow) return;
+            var repo = ActiveRepo;
+            var updated = repo.UpdateTask(task.RealTaskId, new LocalTaskRepository.TaskPatch
+            {
+                Title = title,
+                Notes = notes,
+                UpdateListId = updateListId,
+                ListId = listId,
+                Priority = priority,
+                UpdatePlanAt = updatePlanAt,
+                PlanAt = planAt,
+                UpdateDueAt = updateDueAt,
+                DueAt = dueAt
+            });
+            if (updated == null) return;
+
+            if (StorageMode == StorageMode.Online && AuthSession != null)
+            {
+                var payload = new JsonObject();
+                if (title != null) payload["title"] = title;
+                if (updateListId) payload["list_id"] = listId.HasValue ? listId.Value : null;
+                if (priority.HasValue) payload["priority"] = priority.Value;
+                if (updateDueAt) payload["due_at"] = dueAt;
+                if (updatePlanAt) payload["plan_at"] = planAt;
+
+                if (payload.Count > 0)
+                {
+                    repo.EnqueueMutation(new MutationItem
+                    {
+                        Op = MutationOp.TaskUpdate,
+                        TargetId = GetTargetRef(updated),
+                        Payload = payload
+                    });
+                }
+                if (notes != null)
+                {
+                    RecordPendingOnlineNotesPatch(updated, notes, repo);
+                }
+                if (payload.Count > 0 || notes != null)
+                    _ = TriggerSyncNowAsync();
+            }
+            ReloadAllFromActiveRepo();
+        }
+
+        public void RescheduleTask(TaskItem task, int dayOffsetFromToday)
+        {
+            if (task.IsSyntheticCompletionRow) return;
+            var tz = ActiveTimeZone;
+            var targetYmd = TimeZoneHelper.ShiftYmd(TodayYmd, dayOffsetFromToday);
+            if (TimeZoneHelper.ParseYmd(targetYmd) is not var (y, m, d)) return;
+
+            int hh = 9, mm = 0;
+            if (TimeZoneHelper.ParseIso(task.EffectiveIso, tz) is DateTimeOffset curDt)
+            {
+                var wp = TimeZoneHelper.GetWallParts(curDt, tz);
+                hh = wp.Hour;
+                mm = wp.Minute;
+            }
+            var nextIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(y, m, d, hh, mm, 0, tz));
+            if (task.DueAt != null)
+                UpdateTask(task, updateDueAt: true, dueAt: nextIso);
+            else
+                UpdateTask(task, updatePlanAt: true, planAt: nextIso);
+        }
+
+        public void DeleteTaskWithEraser(TaskItem task)
+        {
+            if (task.IsSyntheticCompletionRow)
+            {
+                UndoComplete(task.RealTaskId, task.DueAt, task.CompletionLogId);
+                return;
+            }
+
+            var repo = ActiveRepo;
+            var target = GetTargetRef(task);
+            var stamp = repo.SoftDeleteTask(task.RealTaskId);
+
+            PushUndoTicket(new UndoTicket
+            {
+                Message = $"已抹去「{task.Title}」",
+                ActionType = UndoActionType.SoftDeleted,
+                SoftDeletedIds = new List<int> { task.RealTaskId },
+                DeletedStamp = stamp,
+                OnlineTargets = new List<TargetRef> { target }
+            });
+
+            if (StorageMode == StorageMode.Online && AuthSession != null)
+            {
+                repo.EnqueueMutation(new MutationItem { Op = MutationOp.TaskDelete, TargetId = target });
+                _ = TriggerSyncNowAsync();
+            }
+            ReloadAllFromActiveRepo();
+        }
+
+        /// <summary>
+        /// 展卷态底部汇总橡皮擦：无损收纳折叠本页已完成项（不删库、不发远端删除，完整保留顶部竹签与月历 ✓N 统计）。
+        /// </summary>
+        public void SweepCompletedTodayWithEraser()
+        {
+            var repo = ActiveRepo;
+            var prevKeys = LoadFoldedDoneKeys(SelectedDayYmd, repo);
+            var visibleDone = SelectedDayTasks.Where(t =>
+                t.Status == TaskStatus.Done && !prevKeys.Contains(CompletedRowHideKey(t))).ToList();
+            if (visibleDone.Count == 0) return;
+
+            var updatedKeys = new HashSet<string>(prevKeys);
+            foreach (var item in visibleDone)
+                updatedKeys.Add(CompletedRowHideKey(item));
+
+            SaveFoldedDoneKeys(updatedKeys, SelectedDayYmd, repo);
+            IsShowingFoldedCompleted = false;
+
+            PushUndoTicket(new UndoTicket
+            {
+                Message = $"已收纳 {visibleDone.Count} 项已完成（统计保留）",
+                ActionType = UndoActionType.FoldedCompleted,
+                FoldedDayYmd = SelectedDayYmd,
+                PreviousFoldedKeys = prevKeys
+            });
+
+            ReloadAllFromActiveRepo();
+        }
+
+        public void ToggleShowFoldedCompleted()
+        {
+            IsShowingFoldedCompleted = !IsShowingFoldedCompleted;
+            NotifyAll();
+        }
+
+        public void RestoreFoldedCompletedForSelectedDay()
+        {
+            SaveFoldedDoneKeys(new HashSet<string>(), SelectedDayYmd, ActiveRepo);
+            IsShowingFoldedCompleted = false;
+            ReloadAllFromActiveRepo();
+        }
+
+        public void PerformUndo(UndoTicket ticket)
+        {
+            UndoStack.RemoveAll(t => t.Id == ticket.Id);
+            var repo = ActiveRepo;
+
+            switch (ticket.ActionType)
+            {
+                case UndoActionType.Completed:
+                    UndoComplete(ticket.TaskId, ticket.PrevDueAt, ticket.CompletionRowId);
+                    break;
+
+                case UndoActionType.SoftDeleted:
+                    foreach (int tid in ticket.SoftDeletedIds)
+                        repo.RestoreSoftDeletedTask(tid, ticket.DeletedStamp);
+                    ReloadAllFromActiveRepo();
+
+                    if (StorageMode == StorageMode.Online && AuthSession is AuthSession session)
+                    {
+                        var serverIdsToRestore = new List<int>();
+                        for (int i = 0; i < ticket.SoftDeletedIds.Count; i++)
+                        {
+                            int tid = ticket.SoftDeletedIds[i];
+                            var target = i < ticket.OnlineTargets.Count ? ticket.OnlineTargets[i] : TargetRef.FromId(tid);
+                            bool cancelledLocal = repo.CancelQueuedDeleteIfPresent(target);
+                            if (!cancelledLocal && tid > 0)
+                                serverIdsToRestore.Add(tid);
+                        }
+                        if (serverIdsToRestore.Count > 0)
+                        {
+                            _ = Task.Run(async () =>
+                            {
+                                foreach (int sid in serverIdsToRestore)
+                                {
+                                    try { await ApiClient.RestoreTaskAsync(session, sid); } catch { }
+                                }
+                                await TriggerSyncNowAsync();
+                            });
+                        }
+                    }
+                    break;
+
+                case UndoActionType.FoldedCompleted:
+                    SaveFoldedDoneKeys(ticket.PreviousFoldedKeys, ticket.FoldedDayYmd, repo);
+                    IsShowingFoldedCompleted = false;
+                    ReloadAllFromActiveRepo();
+                    break;
+            }
+        }
+
+        public void DismissUndo(string ticketId)
+        {
+            UndoStack.RemoveAll(t => t.Id == ticketId);
+            NotifyAll();
+        }
+
+        private void UndoComplete(int taskId, string? restoreDueAt, int? completionRowId)
+        {
+            var repo = ActiveRepo;
+            var existing = repo.FetchTaskById(taskId);
+            repo.UncompleteTask(taskId, restoreDueAt, completionRowId, ActiveTimeZone);
+
+            if (StorageMode == StorageMode.Online && AuthSession != null)
+            {
+                var payload = new JsonObject();
+                TargetRef target;
+                if (existing != null)
+                {
+                    target = GetTargetRef(existing);
+                    if (existing.Recur == null && existing.CompletedAt != null)
+                        payload["completed_at"] = existing.CompletedAt;
+                }
+                else
+                {
+                    target = TargetRef.FromId(taskId);
+                }
+                repo.EnqueueMutation(new MutationItem { Op = MutationOp.TaskUncomplete, TargetId = target, Payload = payload });
+                _ = TriggerSyncNowAsync();
+            }
+            ReloadAllFromActiveRepo();
+        }
+
+        private void PushUndoTicket(UndoTicket ticket)
+        {
+            UndoStack.Insert(0, ticket);
+            while (UndoStack.Count > 3)
+                UndoStack.RemoveAt(UndoStack.Count - 1);
+        }
+
+        private static TargetRef GetTargetRef(TaskItem task)
+        {
+            int rid = task.RealTaskId;
+            return rid > 0 ? TargetRef.FromId(rid) : TargetRef.FromTemp(task.ClientTempId ?? $"tmp_{Math.Abs(rid)}");
+        }
+
+        private void RemapPromotedTaskIds(IReadOnlyDictionary<int, int> negToServer)
+        {
+            if (negToServer.Count == 0) return;
+            foreach (var t in UndoStack)
+            {
+                if (negToServer.TryGetValue(t.TaskId, out int mappedTid)) t.TaskId = mappedTid;
+                t.SoftDeletedIds = t.SoftDeletedIds.Select(id => negToServer.TryGetValue(id, out int m) ? m : id).ToList();
+            }
+            var nextExpanded = ExpandedSubtaskParentIds.Select(id => negToServer.TryGetValue(id, out int m) ? m : id).ToList();
+            ExpandedSubtaskParentIds.Clear();
+            foreach (int id in nextExpanded) ExpandedSubtaskParentIds.Add(id);
+
+            if (FocusBoundTaskId.HasValue && negToServer.TryGetValue(FocusBoundTaskId.Value, out int fMapped))
+                FocusBoundTaskId = fMapped;
+        }
+
+        // MARK: - 番茄专注倒计时推进
+
+        public void ToggleFocusZipper(bool locked, string? taskTitle = null, int? taskId = null)
+        {
+            IsFocusLocked = locked;
+            if (locked)
+            {
+                if (!string.IsNullOrEmpty(taskTitle)) FocusBoundTaskTitle = taskTitle;
+                if (taskId.HasValue) FocusBoundTaskId = taskId;
+                FocusRemainingSeconds = Math.Max(60, FocusDurationMinutes * 60);
+            }
+            NotifyAll();
+        }
+
+        public void StepFocusSecond()
+        {
+            if (!IsFocusLocked) return;
+            if (FocusRemainingSeconds > 1)
+            {
+                FocusRemainingSeconds--;
+                NotifyAll();
+            }
+            else
+            {
+                FocusRemainingSeconds = 0;
+                IsFocusLocked = false;
+                var completedDay = TimeZoneHelper.TodayKey(ActiveTimeZone);
+                int durMin = Math.Clamp(FocusDurationMinutes, 1, 240);
+
+                if (StorageMode == StorageMode.Online && AuthSession != null)
+                {
+                    var payload = new JsonObject
+                    {
+                        ["duration_min"] = durMin,
+                        ["completed_on"] = completedDay
+                    };
+                    if (!string.IsNullOrEmpty(FocusBoundTaskTitle)) payload["task_title"] = FocusBoundTaskTitle;
+                    if (FocusBoundTaskId is int tid && tid > 0) payload["task_id"] = tid;
+                    ActiveRepo.EnqueueMutation(new MutationItem { Op = MutationOp.FocusCreate, Payload = payload });
+                    _ = TriggerSyncNowAsync();
+                }
+
+                CelebrationSealVisible = true;
+                ReloadAllFromActiveRepo();
+                _ = ClearCelebrationLaterAsync();
+            }
+        }
+
+        // MARK: - 单机自定义目录与双向兼容备份
+
+        public void SwitchStorageMode(StorageMode nextMode)
+        {
+            if (nextMode == StorageMode.Online && AuthSession == null) return;
+            ResetTransientUiState();
+            StorageMode = nextMode;
+            SavePreferences();
+            ReloadAllFromActiveRepo();
+            if (nextMode == StorageMode.Online)
+                _ = TriggerSyncNowAsync();
+        }
+
+        public bool StandaloneDatabaseExists(string folderPath)
+        {
+            var targetDb = Path.GetFullPath(Path.Combine(folderPath, "guoqian_local.sqlite"));
+            if (string.Equals(targetDb, Path.GetFullPath(StandaloneDbPath), StringComparison.OrdinalIgnoreCase))
+                return false;
+            var info = new FileInfo(targetDb);
+            return info.Exists && info.Length > 0;
+        }
+
+        public void ChangeStandaloneDirectory(string newFolderPath, bool copyCurrentData, bool backupExistingFirst = true)
+        {
+            Directory.CreateDirectory(newFolderPath);
+            var targetDbFile = Path.GetFullPath(Path.Combine(newFolderPath, "guoqian_local.sqlite"));
+
+            if (!string.Equals(targetDbFile, Path.GetFullPath(StandaloneDbPath), StringComparison.OrdinalIgnoreCase))
+            {
+                if (copyCurrentData)
+                {
+                    if (backupExistingFirst && File.Exists(targetDbFile))
+                    {
+                        var bakPath = Path.Combine(newFolderPath, $"guoqian_local.bak-{DateTime.Now:yyyyMMdd-HHmmss}.sqlite");
+                        try
+                        {
+                            using var oldRepo = new LocalTaskRepository(targetDbFile, seedStarterDataIfEmpty: false);
+                            oldRepo.AtomicCopyDatabase(bakPath);
+                        }
+                        catch
+                        {
+                            File.Copy(targetDbFile, bakPath, overwrite: true);
+                        }
+                    }
+
+                    _standaloneRepo.AtomicCopyDatabase(targetDbFile);
+                    var old = _standaloneRepo;
+                    _standaloneRepo = new LocalTaskRepository(targetDbFile, seedStarterDataIfEmpty: false);
+                    old.Dispose();
+                }
+                else
+                {
+                    var old = _standaloneRepo;
+                    _standaloneRepo = new LocalTaskRepository(targetDbFile, seedStarterDataIfEmpty: true);
+                    old.Dispose();
+                }
+            }
+
+            StandaloneDbPath = targetDbFile;
+            _prefs.CustomStandaloneDir = newFolderPath;
+            SavePreferences();
+            if (SyncErrorBanner?.Contains("原自定义数据目录") == true)
+                SyncErrorBanner = null;
+            ReloadAllFromActiveRepo();
+        }
+
+        public void ExportStandaloneJson(string filePath)
+        {
+            var snap = ActiveRepo.ExportSnapshot(ActiveTimeZone.Id);
+            var json = JsonSerializer.Serialize(snap, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(filePath, json);
+        }
+
+        public (int TaskCount, int CompletionCount) ImportStandaloneJson(string filePath)
+        {
+            var raw = File.ReadAllText(filePath);
+            var counts = _standaloneRepo.ImportFlexibleJsonData(raw);
+            ReloadAllFromActiveRepo();
+            return counts;
+        }
+
+        // MARK: - 联机登录 / Outbox 永久错误恢复 / 增量同步 / 合并上云
+
+        public async Task RetryFailedOutboxInInboxAsync()
+        {
+            if (_onlineRepo == null) return;
+            _onlineRepo.RetryPermanentErrorsInInbox();
+            SyncErrorBanner = null;
+            ReloadAllFromActiveRepo();
+            await TriggerSyncNowAsync();
+        }
+
+        public void DiscardFailedOutbox()
+        {
+            _onlineRepo?.DiscardPermanentErrorOutbox();
+            SyncErrorBanner = null;
+            ReloadAllFromActiveRepo();
+        }
+
+        public async Task ConnectOnlineAccountAsync(
+            string rawOrigin,
+            bool allowPrivateHttp,
+            string username,
+            string password,
+            bool isRegister)
+        {
+            var cleanOrigin = GuoQianApiClient.NormalizeOrigin(rawOrigin, allowPrivateHttp);
+            var authResp = isRegister
+                ? await ApiClient.RegisterAsync(cleanOrigin, username, password)
+                : await ApiClient.LoginAsync(cleanOrigin, username, password);
+
+            var newSession = new AuthSession
+            {
+                Origin = cleanOrigin,
+                Token = authResp.Token,
+                User = authResp.User,
+                AllowPrivateHttp = allowPrivateHttp
+            };
+            CredentialVault.SaveSession(newSession, _appSupportRoot);
+
+            ResetTransientUiState();
+            AuthSession = newSession;
+            _onlineRepo?.Dispose();
+            _onlineRepo = OpenOnlineCacheRepo(_appSupportRoot, newSession);
+            StorageMode = StorageMode.Online;
+            _lastKnownRemoteTaskRev = null;
+            SyncErrorBanner = null;
+            SavePreferences();
+
+            ReloadAllFromActiveRepo();
+            await TriggerSyncNowAsync(forceBaselineIfEmpty: true);
+        }
+
+        public void LogoutOnlineAccount()
+        {
+            CredentialVault.DeleteSession(_appSupportRoot);
+            ResetTransientUiState();
+            AuthSession = null;
+            _onlineRepo?.Dispose();
+            _onlineRepo = null;
+            _lastKnownRemoteTaskRev = null;
+            SyncErrorBanner = null;
+            StorageMode = StorageMode.Standalone;
+            SavePreferences();
+            ReloadAllFromActiveRepo();
+        }
+
+        public void ResetTransientUiState()
+        {
+            UndoStack.Clear();
+            ArrivingKeys.Clear();
+            ActiveFlight = null;
+            CelebrationSealVisible = false;
+            ExpandedSubtaskParentIds.Clear();
+            IsShowingFoldedCompleted = false;
+            ActiveFilter = BasketFilter.All;
+            IsFocusLocked = false;
+            FocusBoundTaskTitle = null;
+            FocusBoundTaskId = null;
+        }
+
+        public async Task<CloudMergeService.MergeReport> MergeLocalDataToCloudAsync()
+        {
+            if (AuthSession == null)
+                throw new GuoQianApiClient.ApiException("请先登录果签联机账号", 401);
+
+            IsSyncing = true;
+            NotifyAll();
+            try
+            {
+                var report = await CloudMergeService.MergeStandaloneIntoCloudAsync(_standaloneRepo, ApiClient, AuthSession);
+                IsSyncing = false;
+                await TriggerSyncNowAsync(forceBaselineIfEmpty: true);
+                return report;
+            }
+            finally
+            {
+                IsSyncing = false;
+                NotifyAll();
+            }
+        }
+
+        public async Task TriggerSyncNowAsync(bool forceBaselineIfEmpty = false)
+        {
+            if (StorageMode != StorageMode.Online || AuthSession is not AuthSession session || _onlineRepo is not LocalTaskRepository repo)
+                return;
+            if (IsSyncing) return;
+
+            IsSyncing = true;
+            NotifyAll();
+            var usedToken = session.Token;
+            try
+            {
+                await DrainOutboxAsync(session, repo);
+
+                var state = await ApiClient.FetchWorkspaceStateAsync(session);
+                if (state.User.Timezone != AuthSession?.User.Timezone)
+                {
+                    session.User = state.User;
+                    AuthSession = session;
+                    CredentialVault.SaveSession(session, _appSupportRoot);
+                }
+
+                int? savedEpoch = int.TryParse(repo.GetMeta("sync_epoch"), out var ep) ? ep : null;
+                int? savedSeq = int.TryParse(repo.GetMeta("sync_seq"), out var sq) ? sq : null;
+                int? curEpoch = savedEpoch;
+                int? curSeq = savedSeq;
+                bool baselineTruncated = false;
+
+                for (int page = 0; page < 5; page++)
+                {
+                    var pull = await ApiClient.SyncPullAsync(session, curEpoch, curSeq);
+                    curEpoch = pull.Epoch;
+                    curSeq = pull.NextSeq;
+                    repo.SetMeta("sync_epoch", pull.Epoch.ToString());
+                    repo.SetMeta("sync_seq", pull.NextSeq.ToString());
+
+                    if (pull.FullReset || (forceBaselineIfEmpty && !savedSeq.HasValue))
+                    {
+                        var baseline = await ApiClient.FetchBaselineAsync(session);
+                        baselineTruncated = baseline.Truncated;
+                        repo.ReplaceRemoteBaseline(baseline.Lists, baseline.Tags, baseline.Tasks, baseline.TodayRecurringCompletions);
+                        ReapplyUnsentNotesPatchesLocally(repo);
+                        break;
+                    }
+                    else
+                    {
+                        repo.ApplyIncrementalDelta(pull);
+                        ReapplyUnsentNotesPatchesLocally(repo);
+                        if (!pull.HasMore) break;
+                    }
+                }
+
+                if (state.Revisions.TryGetValue("tasks", out int rev))
+                    _lastKnownRemoteTaskRev = rev;
+
+                LastSyncText = baselineTruncated
+                    ? $"已同步 {DateTime.Now:HH:mm:ss}（待办超 500 条截断）"
+                    : $"已同步 {DateTime.Now:HH:mm:ss}";
+
+                var permErrors = repo.LoadPermanentErrorOutbox();
+                SyncErrorBanner = permErrors.Count > 0
+                    ? $"有 {permErrors.Count} 项离线变更被拒绝：{permErrors[0].LastError ?? "校验未通过"}（可在设置页处理）"
+                    : null;
+            }
+            catch (GuoQianApiClient.ApiException apiErr)
+            {
+                if (apiErr.IsSessionExpired && AuthSession?.Token == usedToken)
+                {
+                    LogoutOnlineAccount();
+                    SyncErrorBanner = "登录会话已过期，请重新登录";
+                }
+                else
+                {
+                    SyncErrorBanner = apiErr.Message;
+                    int pending = repo.LoadOutbox(includePermanentErrors: false).Count;
+                    LastSyncText = $"离线缓存运行中（待发 {pending} 项）";
+                }
+            }
+            catch (Exception ex)
+            {
+                SyncErrorBanner = ex.Message;
+                LastSyncText = "离线缓存运行中";
+            }
+            finally
+            {
+                IsSyncing = false;
+                ReloadAllFromActiveRepo();
+            }
+        }
+
+        public async Task PollBackgroundSyncTickAsync()
+        {
+            if (StorageMode != StorageMode.Online || AuthSession is not AuthSession session) return;
+            if (PendingOutboxCount > 0)
+            {
+                await TriggerSyncNowAsync();
+                return;
+            }
+            try
+            {
+                var state = await ApiClient.FetchWorkspaceStateAsync(session);
+                state.Revisions.TryGetValue("tasks", out int remoteRev);
+                if (remoteRev != _lastKnownRemoteTaskRev || state.Today != TodayYmd)
+                {
+                    await TriggerSyncNowAsync();
+                }
+            }
+            catch { }
+        }
+
+        private async Task DrainOutboxAsync(AuthSession session, LocalTaskRepository repo)
+        {
+            var rows = repo.LoadOutbox(includePermanentErrors: false);
+            var crossIdMap = new Dictionary<string, int>();
+
+            for (int idx = 0; idx < rows.Count; idx += 50)
+            {
+                var batchItems = rows.Skip(idx).Take(50).Select(r => r.Item.Rewritten(crossIdMap)).ToList();
+                var byMutId = batchItems.ToDictionary(m => m.MutationId, m => m);
+                var resp = await ApiClient.SyncPushAsync(session, batchItems);
+                foreach (var (k, v) in resp.IdMap)
+                    crossIdMap[k] = v;
+
+                var succeeded = new HashSet<string>();
+                var failures = new Dictionary<string, (int Status, string Message)>();
+                foreach (var res in resp.Results)
+                {
+                    byMutId.TryGetValue(res.MutationId, out var origItem);
+                    if (res.Ok || (origItem?.Op == MutationOp.TaskDelete && res.Status == 404))
+                        succeeded.Add(res.MutationId);
+                    else
+                        failures[res.MutationId] = (res.Status, res.Error ?? $"同步失败（HTTP {res.Status}）");
+                }
+
+                var negToServer = repo.CompleteOutboxPush(succeeded, resp.IdMap, failures);
+                RemapPromotedTaskIds(negToServer);
+            }
+
+            await FlushPendingOnlineNotesPatchesAsync(session, repo, crossIdMap);
+        }
+
+        private static Dictionary<string, string> LoadPendingNotesPatches(LocalTaskRepository repo)
+        {
+            var raw = repo.GetMeta("pending_notes_patches");
+            if (string.IsNullOrEmpty(raw)) return new Dictionary<string, string>();
+            try { return JsonSerializer.Deserialize<Dictionary<string, string>>(raw) ?? new Dictionary<string, string>(); }
+            catch { return new Dictionary<string, string>(); }
+        }
+
+        private static void SavePendingNotesPatches(Dictionary<string, string> dict, LocalTaskRepository repo)
+        {
+            repo.SetMeta("pending_notes_patches", dict.Count == 0 ? null : JsonSerializer.Serialize(dict));
+        }
+
+        private static void RecordPendingOnlineNotesPatch(TaskItem task, string notes, LocalTaskRepository repo)
+        {
+            var dict = LoadPendingNotesPatches(repo);
+            string key = task.RealTaskId > 0
+                ? $"id:{task.RealTaskId}"
+                : (!string.IsNullOrEmpty(task.ClientTempId) ? $"temp:{task.ClientTempId}" : $"id:{task.RealTaskId}");
+            dict[key] = notes;
+            SavePendingNotesPatches(dict, repo);
+        }
+
+        private async Task FlushPendingOnlineNotesPatchesAsync(AuthSession session, LocalTaskRepository repo, IReadOnlyDictionary<string, int> idMap)
+        {
+            var dict = LoadPendingNotesPatches(repo);
+            if (dict.Count == 0) return;
+
+            var remaining = new Dictionary<string, string>();
+            foreach (var (key, notesText) in dict)
+            {
+                int? sid = null;
+                if (key.StartsWith("id:", StringComparison.Ordinal) && int.TryParse(key.AsSpan(3), out int parsedId) && parsedId > 0)
+                    sid = parsedId;
+                else if (key.StartsWith("temp:", StringComparison.Ordinal) && idMap.TryGetValue(key.Substring(5), out int mappedId))
+                    sid = mappedId;
+
+                if (sid.HasValue)
+                {
+                    try
+                    {
+                        await ApiClient.PatchTaskNotesAsync(session, sid.Value, notesText);
+                    }
+                    catch (GuoQianApiClient.ApiException ex) when (ex.Status == 404)
+                    {
+                        // 远端任务已删，丢弃过期备注补丁
+                    }
+                    catch
+                    {
+                        remaining[$"id:{sid.Value}"] = notesText;
+                        SavePendingNotesPatches(remaining, repo);
+                        throw;
+                    }
+                }
+                else
+                {
+                    remaining[key] = notesText;
+                }
+            }
+            SavePendingNotesPatches(remaining, repo);
+        }
+
+        private static void ReapplyUnsentNotesPatchesLocally(LocalTaskRepository repo)
+        {
+            var dict = LoadPendingNotesPatches(repo);
+            foreach (var (key, notesText) in dict)
+            {
+                if (key.StartsWith("id:", StringComparison.Ordinal) && int.TryParse(key.AsSpan(3), out int idVal))
+                {
+                    repo.UpdateTask(idVal, new LocalTaskRepository.TaskPatch { Notes = notesText });
+                }
+            }
+        }
+
+        private void NotifyAll([CallerMemberName] string? prop = null)
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
+            StateChanged?.Invoke();
+        }
+    }
+}

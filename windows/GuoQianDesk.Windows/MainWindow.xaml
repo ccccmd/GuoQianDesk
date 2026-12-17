@@ -1,0 +1,16 @@
+<Window x:Class="GuoQianDesk.Windows.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="果签桌面端 GuoQianDesk"
+        Width="392"
+        Height="388"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Topmost="True">
+    <Grid x:Name="WindowOuterHost" Background="Transparent">
+        <Grid x:Name="CardMountContainer" Margin="12" />
+    </Grid>
+</Window>
