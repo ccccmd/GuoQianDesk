@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 using GuoQianDesk.Core.Models;
 using GuoQianDesk.Core.Store;
 using Drawing = System.Drawing;
