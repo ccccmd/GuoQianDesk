@@ -348,6 +348,7 @@ namespace GuoQianDesk.Core.Models
         public string? DueAt { get; set; }
         public string? PlanAt { get; set; }
         public string? ReminderAt { get; set; }
+        public int? RemindOffsetMin { get; set; }
         public int Priority { get; set; }
         public int? DurationMin { get; set; }
         public TaskBucket? Bucket { get; set; }
@@ -565,12 +566,290 @@ namespace GuoQianDesk.Core.Models
 
     public sealed class StandaloneBackupSnapshot
     {
-        [JsonPropertyName("version")] public int Version { get; set; } = 1;
+        [JsonPropertyName("version")] public int Version { get; set; } = 3;
         [JsonPropertyName("exported_at")] public string ExportedAt { get; set; } = "";
         [JsonPropertyName("timezone")] public string Timezone { get; set; } = "Asia/Shanghai";
         [JsonPropertyName("lists")] public List<TaskList> Lists { get; set; } = new List<TaskList>();
         [JsonPropertyName("tags")] public List<TaskTag> Tags { get; set; } = new List<TaskTag>();
         [JsonPropertyName("tasks")] public List<TaskItem> Tasks { get; set; } = new List<TaskItem>();
         [JsonPropertyName("completions")] public List<CompletionLogItem> Completions { get; set; } = new List<CompletionLogItem>();
+        [JsonPropertyName("countdowns")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<CountdownItem>? Countdowns { get; set; }
+        [JsonPropertyName("calendar_subscriptions")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<CalendarSubscription>? CalendarSubscriptions { get; set; }
+        [JsonPropertyName("daily_reviews")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<DailyReviewRecord>? DailyReviews { get; set; }
+    }
+
+    // MARK: - v2.2.0 「灵犀理签」倒数日、科学四象限、外部日历 ICS 订阅、AI 拟签与夕拾复盘模型
+
+    public enum CountdownRecurrence
+    {
+        None,
+        Yearly
+    }
+
+    public sealed class CountdownItem
+    {
+        [JsonPropertyName("id")] public int Id { get; set; }
+        [JsonPropertyName("title")] public string Title { get; set; } = "";
+        [JsonPropertyName("target_ymd")] public string TargetYmd { get; set; } = "";
+        [JsonPropertyName("recurrence")] public string RecurrenceWire { get; set; } = "none";
+        [JsonPropertyName("fruit_kind")] public string FruitKindWire { get; set; } = "tanghulu";
+        [JsonPropertyName("is_pinned")] public bool IsPinned { get; set; } = true;
+        [JsonPropertyName("notes")] public string Notes { get; set; } = "";
+        [JsonPropertyName("sort_order")] public int SortOrder { get; set; }
+        [JsonPropertyName("deleted_at")] public string? DeletedAt { get; set; }
+        [JsonPropertyName("updated_at")] public string UpdatedAt { get; set; } = "";
+
+        [JsonIgnore]
+        public CountdownRecurrence Recurrence
+        {
+            get => string.Equals(RecurrenceWire, "yearly", StringComparison.OrdinalIgnoreCase)
+                ? CountdownRecurrence.Yearly
+                : CountdownRecurrence.None;
+            set => RecurrenceWire = value == CountdownRecurrence.Yearly ? "yearly" : "none";
+        }
+
+        [JsonIgnore]
+        public FruitKind FruitKind
+        {
+            get => FruitKindExtensions.ParseWire(FruitKindWire) ?? FruitKind.Tanghulu;
+            set => FruitKindWire = value.ToWireValue();
+        }
+
+        public string ResolvedTargetYmd(string todayYmd)
+        {
+            if (Recurrence != CountdownRecurrence.Yearly ||
+                TimeZoneHelper.ParseYmd(TargetYmd) is not var (_, tm, td) ||
+                TimeZoneHelper.ParseYmd(todayYmd) is not var (cy, _, _))
+            {
+                return TargetYmd;
+            }
+            int clampedThisYear = Math.Min(td, TimeZoneHelper.DaysInMonth(cy, tm));
+            string candidate = $"{cy:D4}-{tm:D2}-{clampedThisYear:D2}";
+            if (string.CompareOrdinal(candidate, todayYmd) >= 0)
+                return candidate;
+
+            int nextYear = cy + 1;
+            int clampedNextYear = Math.Min(td, TimeZoneHelper.DaysInMonth(nextYear, tm));
+            return $"{nextYear:D4}-{tm:D2}-{clampedNextYear:D2}";
+        }
+
+        public int DaysDelta(string todayYmd)
+        {
+            string resolved = ResolvedTargetYmd(todayYmd);
+            return TimeZoneHelper.DiffDays(todayYmd, resolved);
+        }
+
+        public string BadgeSummary(string todayYmd)
+        {
+            int delta = DaysDelta(todayYmd);
+            if (delta > 0) return $"距 {Title} · {delta} 天";
+            if (delta == 0) return $"{Title} · 就在今天";
+            return $"{Title} · 已 {-delta} 天";
+        }
+    }
+
+    public sealed class CalendarSubscription
+    {
+        [JsonPropertyName("id")] public int Id { get; set; }
+        [JsonPropertyName("remote_id")] public int? RemoteId { get; set; }
+        [JsonPropertyName("url")] public string Url { get; set; } = "";
+        [JsonPropertyName("name")] public string Name { get; set; } = "";
+        [JsonPropertyName("color")] public string Color { get; set; } = "#C8362B";
+        [JsonPropertyName("raw_ics_cache")] public string? RawIcsCache { get; set; }
+        [JsonPropertyName("last_fetched_at")] public string? LastFetchedAt { get; set; }
+        [JsonPropertyName("last_error")] public string? LastError { get; set; }
+        [JsonPropertyName("created_at")] public string CreatedAt { get; set; } = "";
+    }
+
+    public sealed class SubscribedCalendarEvent
+    {
+        [JsonPropertyName("id")] public string Id { get; set; } = "";
+        [JsonPropertyName("sub_id")] public int SubId { get; set; }
+        [JsonPropertyName("name")] public string SourceName { get; set; } = "";
+        [JsonPropertyName("color")] public string Color { get; set; } = "#C8362B";
+        [JsonPropertyName("summary")] public string Summary { get; set; } = "";
+        [JsonPropertyName("start")] public string StartIso { get; set; } = "";
+        [JsonPropertyName("end")] public string EndIso { get; set; } = "";
+        [JsonPropertyName("allDay")] public bool AllDay { get; set; }
+    }
+
+    public sealed class DailyReviewRecord
+    {
+        [JsonPropertyName("day_ymd")] public string DayYmd { get; set; } = "";
+        [JsonPropertyName("reflection_text")] public string ReflectionText { get; set; } = "";
+        [JsonPropertyName("completed_count")] public int CompletedCount { get; set; }
+        [JsonPropertyName("focus_minutes")] public int FocusMinutes { get; set; }
+        [JsonPropertyName("deferred_count")] public int DeferredCount { get; set; }
+        [JsonPropertyName("updated_at")] public string UpdatedAt { get; set; } = "";
+    }
+
+    public enum EisenhowerQuadrant
+    {
+        UrgentImportant,
+        NotUrgentImportant,
+        UrgentNotImportant,
+        Routine
+    }
+
+    public static class EisenhowerQuadrantExtensions
+    {
+        public static readonly EisenhowerQuadrant[] All =
+        {
+            EisenhowerQuadrant.UrgentImportant,
+            EisenhowerQuadrant.NotUrgentImportant,
+            EisenhowerQuadrant.UrgentNotImportant,
+            EisenhowerQuadrant.Routine
+        };
+
+        public static string Title(this EisenhowerQuadrant q) => q switch
+        {
+            EisenhowerQuadrant.UrgentImportant => "要务急办",
+            EisenhowerQuadrant.NotUrgentImportant => "笃行蓄力",
+            EisenhowerQuadrant.UrgentNotImportant => "速决杂务",
+            _ => "从容日常"
+        };
+
+        public static string Subtitle(this EisenhowerQuadrant q) => q switch
+        {
+            EisenhowerQuadrant.UrgentImportant => "重要且紧急",
+            EisenhowerQuadrant.NotUrgentImportant => "重要不紧急",
+            EisenhowerQuadrant.UrgentNotImportant => "紧急不重要",
+            _ => "不重要不紧急"
+        };
+
+        public static FruitKind RepresentativeFruit(this EisenhowerQuadrant q) => q switch
+        {
+            EisenhowerQuadrant.UrgentImportant => FruitKind.Tanghulu,
+            EisenhowerQuadrant.NotUrgentImportant => FruitKind.Tennis,
+            EisenhowerQuadrant.UrgentNotImportant => FruitKind.Lemon,
+            _ => FruitKind.Bread
+        };
+
+        public static EisenhowerQuadrant Classify(TaskItem task, string todayYmd, TimeZoneInfo tz)
+        {
+            bool isImportant = task.Priority >= 1 || task.FruitKind == FruitKind.Tanghulu;
+            string? effYmd = TimeZoneHelper.Ymd(task.EffectiveIso, tz);
+            string? dueYmd = TimeZoneHelper.Ymd(task.DueAt, tz);
+            bool isOverdue = effYmd != null && string.CompareOrdinal(effYmd, todayYmd) < 0;
+            bool hasHardDeadlineToday = task.Recur == null && dueYmd != null && string.CompareOrdinal(dueYmd, todayYmd) <= 0;
+            bool isUrgent = task.Priority >= 2 || isOverdue || hasHardDeadlineToday;
+            if (isUrgent && isImportant) return EisenhowerQuadrant.UrgentImportant;
+            if (!isUrgent && isImportant) return EisenhowerQuadrant.NotUrgentImportant;
+            if (isUrgent) return EisenhowerQuadrant.UrgentNotImportant;
+            return EisenhowerQuadrant.Routine;
+        }
+    }
+
+    public enum AiProtocolKind
+    {
+        OpenAi,
+        Anthropic
+    }
+
+    public enum AiProviderPreset
+    {
+        DeepSeek,
+        Qwen,
+        Moonshot,
+        OpenAi,
+        LocalOllama,
+        Anthropic,
+        Custom
+    }
+
+    public static class AiProviderPresetExtensions
+    {
+        public static readonly AiProviderPreset[] All =
+        {
+            AiProviderPreset.DeepSeek,
+            AiProviderPreset.Qwen,
+            AiProviderPreset.Moonshot,
+            AiProviderPreset.OpenAi,
+            AiProviderPreset.LocalOllama,
+            AiProviderPreset.Anthropic,
+            AiProviderPreset.Custom
+        };
+
+        public static string Label(this AiProviderPreset p) => p switch
+        {
+            AiProviderPreset.DeepSeek => "DeepSeek",
+            AiProviderPreset.Qwen => "通义千问",
+            AiProviderPreset.Moonshot => "Kimi Moonshot",
+            AiProviderPreset.OpenAi => "OpenAI",
+            AiProviderPreset.LocalOllama => "本地 Ollama",
+            AiProviderPreset.Anthropic => "Claude (Anthropic)",
+            _ => "自定义网关"
+        };
+
+        public static AiProtocolKind DefaultProtocol(this AiProviderPreset p)
+            => p == AiProviderPreset.Anthropic ? AiProtocolKind.Anthropic : AiProtocolKind.OpenAi;
+
+        public static string DefaultBaseUrl(this AiProviderPreset p) => p switch
+        {
+            AiProviderPreset.DeepSeek => "https://api.deepseek.com/v1",
+            AiProviderPreset.Qwen => "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            AiProviderPreset.Moonshot => "https://api.moonshot.cn/v1",
+            AiProviderPreset.OpenAi => "https://api.openai.com/v1",
+            AiProviderPreset.LocalOllama => "http://127.0.0.1:11434/v1",
+            AiProviderPreset.Anthropic => "https://api.anthropic.com",
+            _ => "https://api.openai.com/v1"
+        };
+
+        public static string DefaultModel(this AiProviderPreset p) => p switch
+        {
+            AiProviderPreset.DeepSeek => "deepseek-chat",
+            AiProviderPreset.Qwen => "qwen-plus",
+            AiProviderPreset.Moonshot => "moonshot-v1-8k",
+            AiProviderPreset.OpenAi => "gpt-4o-mini",
+            AiProviderPreset.LocalOllama => "qwen2.5:7b",
+            AiProviderPreset.Anthropic => "claude-3-5-haiku-latest",
+            _ => "gpt-4o-mini"
+        };
+    }
+
+    public sealed class AiProviderConfig
+    {
+        public bool Enabled { get; set; }
+        public AiProviderPreset Preset { get; set; } = AiProviderPreset.DeepSeek;
+        public AiProtocolKind ProtocolKind { get; set; } = AiProtocolKind.OpenAi;
+        public string BaseUrl { get; set; } = "https://api.deepseek.com/v1";
+        public string Model { get; set; } = "deepseek-chat";
+        public double? Temperature { get; set; } = 0.2;
+    }
+
+    public sealed class ProposedTaskDraft
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public bool Selected { get; set; } = true;
+        public string Title { get; set; } = "";
+        public FruitKind? FruitKind { get; set; }
+        public int? ListId { get; set; }
+        public string? PlanIso { get; set; }
+        public string? DueIso { get; set; }
+        public string? ReminderIso { get; set; }
+        public int? RemindOffsetMin { get; set; }
+        public int? DurationMin { get; set; }
+        public int Priority { get; set; }
+        public List<string> TagNames { get; set; } = new List<string>();
+        public List<string> Subtasks { get; set; } = new List<string>();
+    }
+
+    public sealed class DecomposeStepItem
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public bool Selected { get; set; } = true;
+        public string Title { get; set; } = "";
+        public int? DurationMin { get; set; }
+    }
+
+    public sealed class DailyPlanSlot
+    {
+        public string Id { get; set; } = Guid.NewGuid().ToString("N");
+        public bool Selected { get; set; } = true;
+        public int? TaskId { get; set; }
+        public string Title { get; set; } = "";
+        public string StartHm { get; set; } = "";
+        public string EndHm { get; set; } = "";
+        public string Reason { get; set; } = "";
     }
 }

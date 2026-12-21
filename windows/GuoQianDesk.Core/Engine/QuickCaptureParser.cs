@@ -13,7 +13,7 @@ namespace GuoQianDesk.Core.Engine
     /// </summary>
     public static class QuickCaptureParser
     {
-        public enum ChipKind { Date, Deadline, Recur, List, Tag, Priority, Duration, Bucket }
+        public enum ChipKind { Date, Deadline, Recur, List, Tag, Priority, Duration, Bucket, Reminder }
 
         public sealed record CaptureChip(ChipKind Kind, string Text, FruitKind? FruitKind = null);
 
@@ -28,6 +28,9 @@ namespace GuoQianDesk.Core.Engine
             public List<string> NewTagNames { get; set; } = new();
             public string? PlanIso { get; set; }
             public string? DueIso { get; set; }
+            public string? ReminderIso { get; set; }
+            public int? RemindOffsetMin { get; set; }
+            public string? ExplicitDateYmd { get; set; }
             public RecurRule? Recur { get; set; }
             public int Priority { get; set; }
             public int? DurationMin { get; set; }
@@ -45,7 +48,8 @@ namespace GuoQianDesk.Core.Engine
             IReadOnlyList<TaskList> lists,
             IReadOnlyList<TaskTag> tags,
             TimeZoneInfo tz,
-            DateTimeOffset? now = null)
+            DateTimeOffset? now = null,
+            string? contextDayYmd = null)
         {
             var instantNow = now ?? DateTimeOffset.UtcNow;
             string work = $" {raw} ";
@@ -461,8 +465,9 @@ namespace GuoQianDesk.Core.Engine
                     targetMinute = mi;
                     if (targetYmd == null)
                     {
-                        targetYmd = todayYmd;
-                        dateChipLabel = "今天";
+                        var fallbackYmd = contextDayYmd ?? todayYmd;
+                        targetYmd = fallbackYmd;
+                        dateChipLabel = fallbackYmd == todayYmd ? "今天" : fallbackYmd.Substring(5);
                     }
                     return " ";
                 });
@@ -478,8 +483,9 @@ namespace GuoQianDesk.Core.Engine
                         targetMinute = 0;
                         if (targetYmd == null)
                         {
-                            targetYmd = todayYmd;
-                            dateChipLabel = p.Kw;
+                            var fallbackYmd = contextDayYmd ?? todayYmd;
+                            targetYmd = fallbackYmd;
+                            dateChipLabel = fallbackYmd == todayYmd ? p.Kw : $"{fallbackYmd.Substring(5)} {p.Kw}";
                         }
                         work = work.Replace(p.Kw, " ");
                         break;
@@ -487,7 +493,63 @@ namespace GuoQianDesk.Core.Engine
                 }
             }
 
-            // 9. 预计时长（严格放在钟点解析之后）
+            string? explicitDateYmd = targetYmd;
+
+            // 8b. 自然语言准点/提前预警提醒解析（严格置于预计时长之前，防 `"提前15分钟提醒"` 被误吞为耗时）
+            DateTimeOffset? relativeReminderDate = null;
+            int? advanceRemindOffsetMin = null;
+            bool punctualRemindRequested = false;
+
+            work = Regex.Replace(
+                work,
+                @"(?:(?<!\d)(\d+(?:\.\d+)?)\s*(小时|h|hr|分钟|分|min|m)|(半)\s*小时)\s*(?:后|之后|以后)\s*提醒(?:我|一下)?",
+                m =>
+                {
+                    int mins;
+                    if (m.Groups[3].Value == "半")
+                        mins = 30;
+                    else if (double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var val))
+                    {
+                        var u = m.Groups[2].Value.ToLowerInvariant();
+                        mins = u is "小时" or "h" or "hr" ? (int)Math.Round(val * 60.0) : (int)Math.Round(val);
+                    }
+                    else return m.Value;
+
+                    if (mins is < 1 or > 1440) return m.Value;
+                    relativeReminderDate = instantNow.AddMinutes(mins);
+                    return " ";
+                });
+
+            work = Regex.Replace(
+                work,
+                @"提前\s*(?:(\d+(?:\.\d+)?)\s*(小时|h|hr|分钟|分|min|m)|(半)\s*小时)\s*提醒(?:我|一下)?",
+                m =>
+                {
+                    int mins;
+                    if (m.Groups[3].Value == "半")
+                        mins = 30;
+                    else if (double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var val))
+                    {
+                        var u = m.Groups[2].Value.ToLowerInvariant();
+                        mins = u is "小时" or "h" or "hr" ? (int)Math.Round(val * 60.0) : (int)Math.Round(val);
+                    }
+                    else return m.Value;
+
+                    if (mins is < 0 or > 1440) return m.Value;
+                    advanceRemindOffsetMin = mins;
+                    return " ";
+                });
+
+            work = Regex.Replace(
+                work,
+                @"(?:准点|准时|到点|按时)\s*提醒(?:我|一下)?|提醒我(?:一下)?",
+                _ =>
+                {
+                    punctualRemindRequested = true;
+                    return " ";
+                });
+
+            // 9. 预计时长（严格放在钟点与提醒解析之后）
             int? durationMin = null;
             work = Regex.Replace(work, @"(?:^|\s)(?<!\d)(\d+(?:\.\d+)?)\s*(小时|h|hr|分钟|min|m)(?=\s|$)", m =>
             {
@@ -538,11 +600,26 @@ namespace GuoQianDesk.Core.Engine
 
             string? planIso = null;
             string? dueIso = null;
-            if (targetYmd != null && TimeZoneHelper.ParseYmd(targetYmd) is var (yy, mm, dd))
+            string? reminderIso = null;
+            int? remindOffsetMin = null;
+            DateTimeOffset? anchorDateForReminder = null;
+
+            if (relativeReminderDate.HasValue && targetYmd == null)
+            {
+                var relIso = TimeZoneHelper.FormatIso(relativeReminderDate.Value);
+                planIso = relIso;
+                reminderIso = relIso;
+                remindOffsetMin = 0;
+                var wp = TimeZoneHelper.GetWallParts(relativeReminderDate.Value, tz);
+                chips.Insert(0, new CaptureChip(ChipKind.Date, $"今天 {wp.Hour:D2}:{wp.Minute:D2}"));
+                chips.Add(new CaptureChip(ChipKind.Reminder, $"铃 {wp.Hour:D2}:{wp.Minute:D2}"));
+            }
+            else if (targetYmd != null && TimeZoneHelper.ParseYmd(targetYmd) is var (yy, mm, dd))
             {
                 int hh = targetHour ?? 9;
                 int mi = targetMinute ?? 0;
                 var dt = TimeZoneHelper.Instant(yy, mm, dd, hh, mi, 0, tz);
+                anchorDateForReminder = dt;
                 var iso = TimeZoneHelper.FormatIso(dt);
                 var timeSuffix = targetHour.HasValue ? $" {hh:D2}:{mi:D2}" : "";
                 var chipText = (isDeadline ? "截止 " : "") + (dateChipLabel ?? targetYmd) + timeSuffix;
@@ -561,6 +638,32 @@ namespace GuoQianDesk.Core.Engine
                 }
             }
 
+            if (reminderIso == null)
+            {
+                if (relativeReminderDate.HasValue)
+                {
+                    reminderIso = TimeZoneHelper.FormatIso(relativeReminderDate.Value);
+                    remindOffsetMin = 0;
+                    var wp = TimeZoneHelper.GetWallParts(relativeReminderDate.Value, tz);
+                    chips.Add(new CaptureChip(ChipKind.Reminder, $"铃 {wp.Hour:D2}:{wp.Minute:D2}"));
+                }
+                else if (advanceRemindOffsetMin.HasValue && anchorDateForReminder.HasValue)
+                {
+                    var rDt = anchorDateForReminder.Value.AddMinutes(-advanceRemindOffsetMin.Value);
+                    reminderIso = TimeZoneHelper.FormatIso(rDt);
+                    remindOffsetMin = advanceRemindOffsetMin.Value;
+                    var wp = TimeZoneHelper.GetWallParts(rDt, tz);
+                    chips.Add(new CaptureChip(ChipKind.Reminder, $"铃 {wp.Hour:D2}:{wp.Minute:D2}"));
+                }
+                else if (punctualRemindRequested && anchorDateForReminder.HasValue)
+                {
+                    reminderIso = TimeZoneHelper.FormatIso(anchorDateForReminder.Value);
+                    remindOffsetMin = 0;
+                    var wp = TimeZoneHelper.GetWallParts(anchorDateForReminder.Value, tz);
+                    chips.Add(new CaptureChip(ChipKind.Reminder, $"铃 {wp.Hour:D2}:{wp.Minute:D2}"));
+                }
+            }
+
             var cleanedTitle = Regex.Replace(work, @"(?<=[\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])", "");
             cleanedTitle = Regex.Replace(cleanedTitle, @"\s+", " ").Trim();
 
@@ -575,6 +678,9 @@ namespace GuoQianDesk.Core.Engine
                 NewTagNames = newTagNames,
                 PlanIso = planIso,
                 DueIso = dueIso,
+                ReminderIso = reminderIso,
+                RemindOffsetMin = remindOffsetMin,
+                ExplicitDateYmd = explicitDateYmd,
                 Recur = recur,
                 Priority = priority,
                 DurationMin = durationMin,

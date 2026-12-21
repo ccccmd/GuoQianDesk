@@ -19,6 +19,7 @@ public enum QuickCaptureParser {
             case priority
             case duration
             case bucket
+            case reminder
         }
 
         public let id: String
@@ -44,6 +45,9 @@ public enum QuickCaptureParser {
         public var newTagNames: [String]
         public var planISO: String?
         public var dueISO: String?
+        public var reminderISO: String?
+        public var remindOffsetMin: Int?
+        public var explicitDateYMD: String?
         public var recur: RecurRule?
         public var priority: Int
         public var durationMin: Int?
@@ -60,7 +64,8 @@ public enum QuickCaptureParser {
         lists: [TaskList],
         tags: [TaskTag],
         in tz: TimeZone,
-        now: Date = Date()
+        now: Date = Date(),
+        contextDayYMD: String? = nil
     ) -> ParsedCapture {
         var work = " \(raw) "
         var chips: [CaptureChip] = []
@@ -414,8 +419,9 @@ public enum QuickCaptureParser {
             targetHour = hr
             targetMinute = mi
             if targetYMD == nil {
-                targetYMD = todayYMD
-                dateChipLabel = "今天"
+                let fallbackYMD = contextDayYMD ?? todayYMD
+                targetYMD = fallbackYMD
+                dateChipLabel = (fallbackYMD == todayYMD) ? "今天" : String(fallbackYMD.suffix(5))
             }
             return " "
         }
@@ -428,8 +434,9 @@ public enum QuickCaptureParser {
                     targetHour = hr
                     targetMinute = 0
                     if targetYMD == nil {
-                        targetYMD = todayYMD
-                        dateChipLabel = kw
+                        let fallbackYMD = contextDayYMD ?? todayYMD
+                        targetYMD = fallbackYMD
+                        dateChipLabel = (fallbackYMD == todayYMD) ? kw : "\(fallbackYMD.suffix(5)) \(kw)"
                     }
                     work = work.replacingOccurrences(of: kw, with: " ")
                     break
@@ -437,7 +444,67 @@ public enum QuickCaptureParser {
             }
         }
 
-        // 9. 预计时长（严格放在钟点解析之后，防误吞 `"9点 30分"`）
+        let explicitDateYMD: String? = {
+            if let ymd = targetYMD {
+                // 若存在明确日期或虽仅有钟点但锚定出了具体日，可供后续分句继承
+                return ymd
+            }
+            return nil
+        }()
+
+        // 8b. 自然语言准点/提前预警提醒解析（严格放在预计时长之前，避免 `"提前15分钟提醒"` 的 15分钟被误吞为耗时）
+        var relativeReminderDate: Date?
+        var advanceRemindOffsetMin: Int?
+        var punctualRemindRequested = false
+
+        // (i) 相对当前时刻提醒：如 `"15分钟后提醒我喝水"` / `"半小时后提醒拔电源"` / `"1小时后提醒开会"`
+        work = replaceRegex(
+            in: work,
+            pattern: #"(?:(?<!\d)(\d+(?:\.\d+)?)\s*(小时|h|hr|分钟|分|min|m)|(半)\s*小时)\s*(?:后|之后|以后)\s*提醒(?:我|一下)?"#
+        ) { groups in
+            let mins: Int
+            if groups[3] == "半" {
+                mins = 30
+            } else if let val = Double(groups[1]) {
+                let u = groups[2].lowercased()
+                mins = (u == "小时" || u == "h" || u == "hr") ? Int((val * 60).rounded()) : Int(val.rounded())
+            } else {
+                return groups[0]
+            }
+            guard (1...1440).contains(mins) else { return groups[0] }
+            relativeReminderDate = now.addingTimeInterval(Double(mins * 60))
+            return " "
+        }
+
+        // (ii) 提前 N 分钟/小时预警：如 `"提前15分钟提醒"` / `"提前半小时提醒"` / `"提前1小时提醒"`
+        work = replaceRegex(
+            in: work,
+            pattern: #"提前\s*(?:(\d+(?:\.\d+)?)\s*(小时|h|hr|分钟|分|min|m)|(半)\s*小时)\s*提醒(?:我|一下)?"#
+        ) { groups in
+            let mins: Int
+            if groups[3] == "半" {
+                mins = 30
+            } else if let val = Double(groups[1]) {
+                let u = groups[2].lowercased()
+                mins = (u == "小时" || u == "h" || u == "hr") ? Int((val * 60).rounded()) : Int(val.rounded())
+            } else {
+                return groups[0]
+            }
+            guard (0...1440).contains(mins) else { return groups[0] }
+            advanceRemindOffsetMin = mins
+            return " "
+        }
+
+        // (iii) 准点提醒词：如 `"准点提醒"` / `"准时提醒"` / `"到点提醒"` / `"提醒我"`
+        work = replaceRegex(
+            in: work,
+            pattern: #"(?:准点|准时|到点|按时)\s*提醒(?:我|一下)?|提醒我(?:一下)?"#
+        ) { _ in
+            punctualRemindRequested = true
+            return " "
+        }
+
+        // 9. 预计时长（严格放在钟点与提醒解析之后，防误吞 `"9点 30分"` 与 `"提前15分钟提醒"`）
         var durationMin: Int?
         work = replaceRegex(in: work, pattern: #"(?:^|\s)(?<!\d)(\d+(?:\.\d+)?)\s*(小时|h|hr|分钟|min|m)(?=\s|$)"#) { groups in
             if let val = Double(groups[1]) {
@@ -483,10 +550,23 @@ public enum QuickCaptureParser {
 
         var planISO: String?
         var dueISO: String?
-        if let ymdStr = targetYMD, let (y, m, d) = TimeZoneHelper.parseYMD(ymdStr) {
+        var reminderISO: String?
+        var remindOffsetMin: Int?
+        var anchorDateForReminder: Date?
+
+        if let relDt = relativeReminderDate, targetYMD == nil {
+            let relISO = TimeZoneHelper.formatISO(relDt)
+            planISO = relISO
+            reminderISO = relISO
+            remindOffsetMin = 0
+            let wp = TimeZoneHelper.wallParts(of: relDt, in: tz)
+            chips.insert(CaptureChip(kind: .date, text: String(format: "今天 %02d:%02d", wp.hour, wp.minute)), at: 0)
+            chips.append(CaptureChip(kind: .reminder, text: String(format: "铃 %02d:%02d", wp.hour, wp.minute)))
+        } else if let ymdStr = targetYMD, let (y, m, d) = TimeZoneHelper.parseYMD(ymdStr) {
             let hh = targetHour ?? 9
             let mm = targetMinute ?? 0
             let dt = TimeZoneHelper.instant(year: y, month: m, day: d, hour: hh, minute: mm, second: 0, in: tz)
+            anchorDateForReminder = dt
             let iso = TimeZoneHelper.formatISO(dt)
             let timeSuffix = targetHour != nil ? String(format: " %02d:%02d", hh, mm) : ""
             let chipText = (isDeadline ? "截止 " : "") + (dateChipLabel ?? ymdStr) + timeSuffix
@@ -501,6 +581,26 @@ public enum QuickCaptureParser {
             } else {
                 planISO = iso
                 chips.insert(CaptureChip(kind: .date, text: chipText), at: 0)
+            }
+        }
+
+        if reminderISO == nil {
+            if let relDt = relativeReminderDate {
+                reminderISO = TimeZoneHelper.formatISO(relDt)
+                remindOffsetMin = 0
+                let wp = TimeZoneHelper.wallParts(of: relDt, in: tz)
+                chips.append(CaptureChip(kind: .reminder, text: String(format: "铃 %02d:%02d", wp.hour, wp.minute)))
+            } else if let offset = advanceRemindOffsetMin, let anchor = anchorDateForReminder {
+                let rDt = anchor.addingTimeInterval(Double(-offset * 60))
+                reminderISO = TimeZoneHelper.formatISO(rDt)
+                remindOffsetMin = offset
+                let wp = TimeZoneHelper.wallParts(of: rDt, in: tz)
+                chips.append(CaptureChip(kind: .reminder, text: String(format: "铃 %02d:%02d", wp.hour, wp.minute)))
+            } else if punctualRemindRequested, let anchor = anchorDateForReminder {
+                reminderISO = TimeZoneHelper.formatISO(anchor)
+                remindOffsetMin = 0
+                let wp = TimeZoneHelper.wallParts(of: anchor, in: tz)
+                chips.append(CaptureChip(kind: .reminder, text: String(format: "铃 %02d:%02d", wp.hour, wp.minute)))
             }
         }
 
@@ -519,6 +619,9 @@ public enum QuickCaptureParser {
             newTagNames: newTagNames,
             planISO: planISO,
             dueISO: dueISO,
+            reminderISO: reminderISO,
+            remindOffsetMin: remindOffsetMin,
+            explicitDateYMD: explicitDateYMD,
             recur: recur,
             priority: priority,
             durationMin: durationMin,

@@ -9,6 +9,7 @@ public struct QuickCaptureBarView: View {
     public let palette: OrchardPalette
     public var autoFocus: Bool = false
     public var onOpenPalette: (() -> Void)?
+    public var onOpenAiComposer: ((String) -> Void)?
     public let onSubmitText: (String) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -19,10 +20,10 @@ public struct QuickCaptureBarView: View {
     @FocusState private var isFocused: Bool
 
     private let inspirationPrompts = [
-        "一句话记签：明早9点组会 @糖葫芦 #科研 !!",
+        "一句话记签：明早9点组会 提前15分钟提醒 @糖葫芦 !!",
         "试着记：每天晨跑30分钟 @网球",
         "试着记：周五前提交实验终稿 45m @糖葫芦",
-        "试着记：买全麦吐司与咖啡豆 @面包"
+        "长段纪要/模糊目标？点右侧「灵犀」自动拆成多条 Todo"
     ]
 
     public init(
@@ -32,6 +33,7 @@ public struct QuickCaptureBarView: View {
         palette: OrchardPalette,
         autoFocus: Bool = false,
         onOpenPalette: (() -> Void)? = nil,
+        onOpenAiComposer: ((String) -> Void)? = nil,
         onSubmitText: @escaping (String) -> Void
     ) {
         self.lists = lists
@@ -40,7 +42,16 @@ public struct QuickCaptureBarView: View {
         self.palette = palette
         self.autoFocus = autoFocus
         self.onOpenPalette = onOpenPalette
+        self.onOpenAiComposer = onOpenAiComposer
         self.onSubmitText = onSubmitText
+    }
+
+    private var looksLikeMultiClauseParagraph: Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.contains("\n") || trimmed.contains("；") || trimmed.contains(";") {
+            return true
+        }
+        return trimmed.count >= 26 && (trimmed.contains("，") || trimmed.contains(",") || trimmed.contains("。"))
     }
 
     private var liveParsed: QuickCaptureParser.ParsedCapture? {
@@ -51,6 +62,30 @@ public struct QuickCaptureBarView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 5) {
+            // 粘贴长文本或多句描述时自动浮现「一键转入灵犀拆成多条果签」柔性提示
+            if looksLikeMultiClauseParagraph, let openAI = onOpenAiComposer {
+                Button {
+                    HapticsEngine.snap()
+                    let seed = text
+                    text = ""
+                    openAI(seed)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 10, weight: .bold))
+                        Text("检测到多段日程描述 · 点此用「灵犀拟签」自动拆成多条待办")
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(palette.brand)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(palette.brandSoft, in: Capsule())
+                    .overlay(Capsule().strokeBorder(palette.brand.opacity(0.35), lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
+            }
+
             // 实时水彩荧光笔分词预览胶囊带
             if let parsed = liveParsed, !parsed.chips.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -96,6 +131,28 @@ public struct QuickCaptureBarView: View {
                 }
 
                 if !text.isEmpty {
+                    if let openAI = onOpenAiComposer {
+                        Button {
+                            HapticsEngine.snap()
+                            let seed = text
+                            text = ""
+                            openAI(seed)
+                        } label: {
+                            HStack(spacing: 2) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                Text("拆签")
+                                    .font(.system(size: 9.5, weight: .bold))
+                            }
+                            .foregroundStyle(palette.brand)
+                            .padding(.horizontal, 5.5)
+                            .frame(height: 20)
+                            .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help("用「灵犀拟签」把这段描述拆解为多条待办与子任务串")
+                    }
+
                     Button(action: commitInput) {
                         Image(systemName: "arrow.turn.down.left")
                             .font(.system(size: 10.5, weight: .bold))
@@ -104,20 +161,42 @@ public struct QuickCaptureBarView: View {
                             .background(palette.brand, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                } else if let openPalette = onOpenPalette {
-                    Button {
-                        HapticsEngine.tick()
-                        openPalette()
-                    } label: {
-                        Text("⌘K")
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(palette.inkFaint)
+                } else {
+                    if let openAI = onOpenAiComposer {
+                        Button {
+                            HapticsEngine.tick()
+                            openAI("")
+                        } label: {
+                            HStack(spacing: 2.5) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 9, weight: .bold))
+                                Text("灵犀")
+                                    .font(.system(size: 9.5, weight: .bold))
+                            }
+                            .foregroundStyle(palette.brand)
                             .padding(.horizontal, 5.5)
                             .padding(.vertical, 2)
-                            .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                            .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help("打开「灵犀拟签台」：粘贴自然语言段落或目标自动生成多条 Todo")
                     }
-                    .buttonStyle(.plain)
-                    .help("唤出「寻签令」双栖搜签与命令面板（⌘K）")
+
+                    if let openPalette = onOpenPalette {
+                        Button {
+                            HapticsEngine.tick()
+                            openPalette()
+                        } label: {
+                            Text("⌘K")
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(palette.inkFaint)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 2)
+                                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help("唤出「寻签令」双栖搜签与命令面板（⌘K）")
+                    }
                 }
             }
             .padding(.horizontal, 9)
@@ -175,7 +254,7 @@ private struct HighlighterTokenChip: View {
             return palette.fruitCat(fk)
         }
         switch chip.kind {
-        case .priority, .deadline: return palette.brand
+        case .priority, .deadline, .reminder: return palette.brand
         case .recur: return palette.fruitCat(.tennis)
         case .date, .duration: return palette.fruitCat(.bread)
         case .tag, .list, .bucket: return palette.inkSoft
@@ -187,7 +266,7 @@ private struct HighlighterTokenChip: View {
             return palette.fruitTone(fk)
         }
         switch chip.kind {
-        case .priority, .deadline: return palette.brandSoft
+        case .priority, .deadline, .reminder: return palette.brandSoft
         case .recur: return palette.fruitTone(.tennis)
         case .date, .duration: return palette.fruitTone(.lemon)
         case .tag, .list, .bucket: return palette.trayBg

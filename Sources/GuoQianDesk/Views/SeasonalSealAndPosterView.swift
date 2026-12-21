@@ -305,7 +305,9 @@ public struct DaySummaryPosterSheetView: View {
     public let almanac: SolarAlmanac.AlmanacSnapshot?
     public let tasks: [TaskItem]
     public let unlockedSealCount: Int
+    public let reflectionText: String?
     public let palette: OrchardPalette
+    public var onOpenEveningReview: (() -> Void)?
     public let onClose: () -> Void
 
     @ViewState private var statusBanner: String? = nil
@@ -315,14 +317,18 @@ public struct DaySummaryPosterSheetView: View {
         almanac: SolarAlmanac.AlmanacSnapshot?,
         tasks: [TaskItem],
         unlockedSealCount: Int,
+        reflectionText: String? = nil,
         palette: OrchardPalette,
+        onOpenEveningReview: (() -> Void)? = nil,
         onClose: @escaping () -> Void
     ) {
         self.dayYMD = dayYMD
         self.almanac = almanac
         self.tasks = tasks
         self.unlockedSealCount = unlockedSealCount
+        self.reflectionText = reflectionText
         self.palette = palette
+        self.onOpenEveningReview = onOpenEveningReview
         self.onClose = onClose
     }
 
@@ -332,6 +338,7 @@ public struct DaySummaryPosterSheetView: View {
             almanac: almanac,
             tasks: tasks,
             unlockedSealCount: unlockedSealCount,
+            reflectionText: reflectionText,
             palette: palette
         )
     }
@@ -343,6 +350,25 @@ public struct DaySummaryPosterSheetView: View {
                     .font(.system(size: 13, weight: .bold, design: .serif))
                     .foregroundStyle(palette.ink)
                 Spacer()
+                if let openReview = onOpenEveningReview {
+                    Button {
+                        HapticsEngine.tick()
+                        onClose()
+                        openReview()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "moon.stars.fill")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Text("夕拾题跋")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(palette.brand)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(palette.brandSoft, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
                 Button {
                     onClose()
                 } label: {
@@ -458,7 +484,24 @@ public struct DaySummaryPosterCardContent: View {
     public let almanac: SolarAlmanac.AlmanacSnapshot?
     public let tasks: [TaskItem]
     public let unlockedSealCount: Int
+    public let reflectionText: String?
     public let palette: OrchardPalette
+
+    public init(
+        dayYMD: String,
+        almanac: SolarAlmanac.AlmanacSnapshot?,
+        tasks: [TaskItem],
+        unlockedSealCount: Int,
+        reflectionText: String? = nil,
+        palette: OrchardPalette
+    ) {
+        self.dayYMD = dayYMD
+        self.almanac = almanac
+        self.tasks = tasks
+        self.unlockedSealCount = unlockedSealCount
+        self.reflectionText = reflectionText
+        self.palette = palette
+    }
 
     private var doneTasks: [TaskItem] {
         tasks.filter { $0.status == .done }
@@ -568,6 +611,27 @@ public struct DaySummaryPosterCardContent: View {
                 RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
                     .strokeBorder(palette.line, lineWidth: 0.8)
             )
+
+            // 3b. 夕拾复盘三言题跋（若当日已写复盘手札，则钤印于日课海报下方）
+            if let note = reflectionText?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("夕拾手札")
+                        .font(.system(size: 9, weight: .bold, design: .serif))
+                        .foregroundStyle(palette.brand)
+                    Text(note)
+                        .font(.system(size: 10.5, weight: .regular, design: .serif))
+                        .foregroundStyle(palette.inkSoft)
+                        .lineLimit(3)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.brandSoft.opacity(0.45), in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                        .strokeBorder(palette.brand.opacity(0.30), lineWidth: 0.8)
+                )
+            }
 
             // 4. 落款与朱砂方印
             HStack(alignment: .bottom) {

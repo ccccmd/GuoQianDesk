@@ -13,6 +13,7 @@ public struct MonthCalendarFolioView: View {
     public let selectedDayYMD: String
     public let todayYMD: String
     public let summaries: [String: LocalTaskRepository.DaySummary]
+    public let icsEventsByDay: [String: [SubscribedCalendarEvent]]
     public let palette: OrchardPalette
     public var dragSession: StickerDragSession?
     public var onSwitchToTimeline: (() -> Void)?
@@ -35,6 +36,7 @@ public struct MonthCalendarFolioView: View {
         selectedDayYMD: String,
         todayYMD: String,
         summaries: [String: LocalTaskRepository.DaySummary],
+        icsEventsByDay: [String: [SubscribedCalendarEvent]] = [:],
         palette: OrchardPalette,
         dragSession: StickerDragSession? = nil,
         onSwitchToTimeline: (() -> Void)? = nil,
@@ -49,6 +51,7 @@ public struct MonthCalendarFolioView: View {
         self.selectedDayYMD = selectedDayYMD
         self.todayYMD = todayYMD
         self.summaries = summaries
+        self.icsEventsByDay = icsEventsByDay
         self.palette = palette
         self.dragSession = dragSession
         self.onSwitchToTimeline = onSwitchToTimeline
@@ -188,6 +191,7 @@ public struct MonthCalendarFolioView: View {
                     isToday: ymd == todayYMD,
                     isDropHovered: dragSession?.hoveredDayYMD == ymd,
                     summary: summaries[ymd],
+                    icsEvents: icsEventsByDay[ymd] ?? [],
                     palette: palette,
                     dragSession: dragSession
                 ) {
@@ -237,6 +241,7 @@ private struct MonthDayCellView: View {
     let isToday: Bool
     let isDropHovered: Bool
     let summary: LocalTaskRepository.DaySummary?
+    let icsEvents: [SubscribedCalendarEvent]
     let palette: OrchardPalette
     let dragSession: StickerDragSession?
     let onTap: () -> Void
@@ -282,9 +287,9 @@ private struct MonthDayCellView: View {
                     .foregroundStyle(sub.isSolarTermOrFestival ? palette.brand : palette.inkFaint)
                     .lineLimit(1)
 
-                // 第三行：最多 5 颗四果小点（满不透明度）
+                // 第三行：最多 5 颗四果小点（满不透明度）+ 外部 ICS 订阅日历微横标
                 HStack(spacing: 1.2) {
-                    if dots.isEmpty {
+                    if dots.isEmpty && icsEvents.isEmpty {
                         Spacer(minLength: 0)
                     } else {
                         ForEach(dots) { dot in
@@ -295,6 +300,12 @@ private struct MonthDayCellView: View {
                                 size: 8.2,
                                 palette: palette
                             )
+                        }
+                        if let firstIcs = icsEvents.first {
+                            Spacer(minLength: 0)
+                            Capsule()
+                                .fill(Color(hex: firstIcs.color))
+                                .frame(width: 6, height: 2.5)
                         }
                     }
                 }

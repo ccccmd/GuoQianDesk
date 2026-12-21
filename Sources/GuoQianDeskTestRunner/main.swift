@@ -695,6 +695,215 @@ func runLiveServerE2ESuite(baseURL: String) async throws {
     )
 }
 
+// MARK: - Suite 9: v2.2.0「灵犀理签」对标时光序全闭环测试（NL批量生签/提醒词法/倒数日/四象限/ICS解析/双车道布局/朝夕复盘）
+
+@MainActor
+func runShiGuangXuParityV22Suite() throws {
+    print("==> [9/9] Running v2.2.0 ShiGuangXu Parity Suite (NL Batch, Reminders, Countdowns, Matrix, ICS & Daily Review)...")
+    let tz = TimeZone(identifier: "Asia/Shanghai")!
+    let baseNow = TimeZoneHelper.instant(year: 2026, month: 12, day: 17, hour: 10, minute: 0, in: tz)
+
+    let wsDir = FileManager.default.temporaryDirectory.appendingPathComponent("gq-v22-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: wsDir) }
+    let suiteDefaults = UserDefaults(suiteName: "gq.test.v22.\(UUID().uuidString)")!
+    let store = WorkspaceCoordinator(appSupportRoot: wsDir, defaults: suiteDefaults, appVersion: "2.2.0")
+
+    // 1. 自然语言多句切分、跨句上下文日期继承（"明天" -> 下午/晚上自动归入明日）、内联/缩进子任务与提醒偏移计算
+    let multiParagraph = """
+    明天上午9点半组会汇报（梳理核心结论大纲、汇总实验对比图表） 提前15分钟提醒 #科研 !!；下午3点评审第三章初稿 45m，晚上8点有氧慢跑30分钟
+      - 准备跑鞋与心率带
+    """
+    let batchDrafts = NaturalLanguageBatchEngine.parseBatch(
+        rawText: multiParagraph,
+        lists: store.lists,
+        tags: store.tags,
+        in: tz,
+        now: baseNow
+    )
+    expectEqual(batchDrafts.count, 3, "Multi-clause paragraph splits into 3 top-level ProposedTaskDraft items")
+    expectEqual(TimeZoneHelper.ymd(of: batchDrafts[0].planISO, in: tz), "2026-12-18", "Clause 1 scheduled on tomorrow 2026-12-18")
+    expectEqual(TimeZoneHelper.hm(of: batchDrafts[0].planISO, in: tz), "09:30", "Clause 1 clock is 09:30")
+    expectEqual(batchDrafts[0].remindOffsetMin, 15, "Clause 1 extracted remindOffsetMin = 15")
+    expectEqual(TimeZoneHelper.hm(of: batchDrafts[0].reminderISO, in: tz), "09:15", "Clause 1 reminderISO calculated at 09:15")
+    expectEqual(batchDrafts[0].subtasks.count, 2, "Clause 1 extracted 2 inline parenthetical subtasks")
+    expectEqual(TimeZoneHelper.ymd(of: batchDrafts[1].planISO, in: tz), "2026-12-18", "Clause 2 inherits '明天' date context")
+    expectEqual(TimeZoneHelper.hm(of: batchDrafts[1].planISO, in: tz), "15:00", "Clause 2 clock is 15:00")
+    expectEqual(batchDrafts[1].durationMin, 45, "Clause 2 durationMin is 45 without colliding with reminder")
+    expectEqual(TimeZoneHelper.ymd(of: batchDrafts[2].planISO, in: tz), "2026-12-18", "Clause 3 inherits '明天' date context")
+    expectEqual(batchDrafts[2].subtasks, ["准备跑鞋与心率带"], "Indented bullet attached to Clause 3")
+
+    // 相对倒计时提醒词法："20分钟后提醒我喝温水"
+    let relParsed = QuickCaptureParser.parse(raw: "20分钟后提醒我喝温水", lists: store.lists, tags: store.tags, in: tz, now: baseNow)
+    expectEqual(relParsed.title, "喝温水", "Relative reminder stripped cleanly leaving clean title")
+    expectEqual(TimeZoneHelper.hm(of: relParsed.reminderISO, in: tz), "10:20", "20m relative reminder set to 10:20")
+
+    // 2. LLM 推理标签剥离、JSON 提炼与密钥脱敏防御
+    let noisyLLM = """
+    <think>先分析用户的答辩准备节奏...</think>
+    ```json
+    {"tasks":[{"title":"整理答辩核心PPT","plan_at":"2026-12-20","plan_hm":"14:00","remind_offset_min":30,"duration_min":60,"priority":2,"tags":["答辩"],"list_hint":"tanghulu","subtasks":["导出高分消融图","编写逐页讲稿"]}]}
+    ```
+    """
+    let decodedLLM = AiAssistantClient.decodeLLMTasksJSON(noisyLLM, lists: store.lists, in: tz)
+    expectEqual(decodedLLM?.count, 1, "decodeLLMTasksJSON strips <think> and ```json fences")
+    expectEqual(decodedLLM?.first?.fruitKind, .tanghulu, "LLM list_hint mapped to .tanghulu")
+    expectEqual(TimeZoneHelper.hm(of: decodedLLM?.first?.reminderISO, in: tz), "13:30", "LLM remind_offset_min 30 -> 13:30")
+    let redacted = AiAssistantClient.redactSecrets("Error 401 with key sk-proj-AbCdEf1234567890 and Bearer mySuperSecretToken999", secret: "mySuperSecretToken999")
+    expect(!redacted.contains("AbCdEf1234567890") && !redacted.contains("mySuperSecretToken999"), "API keys redacted from error output")
+
+    // 3. 批量拟签入库与一键整批撤销
+    let beforeTotal = store.selectedDayTasks.count
+    let createdCount = store.commitProposedBatch([
+        ProposedTaskDraft(
+            selected: true,
+            title: "灵犀批量父任务",
+            fruitKind: .tanghulu,
+            planISO: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: 2026, month: 12, day: 17, hour: 11, minute: 0, in: tz)),
+            durationMin: 45,
+            priority: 2,
+            subtasks: ["灵犀子步骤A", "灵犀子步骤B"]
+        )
+    ])
+    expectEqual(createdCount, 3, "commitProposedBatch creates 1 parent + 2 child tasks")
+    let insertedParent = store.selectedDayTasks.first(where: { $0.title == "灵犀批量父任务" })
+    expect(insertedParent != nil, "Batch parent visible in selectedDayTasks")
+    if let topTicket = store.undoStack.first {
+        store.performUndo(topTicket)
+    }
+    expectEqual(store.selectedDayTasks.count, beforeTotal, "Whole-batch Undo removes parent and all generated subtasks atomically")
+
+    // 4. 准点提醒去重投递与 Snooze 稍后提醒重武装
+    var firedIDs: [Int] = []
+    store.onReminderFired = { firedIDs.append($0.realTaskID) }
+    let dueRemISO = TimeZoneHelper.formatISO(baseNow.addingTimeInterval(-30))
+    let remTask = store.createTask(draft: TaskDraft(
+        title: "准点提醒测试签",
+        plan_at: dueRemISO,
+        reminder_at: dueRemISO
+    ))!
+    store.checkDueRemindersNow(now: baseNow)
+    expect(firedIDs.contains(remTask.realTaskID), "Due reminder fires callback")
+    let fireCount1 = firedIDs.count
+    store.checkDueRemindersNow(now: baseNow.addingTimeInterval(10))
+    expectEqual(firedIDs.count, fireCount1, "Delivered reminder does not duplicate-fire for same reminder_at")
+    store.snoozeReminder(remTask, minutes: 10, now: baseNow)
+    store.checkDueRemindersNow(now: baseNow.addingTimeInterval(11 * 60))
+    expectEqual(firedIDs.count, fireCount1 + 1, "Snoozed +10m reminder re-arms and fires at +11m")
+
+    // 5. 吉日倒数签（未来倒数、过往正数纪念、每年循环跨年滚算）与 v3 备份往返
+    let futureCD = store.saveCountdown(title: "论文截稿", targetYMD: "2027-01-04", recurrence: .none, fruitKind: .tanghulu)!
+    expectEqual(futureCD.daysDelta(from: "2026-12-17"), 18, "Countdown future daysDelta == +18")
+    let pastCD = store.saveCountdown(title: "立项纪念日", targetYMD: "2025-12-17", recurrence: .none, fruitKind: .bread)!
+    expectEqual(pastCD.daysDelta(from: "2026-12-17"), -365, "Anniversary past daysDelta == -365")
+    let yearlyBirthday = store.saveCountdown(title: "生日", targetYMD: "2000-02-29", recurrence: .yearly, fruitKind: .lemon)!
+    expectEqual(yearlyBirthday.resolvedTargetYMD(from: "2026-12-17"), "2027-02-28", "Yearly Feb-29 birthday rolls to 2027-02-28 in non-leap year")
+
+    // 6. RFC 5545 `.ics` 折行/VALARM屏蔽/RRULE展开 & `layoutColumnBlocks` 双车道防碰撞算法
+    let sampleICS = """
+    BEGIN:VCALENDAR\r
+    VERSION:2.0\r
+    BEGIN:VEVENT\r
+    SUMMARY:飞书产品架构周\r
+     会\r
+    DTSTART;TZID=Asia/Shanghai:20261214T100000\r
+    DTEND;TZID=Asia/Shanghai:20261214T113000\r
+    RRULE:FREQ=WEEKLY;BYDAY=MO,TH;COUNT=4\r
+    BEGIN:VALARM\r
+    SUMMARY:闹钟内部标题应被忽略\r
+    TRIGGER:-PT15M\r
+    END:VALARM\r
+    END:VEVENT\r
+    END:VCALENDAR
+    """
+    let winStart = TimeZoneHelper.instant(year: 2026, month: 12, day: 14, hour: 0, minute: 0, in: tz)
+    let winEnd = TimeZoneHelper.instant(year: 2026, month: 12, day: 20, hour: 23, minute: 59, in: tz)
+    let icsEvents = IcsAndTimelineLayoutEngine.parseIcsEvents(
+        icsText: sampleICS,
+        subID: 1,
+        sourceName: "飞书日历",
+        color: "#3B6E8C",
+        windowStart: winStart,
+        windowEnd: winEnd,
+        fallbackTimeZone: tz
+    )
+    expectEqual(icsEvents.count, 2, "RRULE WEEKLY BYDAY=MO,TH expands to 2 occurrences in week window")
+    expectEqual(icsEvents.first?.summary, "飞书产品架构周会", "Unfolded SUMMARY preserved and nested VALARM SUMMARY ignored")
+
+    // 首尾恰好相接（09:00-10:00 与 10:00-11:00）不算冲突；三块重叠（14:00-15:00 × 3）分 2 道并折叠 +1
+    let layoutAdj = IcsAndTimelineLayoutEngine.layoutColumnBlocks([
+        .init(startMinute: 540, endMinute: 600),
+        .init(startMinute: 600, endMinute: 660)
+    ], maxLanes: 2)
+    expectEqual(layoutAdj.placements[0].hasConflict, false, "Touching blocks 09:00-10:00 & 10:00-11:00 have NO conflict")
+    expectEqual(layoutAdj.placements[0].totalLanes, 1, "Touching blocks each occupy full single lane")
+
+    let layoutOverlap = IcsAndTimelineLayoutEngine.layoutColumnBlocks([
+        .init(startMinute: 840, endMinute: 900),
+        .init(startMinute: 855, endMinute: 915),
+        .init(startMinute: 860, endMinute: 890)
+    ], maxLanes: 2)
+    expectEqual(layoutOverlap.placements[0].hasConflict, true, "Overlapping blocks flagged with hasConflict")
+    expectEqual(layoutOverlap.moreClusters.first?.count, 2, "Second lane folds 2 overflowing overlapping items into +N summary")
+
+    // 7. 科学四象限拖拽调级撤销、空闲时间盒避让 ICS 会议 & 夕拾复盘顺延（保护循环锚点）
+    store.selectDay(store.todayYMD)
+    store.importLocalIcsContent(icsText: sampleICS, name: "飞书日历")
+    let routineBreadListID = store.lists.first(where: { $0.kind == .bread })?.id
+    let qTask = store.createTask(draft: TaskDraft(
+        title: "四象限测试日常签",
+        list_id: routineBreadListID,
+        plan_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: 2026, month: 12, day: 25, hour: 0, minute: 0, in: tz)),
+        priority: 0,
+        duration_min: 45
+    ))!
+    expectEqual(EisenhowerQuadrant.classify(task: qTask, todayYMD: store.todayYMD, in: tz), .routine, "Future low-priority bread task starts in .routine")
+    expect(store.moveTaskToQuadrant(qTask, quadrant: .urgentImportant), "Moved task to .urgentImportant")
+    let movedQTask = store.todayTasks.first(where: { $0.realTaskID == qTask.realTaskID })
+    expect(movedQTask != nil && (movedQTask?.priority ?? 0) >= 1, "Quadrant move elevated priority and scheduled to today")
+
+    // SmartSlotPacker 避开 10:00-11:30 ICS 会议
+    let thursdayIcs = icsEvents.filter { TimeZoneHelper.ymd(of: $0.start_iso, in: tz) == "2026-12-17" }
+    let packedSlots = NaturalLanguageBatchEngine.packSmartDailySlots(
+        dateYMD: "2026-12-17",
+        tasksOnOrForDay: [movedQTask!],
+        icsEvents: thursdayIcs,
+        todayYMD: "2026-12-17",
+        in: tz
+    )
+    expect(!packedSlots.isEmpty, "SmartSlotPacker produced daily time-box slot")
+    if let firstSlot = packedSlots.first {
+        expect(!(firstSlot.startHM >= "10:00" && firstSlot.startHM < "11:30"), "SmartSlotPacker avoided 10:00-11:30 ICS busy window (got \(firstSlot.startHM))")
+    }
+
+    // 夕拾复盘：顺延未完非循环任务至明日，同时跳过循环网球任务不挪锚点
+    let (ty, tm, td) = TimeZoneHelper.parseYMD(store.todayYMD)!
+    let todayNineISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 9, minute: 0, in: tz))
+    let recurTask = store.createTask(draft: TaskDraft(
+        title: "每日网球挥拍不可被顺延挪锚",
+        due_at: todayNineISO,
+        recur: RecurRule(freq: .daily, interval: 1)
+    ))!
+    let deferredCount = store.saveEveningReview(
+        dayYMD: store.todayYMD,
+        reflectionText: "今日三言：架构清朗，落笔有神。",
+        deferRemainingToTomorrow: true
+    )
+    expect(deferredCount >= 1, "Evening review deferred pending non-recurring tasks to tomorrow")
+    expectEqual(store.selectedDayReview?.reflection_text, "今日三言：架构清朗，落笔有神。", "Evening reflection persisted in SQLite daily_reviews")
+    let afterRecur = store.todayTasks.first(where: { $0.realTaskID == recurTask.realTaskID })
+    expectEqual(afterRecur?.due_at, todayNineISO, "Recurring task due_at anchor untouched by evening batch deferral")
+
+    // v3 JSON 备份导出与导入完整保留 countdowns / calendar_subscriptions / daily_reviews
+    let backupFile = wsDir.appendingPathComponent("v3-backup.json")
+    try store.exportStandaloneJSON(to: backupFile)
+    let wsDir2 = FileManager.default.temporaryDirectory.appendingPathComponent("gq-v22-restore-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: wsDir2) }
+    let store2 = WorkspaceCoordinator(appSupportRoot: wsDir2, defaults: suiteDefaults, appVersion: "2.2.0")
+    _ = try store2.importStandaloneJSON(from: backupFile)
+    expectEqual(store2.countdowns.count, store.countdowns.count, "v3 backup restored countdowns")
+    expectEqual(store2.calendarSubscriptions.count, store.calendarSubscriptions.count, "v3 backup restored calendar_subscriptions")
+}
+
 // MARK: - Entry (驱动主线程 RunLoop，确保 `@MainActor` 状态机测试不死锁)
 
 nonisolated(unsafe) var isFinished = false
@@ -708,6 +917,7 @@ Task { @MainActor in
         try runOutboxAndWorkspaceCoordinatorSuite()
         try runSyncProtocolAndSemverSuite()
         try runVisualImpactV21Suite()
+        try runShiGuangXuParityV22Suite()
 
         if CommandLine.arguments.contains("--e2e"),
            let e2eURL = ProcessInfo.processInfo.environment["GUOQIAN_E2E_URL"],

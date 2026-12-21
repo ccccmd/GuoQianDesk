@@ -437,6 +437,7 @@ public struct TaskDraft: Codable, Equatable, Sendable {
     public var due_at: String?
     public var plan_at: String?
     public var reminder_at: String?
+    public var remind_offset_min: Int?
     public var priority: Int
     public var duration_min: Int?
     public var bucket: TaskBucket?
@@ -452,6 +453,7 @@ public struct TaskDraft: Codable, Equatable, Sendable {
         due_at: String? = nil,
         plan_at: String? = nil,
         reminder_at: String? = nil,
+        remind_offset_min: Int? = nil,
         priority: Int = 0,
         duration_min: Int? = nil,
         bucket: TaskBucket? = nil,
@@ -466,6 +468,7 @@ public struct TaskDraft: Codable, Equatable, Sendable {
         self.due_at = due_at
         self.plan_at = plan_at
         self.reminder_at = reminder_at
+        self.remind_offset_min = remind_offset_min
         self.priority = priority
         self.duration_min = duration_min
         self.bucket = bucket
@@ -707,15 +710,21 @@ public struct StandaloneBackupSnapshot: Codable, Equatable, Sendable {
     public var tags: [TaskTag]
     public var tasks: [TaskItem]
     public var completions: [CompletionLogItem]
+    public var countdowns: [CountdownItem]?
+    public var calendar_subscriptions: [CalendarSubscription]?
+    public var daily_reviews: [DailyReviewRecord]?
 
     public init(
-        version: Int = 1,
+        version: Int = 3,
         exported_at: String,
         timezone: String,
         lists: [TaskList],
         tags: [TaskTag],
         tasks: [TaskItem],
-        completions: [CompletionLogItem]
+        completions: [CompletionLogItem],
+        countdowns: [CountdownItem]? = nil,
+        calendar_subscriptions: [CalendarSubscription]? = nil,
+        daily_reviews: [DailyReviewRecord]? = nil
     ) {
         self.version = version
         self.exported_at = exported_at
@@ -724,5 +733,417 @@ public struct StandaloneBackupSnapshot: Codable, Equatable, Sendable {
         self.tags = tags
         self.tasks = tasks
         self.completions = completions
+        self.countdowns = countdowns
+        self.calendar_subscriptions = calendar_subscriptions
+        self.daily_reviews = daily_reviews
+    }
+}
+
+// MARK: - v2.2.0 「灵犀理签」倒数日、科学四象限、外部日历 ICS 订阅、AI 拟签与夕拾复盘模型
+
+public enum CountdownRecurrence: String, Codable, CaseIterable, Equatable, Sendable {
+    case none
+    case yearly
+
+    public var label: String {
+        switch self {
+        case .none: return "单次纪念/截止"
+        case .yearly: return "每年循环"
+        }
+    }
+}
+
+public struct CountdownItem: Codable, Equatable, Identifiable, Sendable {
+    public var id: Int
+    public var title: String
+    public var target_ymd: String
+    public var recurrence: CountdownRecurrence
+    public var fruit_kind: FruitKind
+    public var is_pinned: Bool
+    public var notes: String
+    public var sort_order: Int
+    public var deleted_at: String?
+    public var updated_at: String
+
+    public init(
+        id: Int,
+        title: String,
+        target_ymd: String,
+        recurrence: CountdownRecurrence = .none,
+        fruit_kind: FruitKind = .tanghulu,
+        is_pinned: Bool = true,
+        notes: String = "",
+        sort_order: Int = 0,
+        deleted_at: String? = nil,
+        updated_at: String = ""
+    ) {
+        self.id = id
+        self.title = title
+        self.target_ymd = target_ymd
+        self.recurrence = recurrence
+        self.fruit_kind = fruit_kind
+        self.is_pinned = is_pinned
+        self.notes = notes
+        self.sort_order = sort_order
+        self.deleted_at = deleted_at
+        self.updated_at = updated_at
+    }
+
+    /// 针对 `yearly` 生日/周年纪念日自动滚算当年度或下一年度有效目标日（自动处理闰年 02-29 -> 平年 02-28）
+    public func resolvedTargetYMD(from todayYMD: String) -> String {
+        guard recurrence == .yearly,
+              let (_, tm, td) = TimeZoneHelper.parseYMD(target_ymd),
+              let (cy, _, _) = TimeZoneHelper.parseYMD(todayYMD) else {
+            return target_ymd
+        }
+        let thisYearClampedDay = min(td, TimeZoneHelper.daysInMonth(year: cy, month: tm))
+        let candidate = String(format: "%04d-%02d-%02d", cy, tm, thisYearClampedDay)
+        if candidate >= todayYMD {
+            return candidate
+        }
+        let nextYear = cy + 1
+        let nextYearClampedDay = min(td, TimeZoneHelper.daysInMonth(year: nextYear, month: tm))
+        return String(format: "%04d-%02d-%02d", nextYear, tm, nextYearClampedDay)
+    }
+
+    /// 距离 `todayYMD` 的天数差：正数 = 倒数还有 N 天，0 = 就在今天，负数 = 已过去 |N| 天
+    public func daysDelta(from todayYMD: String) -> Int {
+        let resolved = resolvedTargetYMD(from: todayYMD)
+        return TimeZoneHelper.diffDays(from: todayYMD, to: resolved)
+    }
+
+    public func badgeSummary(from todayYMD: String) -> String {
+        let delta = daysDelta(from: todayYMD)
+        if delta > 0 {
+            return "距 \(title) · \(delta) 天"
+        } else if delta == 0 {
+            return "\(title) · 就在今天"
+        } else {
+            return "\(title) · 已 \(-delta) 天"
+        }
+    }
+}
+
+public struct CalendarSubscription: Codable, Equatable, Identifiable, Sendable {
+    public var id: Int
+    public var remote_id: Int?
+    public var url: String
+    public var name: String
+    public var color: String
+    public var raw_ics_cache: String?
+    public var last_fetched_at: String?
+    public var last_error: String?
+    public var created_at: String
+
+    public init(
+        id: Int,
+        remote_id: Int? = nil,
+        url: String,
+        name: String,
+        color: String = "#C8362B",
+        raw_ics_cache: String? = nil,
+        last_fetched_at: String? = nil,
+        last_error: String? = nil,
+        created_at: String = ""
+    ) {
+        self.id = id
+        self.remote_id = remote_id
+        self.url = url
+        self.name = name
+        self.color = color
+        self.raw_ics_cache = raw_ics_cache
+        self.last_fetched_at = last_fetched_at
+        self.last_error = last_error
+        self.created_at = created_at
+    }
+}
+
+public struct SubscribedCalendarEvent: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var sub_id: Int
+    public var source_name: String
+    public var color: String
+    public var summary: String
+    public var start_iso: String
+    public var end_iso: String
+    public var all_day: Bool
+
+    public init(
+        id: String? = nil,
+        sub_id: Int,
+        source_name: String,
+        color: String,
+        summary: String,
+        start_iso: String,
+        end_iso: String,
+        all_day: Bool
+    ) {
+        self.sub_id = sub_id
+        self.source_name = source_name
+        self.color = color
+        self.summary = summary
+        self.start_iso = start_iso
+        self.end_iso = end_iso
+        self.all_day = all_day
+        self.id = id ?? "\(sub_id):\(start_iso):\(summary)"
+    }
+}
+
+public struct DailyReviewRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { day_ymd }
+    public var day_ymd: String
+    public var reflection_text: String
+    public var completed_count: Int
+    public var focus_minutes: Int
+    public var deferred_count: Int
+    public var updated_at: String
+
+    public init(
+        day_ymd: String,
+        reflection_text: String,
+        completed_count: Int = 0,
+        focus_minutes: Int = 0,
+        deferred_count: Int = 0,
+        updated_at: String = ""
+    ) {
+        self.day_ymd = day_ymd
+        self.reflection_text = reflection_text
+        self.completed_count = completed_count
+        self.focus_minutes = focus_minutes
+        self.deferred_count = deferred_count
+        self.updated_at = updated_at
+    }
+}
+
+public enum EisenhowerQuadrant: String, Codable, CaseIterable, Identifiable, Sendable {
+    case urgentImportant
+    case notUrgentImportant
+    case urgentNotImportant
+    case routine
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .urgentImportant: return "要务急办"
+        case .notUrgentImportant: return "笃行蓄力"
+        case .urgentNotImportant: return "速决杂务"
+        case .routine: return "从容日常"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .urgentImportant: return "重要且紧急"
+        case .notUrgentImportant: return "重要不紧急"
+        case .urgentNotImportant: return "紧急不重要"
+        case .routine: return "不重要不紧急"
+        }
+    }
+
+    public var representativeFruit: FruitKind {
+        switch self {
+        case .urgentImportant: return .tanghulu
+        case .notUrgentImportant: return .tennis
+        case .urgentNotImportant: return .lemon
+        case .routine: return .bread
+        }
+    }
+
+    public static func classify(task: TaskItem, todayYMD: String, in tz: TimeZone) -> EisenhowerQuadrant {
+        let isImportant = task.priority >= 1 || task.fruitKind == .tanghulu
+        let effYMD = TimeZoneHelper.ymd(of: task.effectiveISO, in: tz)
+        let dueYMD = TimeZoneHelper.ymd(of: task.due_at, in: tz)
+        let isOverdue = (effYMD != nil && effYMD! < todayYMD)
+        let hasHardDeadlineToday = (task.recur == nil && dueYMD != nil && dueYMD! <= todayYMD)
+        let isUrgent = task.priority >= 2 || isOverdue || hasHardDeadlineToday
+        switch (isUrgent, isImportant) {
+        case (true, true): return .urgentImportant
+        case (false, true): return .notUrgentImportant
+        case (true, false): return .urgentNotImportant
+        case (false, false): return .routine
+        }
+    }
+}
+
+public enum AiProtocolKind: String, Codable, CaseIterable, Equatable, Sendable {
+    case openai
+    case anthropic
+
+    public var label: String {
+        switch self {
+        case .openai: return "OpenAI 兼容"
+        case .anthropic: return "Anthropic"
+        }
+    }
+}
+
+public enum AiProviderPreset: String, Codable, CaseIterable, Identifiable, Sendable {
+    case deepSeek
+    case qwen
+    case moonshot
+    case openAI
+    case localOllama
+    case anthropic
+    case custom
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .deepSeek: return "DeepSeek"
+        case .qwen: return "通义千问"
+        case .moonshot: return "Kimi Moonshot"
+        case .openAI: return "OpenAI"
+        case .localOllama: return "本地 Ollama"
+        case .anthropic: return "Claude (Anthropic)"
+        case .custom: return "自定义网关"
+        }
+    }
+
+    public var defaultProtocol: AiProtocolKind {
+        self == .anthropic ? .anthropic : .openai
+    }
+
+    public var defaultBaseURL: String {
+        switch self {
+        case .deepSeek: return "https://api.deepseek.com/v1"
+        case .qwen: return "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        case .moonshot: return "https://api.moonshot.cn/v1"
+        case .openAI: return "https://api.openai.com/v1"
+        case .localOllama: return "http://127.0.0.1:11434/v1"
+        case .anthropic: return "https://api.anthropic.com"
+        case .custom: return "https://api.openai.com/v1"
+        }
+    }
+
+    public var defaultModel: String {
+        switch self {
+        case .deepSeek: return "deepseek-chat"
+        case .qwen: return "qwen-plus"
+        case .moonshot: return "moonshot-v1-8k"
+        case .openAI: return "gpt-4o-mini"
+        case .localOllama: return "qwen2.5:7b"
+        case .anthropic: return "claude-3-5-haiku-latest"
+        case .custom: return "gpt-4o-mini"
+        }
+    }
+}
+
+public struct AiProviderConfig: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var preset: AiProviderPreset
+    public var protocolKind: AiProtocolKind
+    public var baseURL: String
+    public var model: String
+    public var temperature: Double?
+
+    public init(
+        enabled: Bool = false,
+        preset: AiProviderPreset = .deepSeek,
+        protocolKind: AiProtocolKind = .openai,
+        baseURL: String = "https://api.deepseek.com/v1",
+        model: String = "deepseek-chat",
+        temperature: Double? = 0.2
+    ) {
+        self.enabled = enabled
+        self.preset = preset
+        self.protocolKind = protocolKind
+        self.baseURL = baseURL
+        self.model = model
+        self.temperature = temperature
+    }
+}
+
+public struct ProposedTaskDraft: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var selected: Bool
+    public var title: String
+    public var fruitKind: FruitKind?
+    public var listId: Int?
+    public var planISO: String?
+    public var dueISO: String?
+    public var reminderISO: String?
+    public var remindOffsetMin: Int?
+    public var durationMin: Int?
+    public var priority: Int
+    public var tagNames: [String]
+    public var subtasks: [String]
+
+    public init(
+        id: String = UUID().uuidString,
+        selected: Bool = true,
+        title: String,
+        fruitKind: FruitKind? = nil,
+        listId: Int? = nil,
+        planISO: String? = nil,
+        dueISO: String? = nil,
+        reminderISO: String? = nil,
+        remindOffsetMin: Int? = nil,
+        durationMin: Int? = nil,
+        priority: Int = 0,
+        tagNames: [String] = [],
+        subtasks: [String] = []
+    ) {
+        self.id = id
+        self.selected = selected
+        self.title = title
+        self.fruitKind = fruitKind
+        self.listId = listId
+        self.planISO = planISO
+        self.dueISO = dueISO
+        self.reminderISO = reminderISO
+        self.remindOffsetMin = remindOffsetMin
+        self.durationMin = durationMin
+        self.priority = priority
+        self.tagNames = tagNames
+        self.subtasks = subtasks
+    }
+}
+
+public struct DecomposeStepItem: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var selected: Bool
+    public var title: String
+    public var durationMin: Int?
+
+    public init(
+        id: String = UUID().uuidString,
+        selected: Bool = true,
+        title: String,
+        durationMin: Int? = nil
+    ) {
+        self.id = id
+        self.selected = selected
+        self.title = title
+        self.durationMin = durationMin
+    }
+}
+
+public struct DailyPlanSlot: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var selected: Bool
+    public var taskId: Int?
+    public var title: String
+    public var startHM: String
+    public var endHM: String
+    public var reason: String
+
+    public init(
+        id: String = UUID().uuidString,
+        selected: Bool = true,
+        taskId: Int? = nil,
+        title: String,
+        startHM: String,
+        endHM: String,
+        reason: String = ""
+    ) {
+        self.id = id
+        self.selected = selected
+        self.taskId = taskId
+        self.title = title
+        self.startHM = startHM
+        self.endHM = endHM
+        self.reason = reason
     }
 }

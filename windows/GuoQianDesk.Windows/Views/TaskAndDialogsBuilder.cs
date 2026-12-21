@@ -50,7 +50,8 @@ namespace GuoQianDesk.Windows.Views
             bool isSubtasksRecentlyCleared = false,
             StickerDragSessionWpf? dragSession = null,
             FrameworkElement? dragCardRoot = null,
-            Action? onInkBloom = null)
+            Action? onInkBloom = null,
+            Action? onPinAsCountdown = null)
         {
             bool isDone = task.Status == TaskStatus.Done;
             bool isSyntheticLog = task.IsSyntheticCompletionRow;
@@ -626,6 +627,13 @@ namespace GuoQianDesk.Windows.Views
                 focusItem.Click += (_, _) => onFocusTask();
                 ctxMenu.Items.Add(focusItem);
 
+                if (onPinAsCountdown != null)
+                {
+                    var pinCd = new MenuItem { Header = "设为置顶吉日倒数签" };
+                    pinCd.Click += (_, _) => onPinAsCountdown();
+                    ctxMenu.Items.Add(pinCd);
+                }
+
                 var editItem = new MenuItem { Header = "编辑详情…" };
                 editItem.Click += (_, _) => onOpenEditor();
                 ctxMenu.Items.Add(editItem);
@@ -787,12 +795,17 @@ namespace GuoQianDesk.Windows.Views
         private readonly Action<int> _onReschedule;
         private readonly Action<int?> _onMoveList;
         private readonly Action _onErase;
+        private readonly Func<string, string, Task<List<DecomposeStepItem>>>? _onAiDecompose;
+        private readonly Action<List<DecomposeStepItem>>? _onCommitDecomposedSteps;
+        private readonly Action? _onPinAsCountdown;
 
         private string _titleValue;
         private string _notesValue;
         private int _priorityValue;
         private int? _selectedListId;
         private bool _confirmDiscard;
+        private List<DecomposeStepItem> _decomposedSteps = new();
+        private bool _isDecomposing;
 
         public TaskEditWindow(
             Window owner,
@@ -803,7 +816,10 @@ namespace GuoQianDesk.Windows.Views
             Action<string, string, int> onSave,
             Action<int> onReschedule,
             Action<int?> onMoveList,
-            Action onErase)
+            Action onErase,
+            Func<string, string, Task<List<DecomposeStepItem>>>? onAiDecompose = null,
+            Action<List<DecomposeStepItem>>? onCommitDecomposedSteps = null,
+            Action? onPinAsCountdown = null)
         {
             Owner = owner;
             _task = task;
@@ -814,6 +830,9 @@ namespace GuoQianDesk.Windows.Views
             _onReschedule = onReschedule;
             _onMoveList = onMoveList;
             _onErase = onErase;
+            _onAiDecompose = onAiDecompose;
+            _onCommitDecomposedSteps = onCommitDecomposedSteps;
+            _onPinAsCountdown = onPinAsCountdown;
 
             _titleValue = task.Title;
             _notesValue = task.Notes;
@@ -1137,6 +1156,125 @@ namespace GuoQianDesk.Windows.Views
             prioGrid.Children.Add(dateRight);
             col.Children.Add(prioGrid);
 
+            // 灵犀拆解步骤 & 设为吉日倒数签快捷行
+            if (_onAiDecompose != null || _onPinAsCountdown != null)
+            {
+                var smartTools = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 7) };
+                if (_onAiDecompose != null && !_task.ParentId.HasValue)
+                {
+                    var decPill = new Border
+                    {
+                        CornerRadius = new CornerRadius(5),
+                        Background = OrchardTheme.Brush(_palette.BrandSoft),
+                        BorderBrush = OrchardTheme.Brush(_palette.Brand, 0.40),
+                        BorderThickness = new Thickness(1),
+                        Padding = new Thickness(7, 3, 7, 3),
+                        Margin = new Thickness(0, 0, 5, 0),
+                        Child = new TextBlock
+                        {
+                            Text = _isDecomposing ? "灵犀拆解中…" : "✦ 灵犀拆解步骤",
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 9.5,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = OrchardTheme.Brush(_palette.Brand)
+                        }
+                    };
+                    smartTools.Children.Add(OrchardTheme.CreateBareButton(decPill, "自动将此任务拆解为 3~6 个可执行子步骤", onClick: async () =>
+                    {
+                        if (_isDecomposing || string.IsNullOrWhiteSpace(_titleValue)) return;
+                        _isDecomposing = true;
+                        RebuildUi();
+                        _decomposedSteps = await _onAiDecompose(_titleValue.Trim(), _notesValue);
+                        _isDecomposing = false;
+                        RebuildUi();
+                    }));
+                }
+
+                if (_onPinAsCountdown != null)
+                {
+                    smartTools.Children.Add(CreateSmallOutlineAction("设为倒数签", _palette, () =>
+                    {
+                        SaveIfDirty();
+                        _onPinAsCountdown();
+                        Close();
+                    }));
+                }
+                col.Children.Add(smartTools);
+            }
+
+            if (_decomposedSteps.Count > 0 && _onCommitDecomposedSteps != null)
+            {
+                var stepsCol = new StackPanel { Orientation = Orientation.Vertical };
+                foreach (var step in _decomposedSteps)
+                {
+                    var captured = step;
+                    var sRow = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                    sRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    sRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                    var cb = OrchardTheme.CreateBareButton(
+                        SmartFolioModulesBuilder.BuildVermilionOutlineCheckbox(captured.Selected, _palette),
+                        onClick: () =>
+                        {
+                            captured.Selected = !captured.Selected;
+                            RebuildUi();
+                        });
+                    cb.Margin = new Thickness(0, 0, 6, 0);
+                    Grid.SetColumn(cb, 0);
+                    sRow.Children.Add(cb);
+
+                    var stTb = new TextBlock
+                    {
+                        Text = captured.DurationMin.HasValue ? $"{captured.Title}（{captured.DurationMin.Value}m）" : captured.Title,
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10,
+                        Foreground = OrchardTheme.Brush(captured.Selected ? _palette.Ink : _palette.InkFaint),
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    };
+                    Grid.SetColumn(stTb, 1);
+                    sRow.Children.Add(stTb);
+                    stepsCol.Children.Add(sRow);
+                }
+
+                int selSteps = _decomposedSteps.Count(s => s.Selected);
+                var commitStepsBtn = OrchardTheme.CreateBareButton(
+                    new Border
+                    {
+                        CornerRadius = new CornerRadius(5),
+                        Background = OrchardTheme.Brush(selSteps > 0 ? _palette.Brand : _palette.InkFaint),
+                        Padding = new Thickness(8, 3, 8, 3),
+                        Margin = new Thickness(0, 5, 0, 0),
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        Child = new TextBlock
+                        {
+                            Text = $"添加子步骤（{selSteps}）",
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 9.5,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = OrchardTheme.Brush(_palette.OnBrand)
+                        }
+                    },
+                    onClick: () =>
+                    {
+                        if (selSteps <= 0) return;
+                        SaveIfDirty();
+                        _onCommitDecomposedSteps(_decomposedSteps);
+                        Close();
+                    });
+                stepsCol.Children.Add(commitStepsBtn);
+
+                col.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Background = OrchardTheme.Brush(_palette.Card),
+                    BorderBrush = OrchardTheme.Brush(_palette.Line),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(7, 5, 7, 5),
+                    Margin = new Thickness(0, 0, 0, 8),
+                    Child = stepsCol
+                });
+            }
+
             // 单条软胶橡皮擦抹去滑轨
             var eraser = TactileControlsBuilder.CreateEraserDeletePill(
                 "滑动橡皮擦 · 抹去此条果签",
@@ -1292,12 +1430,34 @@ namespace GuoQianDesk.Windows.Views
         private string? _versionCheckMessage;
         private string? _latestReleaseUrl;
 
+        // v2.2.0 灵犀 AI 直连与外部日历 ICS 订阅设置项状态
+        private bool _aiEnabled;
+        private AiProviderPreset _aiPreset;
+        private AiProtocolKind _aiProtocol;
+        private string _aiBaseUrl = "";
+        private string _aiModel = "";
+        private string _aiApiKeyInput = "";
+        private string? _aiStatusMessage;
+        private bool _isTestingAi;
+
+        private string _icsUrlInput = "";
+        private string _icsNameInput = "";
+        private string? _icsStatusMessage;
+        private bool _isFetchingIcs;
+
         public StorageSettingsWindow(Window owner, WorkspaceCoordinator store)
         {
             Owner = owner;
             _store = store;
             _serverUrlInput = store.AuthSession?.Origin ?? "http://127.0.0.1:8787";
             _allowPrivateHttp = store.AuthSession?.AllowPrivateHttp ?? true;
+
+            _aiEnabled = store.AiConfig.Enabled;
+            _aiPreset = store.AiConfig.Preset;
+            _aiProtocol = store.AiConfig.ProtocolKind;
+            _aiBaseUrl = store.AiConfig.BaseUrl;
+            _aiModel = store.AiConfig.Model;
+            _aiApiKeyInput = store.LoadSavedAiApiKey();
 
             Title = "果签桌面端 · 存储与外观设置";
             Width = 396;
@@ -1933,6 +2093,205 @@ namespace GuoQianDesk.Windows.Views
 
             bodyCol.Children.Add(WrapSectionBox("数据存储模式（随时自由切换）", sec2, palette));
 
+            // Section 2b: 灵犀 AI 引擎（单机 DPAPI 加密直连 / 联机自动复用果签云端）
+            var secAi = new StackPanel { Orientation = Orientation.Vertical };
+            var aiEnableCheck = new CheckBox
+            {
+                Content = "启用单机自配大模型网关（联机已配 AI 时优先走云端，离线自动降级本地分词）",
+                IsChecked = _aiEnabled,
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = OrchardTheme.Brush(palette.Ink),
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            aiEnableCheck.Checked += (_, _) => _aiEnabled = true;
+            aiEnableCheck.Unchecked += (_, _) => _aiEnabled = false;
+            secAi.Children.Add(aiEnableCheck);
+
+            var presetWrap = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            foreach (var p in AiProviderPresetExtensions.All)
+            {
+                var capturedP = p;
+                var pBtn = BuildMiniActionPill(capturedP.Label(), palette, _aiPreset == capturedP, () =>
+                {
+                    _aiPreset = capturedP;
+                    if (capturedP != AiProviderPreset.Custom)
+                    {
+                        _aiProtocol = capturedP.DefaultProtocol();
+                        _aiBaseUrl = capturedP.DefaultBaseUrl();
+                        _aiModel = capturedP.DefaultModel();
+                    }
+                    _aiEnabled = true;
+                    RebuildUi();
+                });
+                pBtn.Margin = new Thickness(0, 0, 4, 4);
+                presetWrap.Children.Add(pBtn);
+            }
+            secAi.Children.Add(presetWrap);
+
+            var aiUrlBox = CreateStyledTextBox(_aiBaseUrl, palette, "API Base URL（如 https://api.deepseek.com/v1 或 http://127.0.0.1:11434/v1）");
+            aiUrlBox.TextChanged += (_, _) => _aiBaseUrl = aiUrlBox.Text;
+            aiUrlBox.Margin = new Thickness(0, 0, 0, 5);
+            secAi.Children.Add(aiUrlBox);
+
+            var aiRow2 = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            aiRow2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            aiRow2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) });
+
+            var aiModelBox = CreateStyledTextBox(_aiModel, palette, "模型名（如 deepseek-chat / qwen-plus / qwen2.5:7b）");
+            aiModelBox.TextChanged += (_, _) => _aiModel = aiModelBox.Text;
+            aiModelBox.Margin = new Thickness(0, 0, 5, 0);
+            Grid.SetColumn(aiModelBox, 0);
+            aiRow2.Children.Add(aiModelBox);
+
+            var aiKeyHost = new Grid();
+            var aiKeyHint = new TextBlock
+            {
+                Text = _aiPreset == AiProviderPreset.LocalOllama ? "本地 Ollama 可留空" : "API Key（Windows DPAPI 加密存储）",
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 9.5,
+                Foreground = OrchardTheme.Brush(palette.InkFaint),
+                Margin = new Thickness(7, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
+                Visibility = string.IsNullOrEmpty(_aiApiKeyInput) ? Visibility.Visible : Visibility.Collapsed
+            };
+            var aiKeyBox = new PasswordBox
+            {
+                Password = _aiApiKeyInput,
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 11,
+                Foreground = OrchardTheme.Brush(palette.Ink),
+                Background = OrchardTheme.Brush(palette.CardRaised),
+                BorderBrush = OrchardTheme.Brush(palette.LineStrong),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(6, 4, 6, 4)
+            };
+            aiKeyBox.PasswordChanged += (_, _) =>
+            {
+                _aiApiKeyInput = aiKeyBox.Password;
+                aiKeyHint.Visibility = string.IsNullOrEmpty(_aiApiKeyInput) ? Visibility.Visible : Visibility.Collapsed;
+            };
+            aiKeyHost.Children.Add(aiKeyBox);
+            aiKeyHost.Children.Add(aiKeyHint);
+            Grid.SetColumn(aiKeyHost, 1);
+            aiRow2.Children.Add(aiKeyHost);
+            secAi.Children.Add(aiRow2);
+
+            var aiBtnRow = new StackPanel { Orientation = Orientation.Horizontal };
+            aiBtnRow.Children.Add(BuildMiniActionPill("保存 AI 配置", palette, isPrimary: true, SaveAiSettings));
+            var testAiBtn = BuildMiniActionPill(_isTestingAi ? "连通测试中…" : "测试连通", palette, isPrimary: false, TestAiConnectionAsync);
+            testAiBtn.Margin = new Thickness(6, 0, 0, 0);
+            aiBtnRow.Children.Add(testAiBtn);
+            secAi.Children.Add(aiBtnRow);
+
+            if (!string.IsNullOrEmpty(_aiStatusMessage))
+            {
+                secAi.Children.Add(new TextBlock
+                {
+                    Text = _aiStatusMessage,
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    Foreground = OrchardTheme.Brush(palette.Brand),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 5, 0, 0)
+                });
+            }
+            bodyCol.Children.Add(WrapSectionBox("灵犀 AI 自然语言引擎（DeepSeek / 千问 / OpenAI / Ollama）", secAi, palette));
+
+            // Section 2c: 外部日历 ICS 订阅与本地导入（飞书 / Outlook / iCloud / 课表）
+            var secIcs = new StackPanel { Orientation = Orientation.Vertical };
+            var icsGrid = new Grid { Margin = new Thickness(0, 0, 0, 5) };
+            icsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.6, GridUnitType.Star) });
+            icsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
+
+            var icsUrlBox = CreateStyledTextBox(_icsUrlInput, palette, "粘贴 https:// 或 webcal:// 日历订阅地址");
+            icsUrlBox.TextChanged += (_, _) => _icsUrlInput = icsUrlBox.Text;
+            icsUrlBox.Margin = new Thickness(0, 0, 5, 0);
+            Grid.SetColumn(icsUrlBox, 0);
+            icsGrid.Children.Add(icsUrlBox);
+
+            var icsNameBox = CreateStyledTextBox(_icsNameInput, palette, "日历备注名（如：飞书会议 / 课表）");
+            icsNameBox.TextChanged += (_, _) => _icsNameInput = icsNameBox.Text;
+            Grid.SetColumn(icsNameBox, 1);
+            icsGrid.Children.Add(icsNameBox);
+            secIcs.Children.Add(icsGrid);
+
+            var icsBtns = new StackPanel { Orientation = Orientation.Horizontal };
+            icsBtns.Children.Add(BuildMiniActionPill(_isFetchingIcs ? "拉取中…" : "订阅并拉取", palette, isPrimary: true, AddIcsSubscriptionAsync));
+            var impIcsBtn = BuildMiniActionPill("导入本地 .ics…", palette, isPrimary: false, ImportLocalIcsFile);
+            impIcsBtn.Margin = new Thickness(6, 0, 6, 0);
+            icsBtns.Children.Add(impIcsBtn);
+            if (_store.CalendarSubscriptions.Count > 0)
+            {
+                icsBtns.Children.Add(BuildMiniActionPill("刷新全部", palette, isPrimary: false, RefreshAllIcsAsync));
+            }
+            secIcs.Children.Add(icsBtns);
+
+            if (!string.IsNullOrEmpty(_icsStatusMessage))
+            {
+                secIcs.Children.Add(new TextBlock
+                {
+                    Text = _icsStatusMessage,
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    Foreground = OrchardTheme.Brush(palette.InkSoft),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 5, 0, 0)
+                });
+            }
+
+            if (_store.CalendarSubscriptions.Count > 0)
+            {
+                var subList = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 6, 0, 0) };
+                foreach (var sub in _store.CalendarSubscriptions)
+                {
+                    var capturedSub = sub;
+                    var sr = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+                    sr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    sr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    sr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    sr.Children.Add(new Ellipse
+                    {
+                        Width = 7,
+                        Height = 7,
+                        Fill = OrchardTheme.HexBrush(capturedSub.Color),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 0, 6, 0)
+                    });
+
+                    string statusInfo = !string.IsNullOrEmpty(capturedSub.LastError)
+                        ? $"{capturedSub.Name} · {capturedSub.LastError}"
+                        : $"{capturedSub.Name} · 已缓存";
+                    var stTb = new TextBlock
+                    {
+                        Text = statusInfo,
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10,
+                        Foreground = OrchardTheme.Brush(!string.IsNullOrEmpty(capturedSub.LastError) ? palette.Brand : palette.Ink),
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    };
+                    Grid.SetColumn(stTb, 1);
+                    sr.Children.Add(stTb);
+
+                    var rmBtn = OrchardTheme.CreateBareButton(
+                        OrchardTheme.CreateVectorIcon(VectorIconKind.CloseX, 9, palette.InkFaint, 1.8),
+                        "移除此日历订阅",
+                        onClick: () =>
+                        {
+                            _store.RemoveCalendarSubscription(capturedSub.Id);
+                            RebuildUi();
+                        });
+                    Grid.SetColumn(rmBtn, 2);
+                    sr.Children.Add(rmBtn);
+                    subList.Children.Add(sr);
+                }
+                secIcs.Children.Add(subList);
+            }
+            bodyCol.Children.Add(WrapSectionBox("外部日历 ICS 同屏订阅（飞书 / Outlook / iCloud / 课表）", secIcs, palette));
+
             // Section 3: 桌面驻留与多版本维护
             var sec3 = new StackPanel { Orientation = Orientation.Vertical };
             var pinRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 7) };
@@ -2333,6 +2692,102 @@ namespace GuoQianDesk.Windows.Views
                 _isAuthenticating = false;
                 RebuildUi();
             }
+        }
+
+        private void SaveAiSettings()
+        {
+            var cfg = new AiProviderConfig
+            {
+                Enabled = _aiEnabled,
+                Preset = _aiPreset,
+                ProtocolKind = _aiProtocol,
+                BaseUrl = _aiBaseUrl.Trim(),
+                Model = _aiModel.Trim(),
+                Temperature = 0.2
+            };
+            _store.UpdateAiConfig(cfg, _aiApiKeyInput.Trim());
+            _aiStatusMessage = "✓ 已保存灵犀 AI 配置（API Key 已使用 Windows DPAPI 本地加密保护）";
+            RebuildUi();
+        }
+
+        private async void TestAiConnectionAsync()
+        {
+            if (_isTestingAi) return;
+            SaveAiSettings();
+            _isTestingAi = true;
+            _aiStatusMessage = "正在测试大模型接口连通性…";
+            RebuildUi();
+            try
+            {
+                _aiStatusMessage = await _store.AiClient.TestDirectConnectionAsync(_store.AiConfig, _aiApiKeyInput.Trim());
+            }
+            catch (Exception ex)
+            {
+                _aiStatusMessage = $"连通未通过：{ex.Message}";
+            }
+            finally
+            {
+                _isTestingAi = false;
+                RebuildUi();
+            }
+        }
+
+        private async void AddIcsSubscriptionAsync()
+        {
+            if (_isFetchingIcs || string.IsNullOrWhiteSpace(_icsUrlInput)) return;
+            _isFetchingIcs = true;
+            _icsStatusMessage = "正在拉取并解析 .ics 日历…";
+            RebuildUi();
+            string? err = await _store.AddAndFetchCalendarSubscriptionAsync(_icsUrlInput.Trim(), _icsNameInput.Trim());
+            _isFetchingIcs = false;
+            if (err == null)
+            {
+                _icsUrlInput = "";
+                _icsNameInput = "";
+                _icsStatusMessage = "✓ 已订阅并同屏载入外部日历日程";
+            }
+            else
+            {
+                _icsStatusMessage = err;
+            }
+            RebuildUi();
+        }
+
+        private void ImportLocalIcsFile()
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "导入本地 .ics 日历文件（课表 / 会议日程）",
+                Filter = "iCalendar 日历文件 (*.ics)|*.ics|所有文件 (*.*)|*.*"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            try
+            {
+                string text = File.ReadAllText(dlg.FileName);
+                string defaultName = string.IsNullOrWhiteSpace(_icsNameInput)
+                    ? IoPath.GetFileNameWithoutExtension(dlg.FileName)
+                    : _icsNameInput.Trim();
+                _store.ImportLocalIcsContent(text, defaultName);
+                _icsNameInput = "";
+                _icsStatusMessage = $"✓ 已导入本地日历：{defaultName}";
+            }
+            catch (Exception ex)
+            {
+                _icsStatusMessage = $"导入 .ics 失败：{ex.Message}";
+            }
+            RebuildUi();
+        }
+
+        private async void RefreshAllIcsAsync()
+        {
+            if (_isFetchingIcs) return;
+            _isFetchingIcs = true;
+            _icsStatusMessage = "正在刷新全部订阅日历…";
+            RebuildUi();
+            await _store.RefreshCalendarSubscriptionsAsync();
+            _isFetchingIcs = false;
+            _icsStatusMessage = "✓ 已完成外部日历刷新";
+            RebuildUi();
         }
 
         private async void CheckGitHubUpdateAsync()

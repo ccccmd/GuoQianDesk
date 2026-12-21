@@ -57,6 +57,7 @@ namespace GuoQianDesk.Tests
                 RunOutboxAndWorkspaceCoordinatorSuite();
                 RunSyncProtocolVaultAndSemverSuite();
                 RunVisualImpactV21Suite();
+                RunShiGuangXuParityV22Suite();
 
                 Console.WriteLine($"==> GuoQianDesk.Tests Summary: {_passed} passed, {_failed} failed.");
                 return _failed == 0 ? 0 : 1;
@@ -674,6 +675,199 @@ namespace GuoQianDesk.Tests
                 store.SwitchThemeWithCurtain(WorkspaceCoordinator.ThemeStyle.EmberNight, 0.72, 0.08);
                 ExpectEqual(store.CurrentTheme, WorkspaceCoordinator.ThemeStyle.EmberNight, "Circular curtain switched theme to EmberNight");
                 Expect(store.ActiveThemeReveal != null, "ThemeRevealTransition snapshot emitted");
+            }
+            finally
+            {
+                try { if (Directory.Exists(wsDir)) Directory.Delete(wsDir, recursive: true); } catch { }
+            }
+        }
+
+        // =====================================================================
+        // Suite 9: v2.2.0「灵犀理签」对标时光序全闭环测试（NL批量生签/提醒词法/倒数日/四象限/ICS解析/双车道布局/朝夕复盘）
+        // =====================================================================
+        private static void RunShiGuangXuParityV22Suite()
+        {
+            Console.WriteLine("==> [9/9] Running v2.2.0 ShiGuangXu Parity Suite (NL Batch, Reminders, Countdowns, Matrix, ICS & Daily Review)...");
+            var tz = TimeZoneHelper.Resolve("Asia/Shanghai");
+            var baseNow = TimeZoneHelper.Instant(2026, 12, 17, 10, 0, 0, tz);
+            string wsDir = Path.Combine(Path.GetTempPath(), $"guoqian_v22_test_{Guid.NewGuid():N}");
+
+            try
+            {
+                using var store = new WorkspaceCoordinator(wsDir, "2.2.0");
+
+                // 1. 自然语言多句切分、跨句上下文日期继承（"明天"）、内联/缩进子任务与提醒偏移计算
+                string multiParagraph =
+                    "明天上午9点半组会汇报（梳理核心结论大纲、汇总实验对比图表） 提前15分钟提醒 #科研 !!；下午3点评审第三章初稿 45m，晚上8点有氧慢跑30分钟\n" +
+                    "  - 准备跑鞋与心率带";
+                var batchDrafts = NaturalLanguageBatchEngine.ParseBatch(multiParagraph, store.Lists, store.Tags, tz, baseNow);
+                ExpectEqual(batchDrafts.Count, 3, "Multi-clause paragraph splits into 3 top-level ProposedTaskDraft items");
+                ExpectEqual(TimeZoneHelper.Ymd(batchDrafts[0].PlanIso, tz), "2026-12-18", "Clause 1 scheduled on tomorrow 2026-12-18");
+                ExpectEqual(TimeZoneHelper.Hm(batchDrafts[0].PlanIso, tz), "09:30", "Clause 1 clock is 09:30");
+                ExpectEqual(batchDrafts[0].RemindOffsetMin, 15, "Clause 1 extracted RemindOffsetMin = 15");
+                ExpectEqual(TimeZoneHelper.Hm(batchDrafts[0].ReminderIso, tz), "09:15", "Clause 1 ReminderIso calculated at 09:15");
+                ExpectEqual(batchDrafts[0].Subtasks.Count, 2, "Clause 1 extracted 2 inline parenthetical subtasks");
+                ExpectEqual(TimeZoneHelper.Ymd(batchDrafts[1].PlanIso, tz), "2026-12-18", "Clause 2 inherits '明天' date context");
+                ExpectEqual(TimeZoneHelper.Hm(batchDrafts[1].PlanIso, tz), "15:00", "Clause 2 clock is 15:00");
+                ExpectEqual(batchDrafts[1].DurationMin, 45, "Clause 2 DurationMin is 45 without colliding with reminder");
+                ExpectEqual(TimeZoneHelper.Ymd(batchDrafts[2].PlanIso, tz), "2026-12-18", "Clause 3 inherits '明天' date context");
+                ExpectEqual(batchDrafts[2].Subtasks.FirstOrDefault(), "准备跑鞋与心率带", "Indented bullet attached to Clause 3");
+
+                // 相对倒计时提醒词法："20分钟后提醒我喝温水"
+                var relParsed = QuickCaptureParser.Parse("20分钟后提醒我喝温水", store.Lists, store.Tags, tz, baseNow);
+                ExpectEqual(relParsed.Title, "喝温水", "Relative reminder stripped cleanly leaving clean title");
+                ExpectEqual(TimeZoneHelper.Hm(relParsed.ReminderIso, tz), "10:20", "20m relative reminder set to 10:20");
+
+                // 2. LLM 推理标签剥离、JSON 提炼与密钥脱敏防御
+                const string noisyLlm =
+                    "<think>先分析用户的答辩准备节奏...</think>\n```json\n" +
+                    "{\"tasks\":[{\"title\":\"整理答辩核心PPT\",\"plan_at\":\"2026-12-20\",\"plan_hm\":\"14:00\",\"remind_offset_min\":30,\"duration_min\":60,\"priority\":2,\"tags\":[\"答辩\"],\"list_hint\":\"tanghulu\",\"subtasks\":[\"导出高分消融图\",\"编写逐页讲稿\"]}]}\n```";
+                var decodedLlm = AiAssistantClient.DecodeLlmTasksJson(noisyLlm, store.Lists, tz);
+                ExpectEqual(decodedLlm?.Count ?? 0, 1, "DecodeLlmTasksJson strips <think> and ```json fences");
+                ExpectEqual(decodedLlm?[0].FruitKind, FruitKind.Tanghulu, "LLM list_hint mapped to Tanghulu");
+                ExpectEqual(TimeZoneHelper.Hm(decodedLlm?[0].ReminderIso, tz), "13:30", "LLM remind_offset_min 30 -> 13:30");
+                string redacted = AiAssistantClient.RedactSecrets(
+                    "Error 401 with key sk-proj-AbCdEf1234567890 and Bearer mySuperSecretToken999",
+                    "mySuperSecretToken999");
+                Expect(!redacted.Contains("AbCdEf1234567890", StringComparison.Ordinal) &&
+                       !redacted.Contains("mySuperSecretToken999", StringComparison.Ordinal),
+                       "API keys redacted from error output");
+
+                // 3. 批量拟签入库与一键整批撤销
+                int beforeTotal = store.SelectedDayTasks.Count;
+                int createdCount = store.CommitProposedBatch(new List<ProposedTaskDraft>
+                {
+                    new()
+                    {
+                        Selected = true,
+                        Title = "灵犀批量父任务",
+                        FruitKind = FruitKind.Tanghulu,
+                        PlanIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(2026, 12, 17, 11, 0, 0, tz)),
+                        DurationMin = 45,
+                        Priority = 2,
+                        Subtasks = new List<string> { "灵犀子步骤A", "灵犀子步骤B" }
+                    }
+                });
+                ExpectEqual(createdCount, 3, "CommitProposedBatch creates 1 parent + 2 child tasks");
+                Expect(store.SelectedDayTasks.Any(t => t.Title == "灵犀批量父任务"), "Batch parent visible in SelectedDayTasks");
+                store.PerformUndo(store.UndoStack.First());
+                ExpectEqual(store.SelectedDayTasks.Count, beforeTotal, "Whole-batch Undo removes parent and all generated subtasks atomically");
+
+                // 4. 准点提醒去重投递与 Snooze 稍后提醒重武装
+                var firedIds = new List<int>();
+                store.ReminderFired += item => firedIds.Add(item.RealTaskId);
+                string dueRemIso = TimeZoneHelper.FormatIso(baseNow.AddSeconds(-30));
+                var remTask = store.CreateTask(new TaskDraft
+                {
+                    Title = "准点提醒测试签",
+                    PlanAt = dueRemIso,
+                    ReminderAt = dueRemIso
+                })!;
+                store.CheckDueRemindersNow(baseNow);
+                Expect(firedIds.Contains(remTask.RealTaskId), "Due reminder fires ReminderFired event");
+                int fireCount1 = firedIds.Count;
+                store.CheckDueRemindersNow(baseNow.AddSeconds(10));
+                ExpectEqual(firedIds.Count, fireCount1, "Delivered reminder does not duplicate-fire for same ReminderAt");
+                store.SnoozeReminder(remTask, 10, baseNow);
+                store.CheckDueRemindersNow(baseNow.AddMinutes(11));
+                ExpectEqual(firedIds.Count, fireCount1 + 1, "Snoozed +10m reminder re-arms and fires at +11m");
+
+                // 5. 吉日倒数签（未来倒数、过往正数纪念、每年循环跨年滚算）
+                var futureCd = store.SaveCountdown(null, "论文截稿", "2027-01-04", CountdownRecurrence.None, FruitKind.Tanghulu)!;
+                ExpectEqual(futureCd.DaysDelta("2026-12-17"), 18, "Countdown future DaysDelta == +18");
+                var pastCd = store.SaveCountdown(null, "立项纪念日", "2025-12-17", CountdownRecurrence.None, FruitKind.Bread)!;
+                ExpectEqual(pastCd.DaysDelta("2026-12-17"), -365, "Anniversary past DaysDelta == -365");
+                var yearlyBirthday = store.SaveCountdown(null, "生日", "2000-02-29", CountdownRecurrence.Yearly, FruitKind.Lemon)!;
+                ExpectEqual(yearlyBirthday.ResolvedTargetYmd("2026-12-17"), "2027-02-28", "Yearly Feb-29 birthday rolls to 2027-02-28 in non-leap year");
+
+                // 6. RFC 5545 `.ics` 折行/VALARM屏蔽/RRULE展开 & `LayoutColumnBlocks` 双车道防碰撞算法
+                const string sampleIcs =
+                    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n" +
+                    "SUMMARY:飞书产品架构周\r\n 会\r\n" +
+                    "DTSTART;TZID=Asia/Shanghai:20261214T100000\r\n" +
+                    "DTEND;TZID=Asia/Shanghai:20261214T113000\r\n" +
+                    "RRULE:FREQ=WEEKLY;BYDAY=MO,TH;COUNT=4\r\n" +
+                    "BEGIN:VALARM\r\nSUMMARY:闹钟内部标题应被忽略\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n" +
+                    "END:VEVENT\r\nEND:VCALENDAR";
+                var winStart = TimeZoneHelper.Instant(2026, 12, 14, 0, 0, 0, tz);
+                var winEnd = TimeZoneHelper.Instant(2026, 12, 20, 23, 59, 0, tz);
+                var icsEvents = IcsAndTimelineLayoutEngine.ParseIcsEvents(sampleIcs, 1, "飞书日历", "#3B6E8C", winStart, winEnd, tz);
+                ExpectEqual(icsEvents.Count, 2, "RRULE WEEKLY BYDAY=MO,TH expands to 2 occurrences in week window");
+                ExpectEqual(icsEvents[0].Summary, "飞书产品架构周会", "Unfolded SUMMARY preserved and nested VALARM SUMMARY ignored");
+
+                var layoutAdj = IcsAndTimelineLayoutEngine.LayoutColumnBlocks(new[]
+                {
+                    new IcsAndTimelineLayoutEngine.TimelineInputBlock(540, 600),
+                    new IcsAndTimelineLayoutEngine.TimelineInputBlock(600, 660)
+                }, 2);
+                ExpectEqual(layoutAdj.Placements[0].HasConflict, false, "Touching blocks 09:00-10:00 & 10:00-11:00 have NO conflict");
+                ExpectEqual(layoutAdj.Placements[0].TotalLanes, 1, "Touching blocks each occupy full single lane");
+
+                var layoutOverlap = IcsAndTimelineLayoutEngine.LayoutColumnBlocks(new[]
+                {
+                    new IcsAndTimelineLayoutEngine.TimelineInputBlock(840, 900),
+                    new IcsAndTimelineLayoutEngine.TimelineInputBlock(855, 915),
+                    new IcsAndTimelineLayoutEngine.TimelineInputBlock(860, 890)
+                }, 2);
+                ExpectEqual(layoutOverlap.Placements[0].HasConflict, true, "Overlapping blocks flagged with HasConflict");
+                ExpectEqual(layoutOverlap.MoreClusters.FirstOrDefault()?.Count ?? 0, 2, "Second lane folds 2 overflowing overlapping items into +N summary");
+
+                // 7. 科学四象限拖拽调级、空闲时间盒避让 ICS 会议 & 夕拾复盘顺延（保护循环锚点）
+                store.SelectDay(store.TodayYmd);
+                store.ImportLocalIcsContent(sampleIcs, "飞书日历");
+                int? breadListId = store.Lists.FirstOrDefault(l => l.Kind == ListKind.Bread)?.Id;
+                var qTask = store.CreateTask(new TaskDraft
+                {
+                    Title = "四象限测试日常签",
+                    ListId = breadListId,
+                    PlanAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(2026, 12, 25, 0, 0, 0, tz)),
+                    Priority = 0,
+                    DurationMin = 45
+                })!;
+                ExpectEqual(EisenhowerQuadrantExtensions.Classify(qTask, store.TodayYmd, tz), EisenhowerQuadrant.Routine, "Future low-priority bread task starts in Routine");
+                Expect(store.MoveTaskToQuadrant(qTask, EisenhowerQuadrant.UrgentImportant), "Moved task to UrgentImportant");
+                var movedQTask = store.TodayTasks.FirstOrDefault(t => t.RealTaskId == qTask.RealTaskId);
+                Expect(movedQTask != null && movedQTask.Priority >= 1, "Quadrant move elevated priority and scheduled to today");
+
+                var thursdayIcs = icsEvents.Where(e => TimeZoneHelper.Ymd(e.StartIso, tz) == "2026-12-17").ToList();
+                var packedSlots = NaturalLanguageBatchEngine.PackSmartDailySlots("2026-12-17", new[] { movedQTask! }, thursdayIcs, "2026-12-17", tz);
+                Expect(packedSlots.Count > 0, "PackSmartDailySlots produced daily time-box slot");
+                if (packedSlots.Count > 0)
+                {
+                    string sHm = packedSlots[0].StartHm;
+                    Expect(!(string.CompareOrdinal(sHm, "10:00") >= 0 && string.CompareOrdinal(sHm, "11:30") < 0),
+                        $"PackSmartDailySlots avoided 10:00-11:30 ICS busy window (got {sHm})");
+                }
+
+                var (ty, tm, td) = TimeZoneHelper.ParseYmd(store.TodayYmd)!.Value;
+                string todayNineIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 9, 0, 0, tz));
+                var recurTask = store.CreateTask(new TaskDraft
+                {
+                    Title = "每日网球挥拍不可被顺延挪锚",
+                    DueAt = todayNineIso,
+                    Recur = new RecurRule { Freq = Freq.Daily, Interval = 1 }
+                })!;
+                int deferredCount = store.SaveEveningReview(store.TodayYmd, "今日三言：架构清朗，落笔有神。", deferRemainingToTomorrow: true);
+                Expect(deferredCount >= 1, "Evening review deferred pending non-recurring tasks to tomorrow");
+                ExpectEqual(store.SelectedDayReview?.ReflectionText, "今日三言：架构清朗，落笔有神。", "Evening reflection persisted in SQLite daily_reviews");
+                var afterRecur = store.TodayTasks.FirstOrDefault(t => t.RealTaskId == recurTask.RealTaskId);
+                ExpectEqual(afterRecur?.DueAt, todayNineIso, "Recurring task DueAt anchor untouched by evening batch deferral");
+
+                // v3 JSON 备份导出与导入完整保留 countdowns / calendar_subscriptions / daily_reviews
+                string backupPath = Path.Combine(wsDir, "v3-backup.json");
+                store.ExportStandaloneJson(backupPath);
+                string wsDir2 = Path.Combine(Path.GetTempPath(), $"guoqian_v22_restore_{Guid.NewGuid():N}");
+                try
+                {
+                    using var store2 = new WorkspaceCoordinator(wsDir2, "2.2.0");
+                    store2.ImportStandaloneJson(backupPath);
+                    ExpectEqual(store2.Countdowns.Count, store.Countdowns.Count, "v3 backup restored countdowns");
+                    ExpectEqual(store2.CalendarSubscriptions.Count, store.CalendarSubscriptions.Count, "v3 backup restored calendar_subscriptions");
+                }
+                finally
+                {
+                    try { if (Directory.Exists(wsDir2)) Directory.Delete(wsDir2, recursive: true); } catch { }
+                }
             }
             finally
             {

@@ -16,6 +16,9 @@ public struct TaskRowView: View {
     public var dragSession: StickerDragSession?
     public var onEndDragSession: (() -> Void)?
     public var onInkBloom: (() -> Void)?
+    public var onAiDecompose: ((String, String) async -> [DecomposeStepItem])?
+    public var onCommitDecomposedSteps: (([DecomposeStepItem]) -> Void)?
+    public var onPinAsCountdown: (() -> Void)?
     public let onToggleComplete: (TaskItem) -> Void
     public let onToggleExpandSubtasks: () -> Void
     public let onAddSubtask: (String) -> Void
@@ -48,6 +51,9 @@ public struct TaskRowView: View {
         dragSession: StickerDragSession? = nil,
         onEndDragSession: (() -> Void)? = nil,
         onInkBloom: (() -> Void)? = nil,
+        onAiDecompose: ((String, String) async -> [DecomposeStepItem])? = nil,
+        onCommitDecomposedSteps: (([DecomposeStepItem]) -> Void)? = nil,
+        onPinAsCountdown: (() -> Void)? = nil,
         onToggleComplete: @escaping (TaskItem) -> Void,
         onToggleExpandSubtasks: @escaping () -> Void,
         onAddSubtask: @escaping (String) -> Void,
@@ -69,6 +75,9 @@ public struct TaskRowView: View {
         self.dragSession = dragSession
         self.onEndDragSession = onEndDragSession
         self.onInkBloom = onInkBloom
+        self.onAiDecompose = onAiDecompose
+        self.onCommitDecomposedSteps = onCommitDecomposedSteps
+        self.onPinAsCountdown = onPinAsCountdown
         self.onToggleComplete = onToggleComplete
         self.onToggleExpandSubtasks = onToggleExpandSubtasks
         self.onAddSubtask = onAddSubtask
@@ -478,6 +487,17 @@ public struct TaskRowView: View {
                 task: task,
                 lists: lists,
                 palette: palette,
+                onAiDecompose: onAiDecompose,
+                onCommitDecomposedSteps: { steps in
+                    onCommitDecomposedSteps?(steps)
+                    showEditPopover = false
+                },
+                onPinAsCountdown: onPinAsCountdown.map { action in
+                    {
+                        action()
+                        showEditPopover = false
+                    }
+                },
                 onSave: { title, notes, prio in
                     onSaveEdit(title, notes, prio)
                     showEditPopover = false
@@ -514,6 +534,9 @@ public struct TaskRowView: View {
                 }
                 Button("展开子任务串") { onToggleExpandSubtasks() }
                 Button("设为此轮专注目标") { onFocusTask() }
+                if let pinCD = onPinAsCountdown {
+                    Button("设为置顶吉日倒数签") { pinCD() }
+                }
                 Divider()
                 Button("抹去任务（可摘回）", role: .destructive) { onEraseDelete() }
             }
@@ -526,6 +549,9 @@ private struct TaskEditPopoverView: View {
     let task: TaskItem
     let lists: [TaskList]
     let palette: OrchardPalette
+    let onAiDecompose: ((String, String) async -> [DecomposeStepItem])?
+    let onCommitDecomposedSteps: (([DecomposeStepItem]) -> Void)?
+    let onPinAsCountdown: (() -> Void)?
     let onSave: (String, String, Int) -> Void
     let onReschedule: (Int) -> Void
     let onMoveList: (Int?) -> Void
@@ -537,11 +563,16 @@ private struct TaskEditPopoverView: View {
     @ViewState private var priority: Int
     @ViewState private var selectedListID: Int?
     @ViewState private var confirmDiscard: Bool = false
+    @ViewState private var isDecomposing: Bool = false
+    @ViewState private var decomposedSteps: [DecomposeStepItem] = []
 
     init(
         task: TaskItem,
         lists: [TaskList],
         palette: OrchardPalette,
+        onAiDecompose: ((String, String) async -> [DecomposeStepItem])? = nil,
+        onCommitDecomposedSteps: (([DecomposeStepItem]) -> Void)? = nil,
+        onPinAsCountdown: (() -> Void)? = nil,
         onSave: @escaping (String, String, Int) -> Void,
         onReschedule: @escaping (Int) -> Void,
         onMoveList: @escaping (Int?) -> Void,
@@ -551,6 +582,9 @@ private struct TaskEditPopoverView: View {
         self.task = task
         self.lists = lists
         self.palette = palette
+        self.onAiDecompose = onAiDecompose
+        self.onCommitDecomposedSteps = onCommitDecomposedSteps
+        self.onPinAsCountdown = onPinAsCountdown
         self.onSave = onSave
         self.onReschedule = onReschedule
         self.onMoveList = onMoveList
@@ -728,6 +762,93 @@ private struct TaskEditPopoverView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
+            }
+
+            // v2.2.0 灵犀子任务拆解与置顶倒数签快捷栏
+            if onAiDecompose != nil || onPinAsCountdown != nil {
+                HStack(spacing: 6) {
+                    if let decompose = onAiDecompose {
+                        Button {
+                            let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !clean.isEmpty else { return }
+                            isDecomposing = true
+                            Task { @MainActor in
+                                decomposedSteps = await decompose(clean, notes)
+                                isDecomposing = false
+                            }
+                        } label: {
+                            HStack(spacing: 3.5) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                Text(isDecomposing ? "拆解中…" : "灵犀拆解步骤")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .foregroundStyle(palette.brand)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(palette.brandSoft, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isDecomposing)
+                    }
+
+                    if let pinCD = onPinAsCountdown {
+                        Button {
+                            saveDraftIfDirty()
+                            pinCD()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "pin.fill")
+                                    .font(.system(size: 9))
+                                Text("设为倒数签")
+                                    .font(.system(size: 10, weight: .medium))
+                            }
+                            .foregroundStyle(palette.inkSoft)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(palette.trayBg, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                }
+            }
+
+            if !decomposedSteps.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach($decomposedSteps) { $step in
+                        HStack(spacing: 5) {
+                            Toggle("", isOn: $step.selected)
+                                .labelsHidden()
+                                .toggleStyle(.checkbox)
+                                .controlSize(.mini)
+                            Text(step.title)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(palette.ink)
+                                .lineLimit(1)
+                            Spacer()
+                            if let d = step.durationMin {
+                                Text("\(d)m")
+                                    .font(.system(size: 9, design: .monospaced))
+                                    .foregroundStyle(palette.inkFaint)
+                            }
+                        }
+                    }
+                    HStack {
+                        Spacer()
+                        Button("添入子任务串（\(decomposedSteps.filter(\.selected).count)）") {
+                            saveDraftIfDirty()
+                            onCommitDecomposedSteps?(decomposedSteps)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(palette.brand)
+                        .controlSize(.mini)
+                        .disabled(decomposedSteps.filter(\.selected).isEmpty)
+                    }
+                }
+                .padding(7)
+                .background(palette.card, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line, lineWidth: 1))
             }
 
             // 软胶橡皮擦掉屑软删胶囊

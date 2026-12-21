@@ -47,6 +47,11 @@ public struct StickerRootView: View {
     }
 
     public var body: some View {
+        attachSmartSheets(to: stageSwitchContent)
+    }
+
+    @ViewBuilder
+    private var stageSwitchContent: some View {
         ZStack {
             switch effectiveStage {
             case .edgeRibbon:
@@ -92,17 +97,57 @@ public struct StickerRootView: View {
         }
         .sheet(isPresented: $showDayPoster) {
             DaySummaryPosterSheetView(
-                dayYMD: store.todayYMD,
-                almanac: SolarAlmanac.compute(for: store.todayYMD),
-                tasks: store.todayTasks,
+                dayYMD: store.selectedDayYMD,
+                almanac: SolarAlmanac.compute(for: store.selectedDayYMD),
+                tasks: store.selectedDayTasks,
                 unlockedSealCount: store.unlockedSealCount,
-                palette: palette
+                reflectionText: store.selectedDayReview?.reflection_text,
+                palette: palette,
+                onOpenEveningReview: {
+                    store.isDailyReviewSheetOpen = true
+                }
             ) {
                 showDayPoster = false
             }
             .onAppear { NotificationCenter.default.post(name: .gqBeginInteractiveElevation, object: nil) }
             .onDisappear { NotificationCenter.default.post(name: .gqEndInteractiveElevation, object: nil) }
         }
+    }
+
+    private func attachSmartSheets<Content: View>(to content: Content) -> some View {
+        content
+            .sheet(isPresented: $store.isAiComposerOpen) {
+                AiDraftComposerSheetView(store: store, palette: palette) {
+                    store.isAiComposerOpen = false
+                }
+                .onAppear { NotificationCenter.default.post(name: .gqBeginInteractiveElevation, object: nil) }
+                .onDisappear { NotificationCenter.default.post(name: .gqEndInteractiveElevation, object: nil) }
+            }
+            .sheet(isPresented: $store.isCountdownCabinetOpen) {
+                CountdownCabinetSheetView(store: store, palette: palette) {
+                    store.isCountdownCabinetOpen = false
+                }
+                .onAppear { NotificationCenter.default.post(name: .gqBeginInteractiveElevation, object: nil) }
+                .onDisappear { NotificationCenter.default.post(name: .gqEndInteractiveElevation, object: nil) }
+            }
+            .sheet(isPresented: $store.isDailyPlanSheetOpen) {
+                DailySmartPlanSheetView(store: store, palette: palette) {
+                    store.isDailyPlanSheetOpen = false
+                }
+                .onAppear { NotificationCenter.default.post(name: .gqBeginInteractiveElevation, object: nil) }
+                .onDisappear { NotificationCenter.default.post(name: .gqEndInteractiveElevation, object: nil) }
+            }
+            .sheet(isPresented: $store.isDailyReviewSheetOpen) {
+                EveningReviewSheetView(
+                    store: store,
+                    palette: palette,
+                    onOpenPoster: { showDayPoster = true }
+                ) {
+                    store.isDailyReviewSheetOpen = false
+                }
+                .onAppear { NotificationCenter.default.post(name: .gqBeginInteractiveElevation, object: nil) }
+                .onDisappear { NotificationCenter.default.post(name: .gqEndInteractiveElevation, object: nil) }
+            }
     }
 
     // MARK: - Stage 0: 屏幕边缘 26pt 宣纸竹签呼吸条（搭载高斯距离核 Dock 波浪连续放大 14pt -> 26pt）
@@ -223,6 +268,67 @@ public struct StickerRootView: View {
                         }
                     )
 
+                    // 2b. 到点提醒卡内联提示带（与右上角悬浮宣纸提醒签同步联动）
+                    if let dueAlert = store.activeReminderAlerts.first {
+                        HStack(spacing: 5) {
+                            Image(systemName: "bell.badge.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(palette.brand)
+                            Text(dueAlert.title)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(palette.ink)
+                                .lineLimit(1)
+                            Spacer(minLength: 2)
+                            Button("完成") {
+                                HapticsEngine.stamp()
+                                store.completeFromReminder(dueAlert)
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(palette.onBrand)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(palette.brand, in: Capsule())
+
+                            Button("+10m") {
+                                HapticsEngine.tick()
+                                store.snoozeReminder(dueAlert, minutes: 10)
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(palette.brand)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 2)
+                            .background(palette.brandSoft, in: Capsule())
+
+                            Button {
+                                store.dismissReminderAlert(taskID: dueAlert.realTaskID)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(palette.inkFaint)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(palette.brandSoft.opacity(0.65), in: RoundedRectangle(cornerRadius: OrchardRadius.s))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: OrchardRadius.s)
+                                .strokeBorder(palette.brand.opacity(0.48), lineWidth: 1)
+                        )
+                    }
+
+                    // 2c. 「吉日倒数签」置顶折角签牌带（无置顶项时 0pt 自动折叠）
+                    CountdownPinnedRibbonView(
+                        pinnedItems: store.pinnedCountdowns,
+                        todayYMD: store.todayYMD,
+                        palette: palette,
+                        onOpenCabinet: {
+                            store.isCountdownCabinetOpen = true
+                        }
+                    )
+
                     // 3. 展卷态或专注中：黄铜细齿拉链番茄专注舱（含「守炉」流体青烟幕与「浮囊」迷你胶囊入口）
                     if isExpanded || store.isFocusLocked {
                         ZipperFocusCapsule(
@@ -251,10 +357,18 @@ public struct StickerRootView: View {
                         DaylightTimelineView(
                             dayYMD: store.selectedDayYMD,
                             isToday: store.selectedDayYMD == store.todayYMD,
+                            isExpanded: isExpanded,
                             tasks: store.selectedDayTasks,
+                            icsEvents: store.selectedDayIcsEvents,
                             timeZone: store.activeTimeZone,
                             palette: palette,
                             dragSession: dragSession,
+                            onOpenSmartPlan: {
+                                store.isDailyPlanSheetOpen = true
+                            },
+                            onResizeTaskDuration: { task, nextMinutes in
+                                store.resizeTaskDuration(task, minutes: nextMinutes)
+                            },
                             onSwitchToCalendar: {
                                 withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.80)) {
                                     store.calendarDisplayMode = .weekOrMonth
@@ -272,6 +386,7 @@ public struct StickerRootView: View {
                             selectedDayYMD: store.selectedDayYMD,
                             todayYMD: store.todayYMD,
                             summaries: store.monthSummaries,
+                            icsEventsByDay: store.monthIcsEventsByDay,
                             palette: palette,
                             dragSession: dragSession,
                             onSwitchToTimeline: {
@@ -304,7 +419,7 @@ public struct StickerRootView: View {
                         )
                     }
 
-                    // 5. 展卷态专属：液态游标 + 3D 全息探卡磨砂宣纸果袋栏
+                    // 5. 展卷态专属：液态游标 + 3D 全息探卡磨砂宣纸果袋栏 + 四象限/吉日/朝夕理签快捷带
                     if isExpanded {
                         FrostedBasketPocketBar(
                             countsByFruit: store.selectedDayPendingByFruit,
@@ -322,10 +437,41 @@ public struct StickerRootView: View {
                                 store.triggerInkBloom(normX: 0.5, normY: 0.48, colorHex: colorHex)
                             }
                         )
+
+                        expandedSmartToolbarRow
                     }
 
-                    // 6. 四果待办任务串列表
-                    taskListScrollArea(items: displayedItems)
+                    // 6. 四果待办任务串列表 ↔ 科学四象限（重要 × 紧急）2×2 宣纸宫格
+                    if isExpanded && store.taskListDisplayMode == .quadrantMatrix {
+                        EisenhowerMatrixView(
+                            tasks: displayedItems,
+                            subtasksByParent: store.subtasksByParent,
+                            todayYMD: store.todayYMD,
+                            timeZone: store.activeTimeZone,
+                            palette: palette,
+                            dragSession: dragSession,
+                            onEndDragSession: {
+                                dragSession.endDrag(coordinator: store, cardSize: cardSize)
+                            },
+                            onToggleComplete: { store.toggleComplete($0) },
+                            onInkBloom: { item in
+                                let hex = item.fruitKind?.defaultColorHex ?? item.list?.color ?? "#1E1B17"
+                                store.triggerInkBloom(normX: 0.48, normY: 0.62, colorHex: hex)
+                            },
+                            onMoveToQuadrant: { item, q in
+                                _ = store.moveTaskToQuadrant(item, quadrant: q)
+                            },
+                            onPinAsCountdown: { item in
+                                _ = store.pinTaskAsCountdown(item)
+                            },
+                            onFocusTask: { item in
+                                store.toggleFocusZipper(locked: true, taskTitle: item.title, taskID: item.realTaskID)
+                                store.isIncenseCurtainOpen = true
+                            }
+                        )
+                    } else {
+                        taskListScrollArea(items: displayedItems)
+                    }
 
                     // 7. 展卷态且列表内有可见已完成项时：朱砂软胶橡皮擦一键无损收纳滑轨
                     if isExpanded && visibleDoneCount > 0 {
@@ -341,7 +487,7 @@ public struct StickerRootView: View {
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
 
-                    // 8. 底部水彩荧光笔实时分词一句话速记框（含翻页灵感与回车化烟上浮）
+                    // 8. 底部水彩荧光笔实时分词一句话速记框（含翻页灵感、灵犀批量生签与回车化烟上浮）
                     QuickCaptureBarView(
                         lists: store.lists,
                         tags: store.tags,
@@ -351,6 +497,10 @@ public struct StickerRootView: View {
                             withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.78)) {
                                 store.isCommandPaletteOpen = true
                             }
+                        },
+                        onOpenAiComposer: { seed in
+                            store.aiComposerSeedText = seed
+                            store.isAiComposerOpen = true
                         },
                         onSubmitText: { raw in
                             store.quickAdd(rawInput: raw)
@@ -549,6 +699,97 @@ public struct StickerRootView: View {
 
     // MARK: - 子区块构建
 
+    private var expandedSmartToolbarRow: some View {
+        HStack(spacing: 5) {
+            // 列表 ↔ 四象限切换胶囊
+            HStack(spacing: 2) {
+                ForEach(WorkspaceCoordinator.TaskListDisplayMode.allCases, id: \.rawValue) { mode in
+                    let active = (store.taskListDisplayMode == mode)
+                    Button {
+                        HapticsEngine.tick()
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.80)) {
+                            store.taskListDisplayMode = mode
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: mode == .quadrantMatrix ? "square.grid.2x2" : "list.bullet")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text(mode.label)
+                                .font(.system(size: 9.5, weight: active ? .bold : .medium))
+                        }
+                        .foregroundStyle(active ? palette.onBrand : palette.inkSoft)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(active ? palette.brand : Color.clear, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2)
+            .background(palette.card.opacity(0.84), in: Capsule())
+            .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.9))
+
+            Spacer(minLength: 2)
+
+            Button {
+                HapticsEngine.tick()
+                store.isCountdownCabinetOpen = true
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "hourglass")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(store.countdowns.isEmpty ? "吉日" : "吉日·\(store.countdowns.count)")
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
+                .foregroundStyle(palette.inkSoft)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(palette.card.opacity(0.84), in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.9))
+            }
+            .buttonStyle(.plain)
+            .help("吉日倒数签与纪念日管理匣")
+
+            Button {
+                HapticsEngine.tick()
+                store.isDailyPlanSheetOpen = true
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "sun.horizon")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text("朝排")
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
+                .foregroundStyle(palette.inkSoft)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(palette.card.opacity(0.84), in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.9))
+            }
+            .buttonStyle(.plain)
+            .help("朝理辰光：智能将待办排入今日空闲时间盒")
+
+            Button {
+                HapticsEngine.tick()
+                store.isDailyReviewSheetOpen = true
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "moon.stars")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text("夕拾")
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
+                .foregroundStyle(palette.brand)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(palette.brandSoft.opacity(0.85), in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.brand.opacity(0.38), lineWidth: 0.9))
+            }
+            .buttonStyle(.plain)
+            .help("夕拾复盘笺：日结收果、未完一键顺延明日与三言手札")
+        }
+    }
+
     private func headerToolbar(isExpanded: Bool) -> some View {
         HStack(spacing: 4) {
             TearOffDayBadge(
@@ -712,58 +953,8 @@ public struct StickerRootView: View {
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(spacing: 4.5) {
                         ForEach(items) { item in
-                            TaskRowView(
-                                task: item,
-                                subtasks: store.subtasksByParent[item.id] ?? [],
-                                isSubtasksExpanded: store.expandedSubtaskParentIDs.contains(item.id),
-                                isSubtasksRecentlyCleared: store.recentlyClearedSubtaskParentID == item.id,
-                                isHighlighted: highlightedTaskID == item.id,
-                                todayYMD: store.todayYMD,
-                                timeZone: store.activeTimeZone,
-                                lists: store.lists,
-                                palette: palette,
-                                dragSession: dragSession,
-                                onEndDragSession: {
-                                    dragSession.endDrag(coordinator: store, cardSize: cardSize)
-                                },
-                                onInkBloom: {
-                                    let hex = item.fruitKind?.defaultColorHex ?? item.list?.color ?? "#1E1B17"
-                                    store.triggerInkBloom(normX: 0.12, normY: 0.64, colorHex: hex)
-                                },
-                                onToggleComplete: { store.toggleComplete($0) },
-                                onToggleExpandSubtasks: {
-                                    if store.expandedSubtaskParentIDs.contains(item.id) {
-                                        store.expandedSubtaskParentIDs.remove(item.id)
-                                    } else {
-                                        store.expandedSubtaskParentIDs.insert(item.id)
-                                    }
-                                    store.reloadAllFromActiveRepo()
-                                },
-                                onAddSubtask: { subTitle in
-                                    _ = store.createTask(draft: TaskDraft(
-                                        title: subTitle,
-                                        list_id: item.list_id,
-                                        parent_id: item.id
-                                    ))
-                                },
-                                onReschedule: { offset in
-                                    store.rescheduleTask(item, dayOffsetFromToday: offset)
-                                },
-                                onMoveList: { lid in
-                                    store.updateTask(item, listID: .some(lid))
-                                },
-                                onSaveEdit: { nextTitle, nextNotes, nextPrio in
-                                    store.updateTask(item, title: nextTitle, notes: nextNotes, priority: nextPrio)
-                                },
-                                onFocusTask: {
-                                    store.toggleFocusZipper(locked: true, taskTitle: item.title, taskID: item.realTaskID)
-                                    store.isIncenseCurtainOpen = true
-                                },
-                                onEraseDelete: {
-                                    store.deleteTaskWithEraser(item)
-                                }
-                            )
-                            .id(item.id)
+                            buildTaskRow(for: item)
+                                .id(item.id)
                         }
 
                         if store.foldedCompletedCountForSelectedDay > 0 {
@@ -802,6 +993,79 @@ public struct StickerRootView: View {
                 }
             }
         }
+    }
+
+    private func buildTaskRow(for item: TaskItem) -> some View {
+        let bloomHex: String = item.fruitKind?.defaultColorHex ?? (item.list?.color ?? "#1E1B17")
+        return TaskRowView(
+            task: item,
+            subtasks: store.subtasksByParent[item.id] ?? [],
+            isSubtasksExpanded: store.expandedSubtaskParentIDs.contains(item.id),
+            isSubtasksRecentlyCleared: store.recentlyClearedSubtaskParentID == item.id,
+            isHighlighted: highlightedTaskID == item.id,
+            todayYMD: store.todayYMD,
+            timeZone: store.activeTimeZone,
+            lists: store.lists,
+            palette: palette,
+            dragSession: dragSession,
+            onEndDragSession: {
+                dragSession.endDrag(coordinator: store, cardSize: cardSize)
+            },
+            onInkBloom: {
+                store.triggerInkBloom(normX: 0.12, normY: 0.64, colorHex: bloomHex)
+            },
+            onAiDecompose: { title, notes in
+                let onlineSess: AuthSession? = (store.storageMode == .online) ? store.authSession : nil
+                let remoteTaskID: Int? = (store.storageMode == .online && item.realTaskID > 0) ? item.realTaskID : nil
+                let res = await store.aiClient.decomposeTaskGoal(
+                    taskID: remoteTaskID,
+                    title: title,
+                    notes: notes,
+                    onlineSession: onlineSess,
+                    directConfig: store.aiConfig,
+                    directApiKey: store.loadSavedAiApiKey()
+                )
+                return res.steps
+            },
+            onCommitDecomposedSteps: { steps in
+                _ = store.commitDecomposedSubtasks(for: item, steps: steps)
+            },
+            onPinAsCountdown: {
+                _ = store.pinTaskAsCountdown(item)
+            },
+            onToggleComplete: { store.toggleComplete($0) },
+            onToggleExpandSubtasks: {
+                if store.expandedSubtaskParentIDs.contains(item.id) {
+                    store.expandedSubtaskParentIDs.remove(item.id)
+                } else {
+                    store.expandedSubtaskParentIDs.insert(item.id)
+                }
+                store.reloadAllFromActiveRepo()
+            },
+            onAddSubtask: { subTitle in
+                _ = store.createTask(draft: TaskDraft(
+                    title: subTitle,
+                    list_id: item.list_id,
+                    parent_id: item.id
+                ))
+            },
+            onReschedule: { offset in
+                store.rescheduleTask(item, dayOffsetFromToday: offset)
+            },
+            onMoveList: { lid in
+                store.updateTask(item, listID: .some(lid))
+            },
+            onSaveEdit: { nextTitle, nextNotes, nextPrio in
+                store.updateTask(item, title: nextTitle, notes: nextNotes, priority: nextPrio)
+            },
+            onFocusTask: {
+                store.toggleFocusZipper(locked: true, taskTitle: item.title, taskID: item.realTaskID)
+                store.isIncenseCurtainOpen = true
+            },
+            onEraseDelete: {
+                store.deleteTaskWithEraser(item)
+            }
+        )
     }
 
     private func switchStage(to next: WorkspaceCoordinator.CardStage) {

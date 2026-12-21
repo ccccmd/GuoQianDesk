@@ -47,6 +47,8 @@ namespace GuoQianDesk.Core.Storage
             public string? PlanAt { get; init; }
             public bool UpdateReminderAt { get; init; }
             public string? ReminderAt { get; init; }
+            public bool UpdateDurationMin { get; init; }
+            public int? DurationMin { get; init; }
             public TaskBucket? Bucket { get; init; }
             public bool UpdateRecur { get; init; }
             public RecurRule? Recur { get; init; }
@@ -223,10 +225,54 @@ namespace GuoQianDesk.Core.Storage
                 CREATE INDEX IF NOT EXISTS idx_completions_task ON completions(task_id);
             ");
 
-            // 兼容旧版库补列
+            // 兼容旧版库补列与 Schema v3 扩展表
             EnsureColumnExists("completions", "previous_due_at", "TEXT");
             EnsureColumnExists("outbox_mutations", "is_permanent_error", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists("merged_fingerprints", "remote_entity_id", "INTEGER");
+
+            ExecNonQuery(@"
+                CREATE TABLE IF NOT EXISTS countdowns (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    target_ymd TEXT NOT NULL,
+                    recurrence TEXT NOT NULL DEFAULT 'none',
+                    fruit_kind TEXT NOT NULL DEFAULT 'tanghulu',
+                    is_pinned INTEGER NOT NULL DEFAULT 1,
+                    notes TEXT NOT NULL DEFAULT '',
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    deleted_at TEXT,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS calendar_subscriptions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    remote_id INTEGER,
+                    url TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    color TEXT NOT NULL DEFAULT '#C8362B',
+                    raw_ics_cache TEXT,
+                    last_fetched_at TEXT,
+                    last_error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS daily_reviews (
+                    day_ymd TEXT PRIMARY KEY,
+                    reflection_text TEXT NOT NULL DEFAULT '',
+                    completed_count INTEGER NOT NULL DEFAULT 0,
+                    focus_minutes INTEGER NOT NULL DEFAULT 0,
+                    deferred_count INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS reminder_deliveries (
+                    task_id INTEGER NOT NULL,
+                    reminder_iso TEXT NOT NULL,
+                    delivered_at TEXT NOT NULL,
+                    PRIMARY KEY (task_id, reminder_iso)
+                );
+            ");
         }
 
         private void EnsureColumnExists(string table, string column, string colDef)
@@ -984,6 +1030,7 @@ namespace GuoQianDesk.Core.Storage
                 var nextDue = patch.UpdateDueAt ? patch.DueAt : cur.DueAt;
                 var nextPlan = patch.UpdatePlanAt ? patch.PlanAt : cur.PlanAt;
                 var nextRem = patch.UpdateReminderAt ? patch.ReminderAt : cur.ReminderAt;
+                var nextDur = patch.UpdateDurationMin ? patch.DurationMin : cur.DurationMin;
                 var nextBucket = patch.Bucket ?? cur.Bucket;
                 var nextRecur = patch.UpdateRecur ? patch.Recur : cur.Recur;
                 if (nextRecur != null)
@@ -1002,7 +1049,7 @@ namespace GuoQianDesk.Core.Storage
                     cmd.CommandText = @"
                         UPDATE tasks
                         SET title = $t, notes = $n, list_id = $lid, priority = $p,
-                            due_at = $due, plan_at = $plan, reminder_at = $rem,
+                            due_at = $due, plan_at = $plan, reminder_at = $rem, duration_min = $dur,
                             bucket = $b, recur_json = $rec, updated_at = $u
                         WHERE id = $id;";
                     cmd.Parameters.AddWithValue("$t", nextTitle.Trim());
@@ -1012,6 +1059,7 @@ namespace GuoQianDesk.Core.Storage
                     cmd.Parameters.AddWithValue("$due", (object?)nextDue ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("$plan", (object?)nextPlan ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("$rem", (object?)nextRem ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("$dur", (object?)nextDur ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("$b", nextBucket.ToString().ToLowerInvariant());
                     cmd.Parameters.AddWithValue("$rec", (object?)recurJson ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("$u", nowIso);
@@ -1709,18 +1757,24 @@ namespace GuoQianDesk.Core.Storage
             var today = TimeZoneHelper.TodayKey(tz);
             var lists = FetchLists(today, tz);
             var tags = FetchTags();
+            var countdowns = FetchCountdowns();
+            var calSubs = FetchCalendarSubscriptions();
+            var reviews = FetchAllDailyReviews();
             lock (_lock)
             {
                 var deletedIds = FetchSoftDeletedTaskIdsInLock();
                 return new StandaloneBackupSnapshot
                 {
-                    Version = 1,
+                    Version = 3,
                     ExportedAt = TimeZoneHelper.FormatIso(DateTimeOffset.UtcNow),
                     Timezone = timezone,
                     Lists = lists,
                     Tags = tags,
                     Tasks = FetchAllActiveTasksRawInLock(),
-                    Completions = FetchActiveCompletionLogsInLock(deletedIds)
+                    Completions = FetchActiveCompletionLogsInLock(deletedIds),
+                    Countdowns = countdowns,
+                    CalendarSubscriptions = calSubs,
+                    DailyReviews = reviews
                 };
             }
         }
@@ -1752,6 +1806,74 @@ namespace GuoQianDesk.Core.Storage
                     ins.Parameters.AddWithValue("$ca", c.CompletedAt);
                     ins.Parameters.AddWithValue("$pd", (object?)c.PreviousDueAt ?? DBNull.Value);
                     ins.ExecuteNonQuery();
+                }
+
+                if (snapshot.Countdowns != null)
+                {
+                    ExecNonQueryInTx(tx, "DELETE FROM countdowns;");
+                    foreach (var cd in snapshot.Countdowns)
+                    {
+                        using var ins = _conn.CreateCommand();
+                        ins.Transaction = tx;
+                        ins.CommandText = @"
+                            INSERT INTO countdowns (id, title, target_ymd, recurrence, fruit_kind, is_pinned, notes, sort_order, deleted_at, updated_at)
+                            VALUES ($id, $t, $ymd, $rec, $fk, $pin, $n, $so, $del, $up);";
+                        ins.Parameters.AddWithValue("$id", cd.Id > 0 ? cd.Id : DBNull.Value);
+                        ins.Parameters.AddWithValue("$t", cd.Title);
+                        ins.Parameters.AddWithValue("$ymd", cd.TargetYmd);
+                        ins.Parameters.AddWithValue("$rec", cd.RecurrenceWire);
+                        ins.Parameters.AddWithValue("$fk", cd.FruitKindWire);
+                        ins.Parameters.AddWithValue("$pin", cd.IsPinned ? 1 : 0);
+                        ins.Parameters.AddWithValue("$n", cd.Notes);
+                        ins.Parameters.AddWithValue("$so", cd.SortOrder);
+                        ins.Parameters.AddWithValue("$del", (object?)cd.DeletedAt ?? DBNull.Value);
+                        ins.Parameters.AddWithValue("$up", string.IsNullOrEmpty(cd.UpdatedAt) ? nowIso : cd.UpdatedAt);
+                        ins.ExecuteNonQuery();
+                    }
+                }
+
+                if (snapshot.CalendarSubscriptions != null)
+                {
+                    ExecNonQueryInTx(tx, "DELETE FROM calendar_subscriptions;");
+                    foreach (var sub in snapshot.CalendarSubscriptions)
+                    {
+                        using var ins = _conn.CreateCommand();
+                        ins.Transaction = tx;
+                        ins.CommandText = @"
+                            INSERT INTO calendar_subscriptions (id, remote_id, url, name, color, raw_ics_cache, last_fetched_at, last_error, created_at, updated_at)
+                            VALUES ($id, $rid, $url, $name, $col, $raw, $lf, $le, $cr, $up);";
+                        ins.Parameters.AddWithValue("$id", sub.Id > 0 ? sub.Id : DBNull.Value);
+                        ins.Parameters.AddWithValue("$rid", (object?)sub.RemoteId ?? DBNull.Value);
+                        ins.Parameters.AddWithValue("$url", sub.Url);
+                        ins.Parameters.AddWithValue("$name", sub.Name);
+                        ins.Parameters.AddWithValue("$col", sub.Color);
+                        ins.Parameters.AddWithValue("$raw", (object?)sub.RawIcsCache ?? DBNull.Value);
+                        ins.Parameters.AddWithValue("$lf", (object?)sub.LastFetchedAt ?? DBNull.Value);
+                        ins.Parameters.AddWithValue("$le", (object?)sub.LastError ?? DBNull.Value);
+                        ins.Parameters.AddWithValue("$cr", string.IsNullOrEmpty(sub.CreatedAt) ? nowIso : sub.CreatedAt);
+                        ins.Parameters.AddWithValue("$up", nowIso);
+                        ins.ExecuteNonQuery();
+                    }
+                }
+
+                if (snapshot.DailyReviews != null)
+                {
+                    ExecNonQueryInTx(tx, "DELETE FROM daily_reviews;");
+                    foreach (var rv in snapshot.DailyReviews)
+                    {
+                        using var ins = _conn.CreateCommand();
+                        ins.Transaction = tx;
+                        ins.CommandText = @"
+                            INSERT INTO daily_reviews (day_ymd, reflection_text, completed_count, focus_minutes, deferred_count, updated_at)
+                            VALUES ($ymd, $txt, $cc, $fm, $dc, $up);";
+                        ins.Parameters.AddWithValue("$ymd", rv.DayYmd);
+                        ins.Parameters.AddWithValue("$txt", rv.ReflectionText);
+                        ins.Parameters.AddWithValue("$cc", rv.CompletedCount);
+                        ins.Parameters.AddWithValue("$fm", rv.FocusMinutes);
+                        ins.Parameters.AddWithValue("$dc", rv.DeferredCount);
+                        ins.Parameters.AddWithValue("$up", string.IsNullOrEmpty(rv.UpdatedAt) ? nowIso : rv.UpdatedAt);
+                        ins.ExecuteNonQuery();
+                    }
                 }
                 tx.Commit();
             }
@@ -2233,6 +2355,360 @@ namespace GuoQianDesk.Core.Storage
 
             if (a.SortOrder != b.SortOrder) return a.SortOrder.CompareTo(b.SortOrder);
             return a.Id.CompareTo(b.Id);
+        }
+
+        // MARK: - v2.2.0 Schema v3 扩展：吉日倒数签、外部 ICS 日历订阅、准点提醒去重与夕拾复盘
+
+        public List<CountdownItem> FetchCountdowns()
+        {
+            lock (_lock)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = @"
+                    SELECT id, title, target_ymd, recurrence, fruit_kind, is_pinned, notes, sort_order, deleted_at, updated_at
+                    FROM countdowns
+                    WHERE deleted_at IS NULL
+                    ORDER BY is_pinned DESC, sort_order ASC, id ASC;";
+                using var r = cmd.ExecuteReader();
+                var list = new List<CountdownItem>();
+                while (r.Read())
+                {
+                    list.Add(new CountdownItem
+                    {
+                        Id = r.GetInt32(0),
+                        Title = r.GetString(1),
+                        TargetYmd = r.GetString(2),
+                        RecurrenceWire = r.IsDBNull(3) ? "none" : r.GetString(3),
+                        FruitKindWire = r.IsDBNull(4) ? "tanghulu" : r.GetString(4),
+                        IsPinned = !r.IsDBNull(5) && r.GetInt32(5) != 0,
+                        Notes = r.IsDBNull(6) ? "" : r.GetString(6),
+                        SortOrder = r.IsDBNull(7) ? 0 : r.GetInt32(7),
+                        DeletedAt = r.IsDBNull(8) ? null : r.GetString(8),
+                        UpdatedAt = r.IsDBNull(9) ? "" : r.GetString(9)
+                    });
+                }
+                return list;
+            }
+        }
+
+        public CountdownItem UpsertCountdown(
+            int? id,
+            string title,
+            string targetYmd,
+            CountdownRecurrence recurrence = CountdownRecurrence.None,
+            FruitKind fruitKind = FruitKind.Tanghulu,
+            bool isPinned = true,
+            string notes = "")
+        {
+            var nowIso = TimeZoneHelper.FormatIso(DateTimeOffset.UtcNow);
+            var cleaned = title.Trim();
+            string recWire = recurrence == CountdownRecurrence.Yearly ? "yearly" : "none";
+            string fkWire = fruitKind.ToWireValue();
+            int savedId;
+
+            lock (_lock)
+            {
+                using var tx = _conn.BeginTransaction();
+                if (id.HasValue && id.Value > 0)
+                {
+                    using var upd = _conn.CreateCommand();
+                    upd.Transaction = tx;
+                    upd.CommandText = @"
+                        UPDATE countdowns
+                        SET title = $t, target_ymd = $ymd, recurrence = $rec, fruit_kind = $fk, is_pinned = $pin, notes = $n, updated_at = $up
+                        WHERE id = $id;";
+                    upd.Parameters.AddWithValue("$t", cleaned);
+                    upd.Parameters.AddWithValue("$ymd", targetYmd);
+                    upd.Parameters.AddWithValue("$rec", recWire);
+                    upd.Parameters.AddWithValue("$fk", fkWire);
+                    upd.Parameters.AddWithValue("$pin", isPinned ? 1 : 0);
+                    upd.Parameters.AddWithValue("$n", notes ?? "");
+                    upd.Parameters.AddWithValue("$up", nowIso);
+                    upd.Parameters.AddWithValue("$id", id.Value);
+                    upd.ExecuteNonQuery();
+                    savedId = id.Value;
+                }
+                else
+                {
+                    using var ordCmd = _conn.CreateCommand();
+                    ordCmd.Transaction = tx;
+                    ordCmd.CommandText = "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM countdowns;";
+                    int nextOrd = Convert.ToInt32(ordCmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+
+                    using var ins = _conn.CreateCommand();
+                    ins.Transaction = tx;
+                    ins.CommandText = @"
+                        INSERT INTO countdowns (title, target_ymd, recurrence, fruit_kind, is_pinned, notes, sort_order, updated_at)
+                        VALUES ($t, $ymd, $rec, $fk, $pin, $n, $so, $up);
+                        SELECT last_insert_rowid();";
+                    ins.Parameters.AddWithValue("$t", cleaned);
+                    ins.Parameters.AddWithValue("$ymd", targetYmd);
+                    ins.Parameters.AddWithValue("$rec", recWire);
+                    ins.Parameters.AddWithValue("$fk", fkWire);
+                    ins.Parameters.AddWithValue("$pin", isPinned ? 1 : 0);
+                    ins.Parameters.AddWithValue("$n", notes ?? "");
+                    ins.Parameters.AddWithValue("$so", nextOrd);
+                    ins.Parameters.AddWithValue("$up", nowIso);
+                    savedId = Convert.ToInt32(ins.ExecuteScalar(), CultureInfo.InvariantCulture);
+                }
+                tx.Commit();
+            }
+            return FetchCountdowns().FirstOrDefault(c => c.Id == savedId)
+                ?? new CountdownItem { Id = savedId, Title = cleaned, TargetYmd = targetYmd, Recurrence = recurrence, FruitKind = fruitKind, IsPinned = isPinned, Notes = notes ?? "", UpdatedAt = nowIso };
+        }
+
+        public void DeleteCountdown(int id)
+        {
+            var nowIso = TimeZoneHelper.FormatIso(DateTimeOffset.UtcNow);
+            lock (_lock)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = "UPDATE countdowns SET deleted_at = $del, updated_at = $up WHERE id = $id;";
+                cmd.Parameters.AddWithValue("$del", nowIso);
+                cmd.Parameters.AddWithValue("$up", nowIso);
+                cmd.Parameters.AddWithValue("$id", id);
+                cmd.ExecuteNonQuery();
+            }
+        }
+
+        public List<CalendarSubscription> FetchCalendarSubscriptions()
+        {
+            lock (_lock)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = "SELECT id, remote_id, url, name, color, raw_ics_cache, last_fetched_at, last_error, created_at FROM calendar_subscriptions ORDER BY id ASC;";
+                using var r = cmd.ExecuteReader();
+                var list = new List<CalendarSubscription>();
+                while (r.Read())
+                {
+                    list.Add(new CalendarSubscription
+                    {
+                        Id = r.GetInt32(0),
+                        RemoteId = r.IsDBNull(1) ? null : r.GetInt32(1),
+                        Url = r.GetString(2),
+                        Name = r.GetString(3),
+                        Color = r.IsDBNull(4) ? "#C8362B" : r.GetString(4),
+                        RawIcsCache = r.IsDBNull(5) ? null : r.GetString(5),
+                        LastFetchedAt = r.IsDBNull(6) ? null : r.GetString(6),
+                        LastError = r.IsDBNull(7) ? null : r.GetString(7),
+                        CreatedAt = r.IsDBNull(8) ? "" : r.GetString(8)
+                    });
+                }
+                return list;
+            }
+        }
+
+        public CalendarSubscription UpsertCalendarSubscription(
+            int? id,
+            int? remoteId,
+            string url,
+            string name,
+            string color = "#C8362B",
+            string? rawIcsCache = null,
+            string? lastFetchedAt = null,
+            string? lastError = null)
+        {
+            var nowIso = TimeZoneHelper.FormatIso(DateTimeOffset.UtcNow);
+            int savedId;
+            lock (_lock)
+            {
+                using var tx = _conn.BeginTransaction();
+                if (id.HasValue && id.Value > 0)
+                {
+                    using var upd = _conn.CreateCommand();
+                    upd.Transaction = tx;
+                    upd.CommandText = @"
+                        UPDATE calendar_subscriptions
+                        SET remote_id = COALESCE($rid, remote_id), url = $url, name = $name, color = $col,
+                            raw_ics_cache = COALESCE($raw, raw_ics_cache),
+                            last_fetched_at = COALESCE($lf, last_fetched_at),
+                            last_error = $le, updated_at = $up
+                        WHERE id = $id;";
+                    upd.Parameters.AddWithValue("$rid", (object?)remoteId ?? DBNull.Value);
+                    upd.Parameters.AddWithValue("$url", url);
+                    upd.Parameters.AddWithValue("$name", name);
+                    upd.Parameters.AddWithValue("$col", color);
+                    upd.Parameters.AddWithValue("$raw", (object?)rawIcsCache ?? DBNull.Value);
+                    upd.Parameters.AddWithValue("$lf", (object?)lastFetchedAt ?? DBNull.Value);
+                    upd.Parameters.AddWithValue("$le", (object?)lastError ?? DBNull.Value);
+                    upd.Parameters.AddWithValue("$up", nowIso);
+                    upd.Parameters.AddWithValue("$id", id.Value);
+                    upd.ExecuteNonQuery();
+                    savedId = id.Value;
+                }
+                else
+                {
+                    using var ins = _conn.CreateCommand();
+                    ins.Transaction = tx;
+                    ins.CommandText = @"
+                        INSERT INTO calendar_subscriptions (remote_id, url, name, color, raw_ics_cache, last_fetched_at, last_error, created_at, updated_at)
+                        VALUES ($rid, $url, $name, $col, $raw, $lf, $le, $cr, $up);
+                        SELECT last_insert_rowid();";
+                    ins.Parameters.AddWithValue("$rid", (object?)remoteId ?? DBNull.Value);
+                    ins.Parameters.AddWithValue("$url", url);
+                    ins.Parameters.AddWithValue("$name", name);
+                    ins.Parameters.AddWithValue("$col", color);
+                    ins.Parameters.AddWithValue("$raw", (object?)rawIcsCache ?? DBNull.Value);
+                    ins.Parameters.AddWithValue("$lf", (object?)lastFetchedAt ?? DBNull.Value);
+                    ins.Parameters.AddWithValue("$le", (object?)lastError ?? DBNull.Value);
+                    ins.Parameters.AddWithValue("$cr", nowIso);
+                    ins.Parameters.AddWithValue("$up", nowIso);
+                    savedId = Convert.ToInt32(ins.ExecuteScalar(), CultureInfo.InvariantCulture);
+                }
+                tx.Commit();
+            }
+            return FetchCalendarSubscriptions().FirstOrDefault(s => s.Id == savedId)
+                ?? new CalendarSubscription { Id = savedId, RemoteId = remoteId, Url = url, Name = name, Color = color, RawIcsCache = rawIcsCache, LastFetchedAt = lastFetchedAt, LastError = lastError, CreatedAt = nowIso };
+        }
+
+        public void DeleteCalendarSubscription(int id)
+        {
+            lock (_lock)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = "DELETE FROM calendar_subscriptions WHERE id = $id;";
+                cmd.Parameters.AddWithValue("$id", id);
+                cmd.ExecuteNonQuery();
+            }
+        }
+
+        public DailyReviewRecord? FetchDailyReview(string dayYmd)
+        {
+            lock (_lock)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = "SELECT day_ymd, reflection_text, completed_count, focus_minutes, deferred_count, updated_at FROM daily_reviews WHERE day_ymd = $d LIMIT 1;";
+                cmd.Parameters.AddWithValue("$d", dayYmd);
+                using var r = cmd.ExecuteReader();
+                if (r.Read())
+                {
+                    return new DailyReviewRecord
+                    {
+                        DayYmd = r.GetString(0),
+                        ReflectionText = r.IsDBNull(1) ? "" : r.GetString(1),
+                        CompletedCount = r.IsDBNull(2) ? 0 : r.GetInt32(2),
+                        FocusMinutes = r.IsDBNull(3) ? 0 : r.GetInt32(3),
+                        DeferredCount = r.IsDBNull(4) ? 0 : r.GetInt32(4),
+                        UpdatedAt = r.IsDBNull(5) ? "" : r.GetString(5)
+                    };
+                }
+                return null;
+            }
+        }
+
+        public List<DailyReviewRecord> FetchAllDailyReviews()
+        {
+            lock (_lock)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = "SELECT day_ymd, reflection_text, completed_count, focus_minutes, deferred_count, updated_at FROM daily_reviews ORDER BY day_ymd DESC;";
+                using var r = cmd.ExecuteReader();
+                var list = new List<DailyReviewRecord>();
+                while (r.Read())
+                {
+                    list.Add(new DailyReviewRecord
+                    {
+                        DayYmd = r.GetString(0),
+                        ReflectionText = r.IsDBNull(1) ? "" : r.GetString(1),
+                        CompletedCount = r.IsDBNull(2) ? 0 : r.GetInt32(2),
+                        FocusMinutes = r.IsDBNull(3) ? 0 : r.GetInt32(3),
+                        DeferredCount = r.IsDBNull(4) ? 0 : r.GetInt32(4),
+                        UpdatedAt = r.IsDBNull(5) ? "" : r.GetString(5)
+                    });
+                }
+                return list;
+            }
+        }
+
+        public DailyReviewRecord SaveDailyReview(
+            string dayYmd,
+            string reflectionText,
+            int completedCount,
+            int focusMinutes,
+            int deferredCount)
+        {
+            var nowIso = TimeZoneHelper.FormatIso(DateTimeOffset.UtcNow);
+            lock (_lock)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = @"
+                    INSERT INTO daily_reviews (day_ymd, reflection_text, completed_count, focus_minutes, deferred_count, updated_at)
+                    VALUES ($d, $txt, $cc, $fm, $dc, $up)
+                    ON CONFLICT(day_ymd) DO UPDATE SET
+                        reflection_text = excluded.reflection_text,
+                        completed_count = excluded.completed_count,
+                        focus_minutes = excluded.focus_minutes,
+                        deferred_count = excluded.deferred_count,
+                        updated_at = excluded.updated_at;";
+                cmd.Parameters.AddWithValue("$d", dayYmd);
+                cmd.Parameters.AddWithValue("$txt", reflectionText ?? "");
+                cmd.Parameters.AddWithValue("$cc", completedCount);
+                cmd.Parameters.AddWithValue("$fm", focusMinutes);
+                cmd.Parameters.AddWithValue("$dc", deferredCount);
+                cmd.Parameters.AddWithValue("$up", nowIso);
+                cmd.ExecuteNonQuery();
+            }
+            return new DailyReviewRecord
+            {
+                DayYmd = dayYmd,
+                ReflectionText = reflectionText ?? "",
+                CompletedCount = completedCount,
+                FocusMinutes = focusMinutes,
+                DeferredCount = deferredCount,
+                UpdatedAt = nowIso
+            };
+        }
+
+        public List<TaskItem> FetchDueUndeliveredReminders(TimeZoneInfo tz, DateTimeOffset? now = null)
+        {
+            var instantNow = now ?? DateTimeOffset.UtcNow;
+            var nowIso = TimeZoneHelper.FormatIso(instantNow);
+            var lookbackIso = TimeZoneHelper.FormatIso(instantNow.AddHours(-24));
+
+            HashSet<string> delivered;
+            List<TaskItem> all;
+            lock (_lock)
+            {
+                delivered = new HashSet<string>(StringComparer.Ordinal);
+                using (var cmd = _conn.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT task_id, reminder_iso FROM reminder_deliveries;";
+                    using var r = cmd.ExecuteReader();
+                    while (r.Read())
+                        delivered.Add($"{r.GetInt32(0)}|{r.GetString(1)}");
+                }
+                all = FetchAllActiveTasksRawInLock();
+            }
+
+            return all
+                .Where(t =>
+                {
+                    if (t.Status != TaskStatus.Pending || t.ParentId != null || string.IsNullOrEmpty(t.ReminderAt))
+                        return false;
+                    if (TimeZoneHelper.ParseIso(t.ReminderAt, tz) is not DateTimeOffset remDt)
+                        return false;
+                    string normIso = TimeZoneHelper.FormatIso(remDt);
+                    return string.CompareOrdinal(normIso, nowIso) <= 0
+                        && string.CompareOrdinal(normIso, lookbackIso) >= 0
+                        && !delivered.Contains($"{t.Id}|{t.ReminderAt}")
+                        && !delivered.Contains($"{t.Id}|{normIso}");
+                })
+                .OrderBy(t => t.ReminderAt, StringComparer.Ordinal)
+                .ToList();
+        }
+
+        public void MarkReminderDelivered(int taskId, string reminderIso)
+        {
+            var nowIso = TimeZoneHelper.FormatIso(DateTimeOffset.UtcNow);
+            lock (_lock)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = "INSERT OR REPLACE INTO reminder_deliveries (task_id, reminder_iso, delivered_at) VALUES ($tid, $rem, $del);";
+                cmd.Parameters.AddWithValue("$tid", taskId);
+                cmd.Parameters.AddWithValue("$rem", reminderIso);
+                cmd.Parameters.AddWithValue("$del", nowIso);
+                cmd.ExecuteNonQuery();
+            }
         }
     }
 }

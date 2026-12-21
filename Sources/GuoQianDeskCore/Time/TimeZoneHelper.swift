@@ -201,6 +201,18 @@ public enum TimeZoneHelper {
         return b - a
     }
 
+    /// 指定公历年月的总天数（自动判定闰年 2 月 29 天）
+    public static func daysInMonth(year: Int, month: Int) -> Int {
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12: return 31
+        case 4, 6, 9, 11: return 30
+        case 2:
+            let isLeap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+            return isLeap ? 29 : 28
+        default: return 30
+        }
+    }
+
     /// 星期几：0 = 周日 .. 6 = 周六（与 JS `Date.getDay()` 和果签 `RecurRule.byWeekday` 完全一致）
     public static func weekday0Sun(forDays days: Int) -> Int {
         let w = (days + 4) % 7

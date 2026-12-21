@@ -55,7 +55,7 @@ if ($mechProc.ExitCode -ne 0) { throw "Window mechanics verification failed with
 $snapProc = Start-Process -FilePath $ExePath -ArgumentList "`"--render-snapshots=$SnapDir`"" -Wait -PassThru -NoNewWindow
 if ($snapProc.ExitCode -ne 0) { throw "Headless WPF snapshot rendering failed with exit code $($snapProc.ExitCode)" }
 
-foreach ($name in @("win-compact-sticker.png", "win-expanded-folio.png", "win-ember-night.png", "win-incense-zen.png", "win-seal-cabinet.png")) {
+foreach ($name in @("win-compact-sticker.png", "win-expanded-folio.png", "win-ember-night.png", "win-incense-zen.png", "win-seal-cabinet.png", "win-ai-composer.png", "win-quadrant-countdown.png")) {
     $img = Join-Path $SnapDir $name
     if (-not (Test-Path $img)) { throw "Expected snapshot missing: $img" }
     $len = (Get-Item $img).Length

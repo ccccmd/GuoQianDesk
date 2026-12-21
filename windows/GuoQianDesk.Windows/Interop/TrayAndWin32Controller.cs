@@ -272,6 +272,29 @@ namespace GuoQianDesk.Windows.Interop
                     _window.Dispatcher.Invoke(_onToggleSticker);
                 }
             };
+
+            _notifyIcon.BalloonTipClicked += (_, _) =>
+            {
+                _window.Dispatcher.Invoke(() =>
+                {
+                    if (_window.Visibility != Visibility.Visible)
+                        _onToggleSticker();
+                    else
+                        _window.Activate();
+                });
+            };
+        }
+
+        public void ShowReminderBalloonToast(string title, string message)
+        {
+            if (_notifyIcon == null) return;
+            try
+            {
+                string safeTitle = string.IsNullOrWhiteSpace(title) ? "果签准点提醒" : title;
+                string safeBody = string.IsNullOrWhiteSpace(message) ? "您有一项果签待办已到提醒时刻" : message;
+                _notifyIcon.ShowBalloonTip(6000, safeTitle, safeBody, WinForms.ToolTipIcon.None);
+            }
+            catch { }
         }
 
         public void RefreshTrayState()

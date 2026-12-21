@@ -239,7 +239,12 @@ namespace GuoQianDesk.Windows.Views
         FlameEmber,
         SparkleGlass,
         Sundial,
-        DragArrows
+        DragArrows,
+        Grid2x2,
+        Hourglass,
+        MoonStars,
+        BellAlert,
+        ListBullet
     }
 
     public static class OrchardTheme
@@ -561,6 +566,11 @@ namespace GuoQianDesk.Windows.Views
                 VectorIconKind.SparkleGlass => "M 8.0,2.0 L 9.3,6.2 L 13.5,7.5 L 9.3,8.8 L 8.0,13.0 L 6.7,8.8 L 2.5,7.5 L 6.7,6.2 Z",
                 VectorIconKind.Sundial => "M 2.5,12.5 L 13.5,12.5 M 4.0,12.5 A 4.0,4.0 0 0 1 12.0,12.5 M 8.0,12.5 L 10.8,6.0 M 8.0,3.2 L 8.0,4.6",
                 VectorIconKind.DragArrows => "M 8.0,2.2 L 8.0,13.8 M 2.2,8.0 L 13.8,8.0 M 6.2,4.0 L 8.0,2.2 L 9.8,4.0 M 6.2,12.0 L 8.0,13.8 L 9.8,12.0 M 4.0,6.2 L 2.2,8.0 L 4.0,9.8 M 12.0,6.2 L 13.8,8.0 L 12.0,9.8",
+                VectorIconKind.Grid2x2 => "M 2.6,2.6 L 7.2,2.6 L 7.2,7.2 L 2.6,7.2 Z M 8.8,2.6 L 13.4,2.6 L 13.4,7.2 L 8.8,7.2 Z M 2.6,8.8 L 7.2,8.8 L 7.2,13.4 L 2.6,13.4 Z M 8.8,8.8 L 13.4,8.8 L 13.4,13.4 L 8.8,13.4 Z",
+                VectorIconKind.Hourglass => "M 4.0,2.5 L 12.0,2.5 M 4.0,13.5 L 12.0,13.5 M 4.6,2.5 L 8.0,8.0 L 11.4,2.5 M 4.6,13.5 L 8.0,8.0 L 11.4,13.5",
+                VectorIconKind.MoonStars => "M 10.5,2.8 A 5.2,5.2 0 1 0 13.2,10.8 A 4.2,4.2 0 0 1 10.5,2.8 Z M 12.2,3.4 L 12.2,5.4 M 11.2,4.4 L 13.2,4.4",
+                VectorIconKind.BellAlert => "M 8.0,2.3 C 5.6,2.3 4.2,4.1 4.2,6.6 L 4.2,9.6 L 2.8,11.2 L 13.2,11.2 L 11.8,9.6 L 11.8,6.6 C 11.8,4.1 10.4,2.3 8.0,2.3 Z M 6.7,12.5 A 1.4,1.4 0 0 0 9.3,12.5",
+                VectorIconKind.ListBullet => "M 3.0,4.5 L 3.8,4.5 M 5.6,4.5 L 13.2,4.5 M 3.0,8.0 L 3.8,8.0 M 5.6,8.0 L 13.2,8.0 M 3.0,11.5 L 3.8,11.5 M 5.6,11.5 L 13.2,11.5",
                 _ => "M 3,8 L 13,8"
             };
 

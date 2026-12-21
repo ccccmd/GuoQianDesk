@@ -63,6 +63,27 @@ public struct CommandPaletteOverlayView: View {
         }
 
         let allCommands: [(id: String, title: String, sub: String, icon: String, run: () -> Void)] = [
+            ("ai-composer", "打开「灵犀拟签」自然语言批量生签与拆解", "粘贴会议纪要或输入大目标自动提炼多条待办", "sparkles", {
+                store.aiComposerSeedText = ""
+                store.isAiComposerOpen = true
+                onClose()
+            }),
+            ("daily-plan", "开启「朝理辰光」智能时间盒排程", "避开外部日历会议，智能排入空闲时段", "sun.horizon.fill", {
+                store.isDailyPlanSheetOpen = true
+                onClose()
+            }),
+            ("evening-review", "打开「夕拾复盘笺」日结与未完顺延", "汇总今日收果、未完一键顺延明日并题写海报手札", "moon.stars.fill", {
+                store.isDailyReviewSheetOpen = true
+                onClose()
+            }),
+            ("quadrant", store.taskListDisplayMode == .quadrantMatrix ? "切回经典待办列表流视图" : "切换至「科学四象限（重要 × 紧急）」宫格", "支持跨象限拖拽自动调优先级与排期", "square.grid.2x2.fill", {
+                store.taskListDisplayMode = (store.taskListDisplayMode == .quadrantMatrix) ? .stream : .quadrantMatrix
+                onClose()
+            }),
+            ("countdown", "打开「吉日倒数签」纪念日管理匣", "倒数日、正数纪念日与每年循环生日置顶（当前 \(store.countdowns.count) 项）", "hourglass", {
+                store.isCountdownCabinetOpen = true
+                onClose()
+            }),
             ("seals", "掀开「二十四节气藏印匣」", "已解锁 \(store.unlockedSealCount)/24 枚金石方印", "seal.fill", {
                 onClose()
                 onOpenSealCabinet()
@@ -78,7 +99,7 @@ public struct CommandPaletteOverlayView: View {
                 store.isIncenseCurtainOpen = true
                 onClose()
             }),
-            ("timeline", store.calendarDisplayMode == .daylightTimeline ? "切回折页周历 / 月历" : "切换至 08:00–22:00 十二时辰光轴", "支持 15m 磁吸拖拽排期", "sun.horizon", {
+            ("timeline", store.calendarDisplayMode == .daylightTimeline ? "切回折页周历 / 月历" : "切换至 08:00–22:00 十二时辰光轴", "支持真实时长块、ICS 同屏与 15m 磁吸排期", "sun.horizon", {
                 store.calendarDisplayMode = (store.calendarDisplayMode == .daylightTimeline) ? .weekOrMonth : .daylightTimeline
                 onClose()
             }),

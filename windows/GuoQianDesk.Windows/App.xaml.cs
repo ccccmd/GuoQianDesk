@@ -271,7 +271,83 @@ namespace GuoQianDesk.Windows
                     424,
                     Path.Combine(outputDir, "win-seal-cabinet.png"));
 
-                Console.WriteLine($"[PASS] 已成功输出 5 张 2x Retina Windows WPF 视觉快照至: {outputDir}");
+                // 6. v2.2.0 「灵犀拟签台」自然语言批量提炼与子任务拆解审阅笺（404 x 476 @ 2x = 808 x 952）
+                string sampleSeed = "明早9点半组会汇报（梳理核心结论大纲、汇总消融对比图表） 提前15分钟提醒 #科研 !!；下午2点半核对第三章表格 45m，晚上8点有氧慢跑30分钟";
+                var composerBody = SmartFolioModulesBuilder.BuildAiDraftComposerCardContent(
+                    store,
+                    solarPalette,
+                    onClose: null,
+                    initialText: sampleSeed);
+                var composerShell = OrchardTheme.CreateXuanGlassCard(
+                    solarPalette,
+                    WorkspaceCoordinator.ThemeStyle.SolarPaper,
+                    0.97,
+                    OrchardRadius.L,
+                    composerBody,
+                    trackHoverRim: false,
+                    includeDropShadow: false,
+                    animateAtmosphere: false);
+                RenderCardToPng(
+                    composerShell,
+                    404,
+                    476,
+                    Path.Combine(outputDir, "win-ai-composer.png"));
+
+                // 7. v2.2.0 「吉日倒数置顶签 + 十二时辰真实时长 ICS 双车道光轴 + 科学四象限宫格」全览笺（404 x 752 @ 2x）
+                store.SetTheme(WorkspaceCoordinator.ThemeStyle.SolarPaper);
+                store.ToggleFocusZipper(locked: false);
+                var tz = store.ActiveTimeZone;
+                string today = store.TodayYmd;
+                store.SaveCountdown(null, "论文终稿截稿", TimeZoneHelper.ShiftYmd(today, 18), CountdownRecurrence.None, FruitKind.Tanghulu, isPinned: true);
+                store.SaveCountdown(null, "立项纪念日", TimeZoneHelper.ShiftYmd(today, -365), CountdownRecurrence.None, FruitKind.Bread, isPinned: true);
+                string ymdCompact = today.Replace("-", "");
+                string demoIcs =
+                    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\n" +
+                    "SUMMARY:实验室季度进展评审会\r\n" +
+                    $"DTSTART:{ymdCompact}T100000\r\nDTEND:{ymdCompact}T113000\r\n" +
+                    "END:VEVENT\r\nEND:VCALENDAR";
+                store.ImportLocalIcsContent(demoIcs, "飞书日历", "#3B6E8C");
+                if (TimeZoneHelper.ParseYmd(today) is var (sy, sm, sd))
+                {
+                    int? hawId = store.Lists.FirstOrDefault(l => l.Kind == ListKind.Tanghulu)?.Id;
+                    int? tennisId = store.Lists.FirstOrDefault(l => l.Kind == ListKind.Tennis)?.Id;
+                    int? breadId = store.Lists.FirstOrDefault(l => l.Kind == ListKind.Bread)?.Id;
+                    store.CreateTask(new TaskDraft
+                    {
+                        Title = "汇报消融实验结论",
+                        ListId = hawId,
+                        PlanAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(sy, sm, sd, 10, 30, 0, tz)),
+                        Priority = 2,
+                        DurationMin = 60
+                    });
+                    store.CreateTask(new TaskDraft
+                    {
+                        Title = "精读顶会新论文两篇",
+                        ListId = tennisId,
+                        PlanAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(sy, sm, sd, 15, 0, 0, tz)),
+                        Priority = 1,
+                        DurationMin = 45
+                    });
+                    store.CreateTask(new TaskDraft
+                    {
+                        Title = "回复审稿邮件与报销单",
+                        ListId = breadId,
+                        PlanAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(sy, sm, sd, 13, 30, 0, tz)),
+                        Priority = 0,
+                        DurationMin = 30
+                    });
+                }
+                store.UndoStack.Clear();
+                store.SetCalendarDisplayMode(WorkspaceCoordinator.CalendarDisplayMode.DaylightTimeline);
+                store.SetTaskListDisplayMode(WorkspaceCoordinator.TaskListDisplayMode.QuadrantMatrix);
+                store.SetDesktopStage(WorkspaceCoordinator.CardStage.Expanded);
+                RenderCardToPng(
+                    win.BuildCardRootVisual(includeDropShadow: false),
+                    GuoQianDesk.Windows.MainWindow.ExpandedCardWidth,
+                    GuoQianDesk.Windows.MainWindow.ExpandedCardHeight,
+                    Path.Combine(outputDir, "win-quadrant-countdown.png"));
+
+                Console.WriteLine($"[PASS] 已成功输出 7 张 2x Retina Windows WPF 视觉快照至: {outputDir}");
                 return 0;
             }
             catch (Exception ex)

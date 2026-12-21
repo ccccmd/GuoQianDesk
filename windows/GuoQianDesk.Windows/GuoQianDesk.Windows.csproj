@@ -10,9 +10,9 @@
     <RootNamespace>GuoQianDesk.Windows</RootNamespace>
     <AssemblyName>GuoQianDesk</AssemblyName>
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
-    <Version>2.1.0</Version>
-    <AssemblyVersion>2.1.0.0</AssemblyVersion>
-    <FileVersion>2.1.0.0</FileVersion>
+    <Version>2.2.0</Version>
+    <AssemblyVersion>2.2.0.0</AssemblyVersion>
+    <FileVersion>2.2.0.0</FileVersion>
     <Product>果签桌面端 GuoQianDesk</Product>
     <Description>果签桌面端 GuoQianDesk — macOS &amp; Windows 四果铺宣纸琉璃日历与待办插件</Description>
   </PropertyGroup>

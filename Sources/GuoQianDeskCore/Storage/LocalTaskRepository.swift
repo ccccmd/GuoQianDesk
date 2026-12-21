@@ -1519,13 +1519,16 @@ public final class LocalTaskRepository: @unchecked Sendable {
         let today = TimeZoneHelper.todayKey(in: tz)
         let deletedIDs = try fetchSoftDeletedTaskIDs()
         return StandaloneBackupSnapshot(
-            version: 1,
+            version: 3,
             exported_at: TimeZoneHelper.formatISO(Date()),
             timezone: tz.identifier,
             lists: try fetchLists(todayYMD: today, in: tz),
             tags: try fetchTags(),
             tasks: try fetchAllActiveTasksRaw(),
-            completions: try fetchActiveCompletionLogs(excludingDeletedIDs: deletedIDs)
+            completions: try fetchActiveCompletionLogs(excludingDeletedIDs: deletedIDs),
+            countdowns: try fetchCountdowns(),
+            calendar_subscriptions: try fetchCalendarSubscriptions(),
+            daily_reviews: try fetchAllDailyReviews()
         )
     }
 
@@ -1561,6 +1564,65 @@ public final class LocalTaskRepository: @unchecked Sendable {
                 SQLiteDatabase.bindText(ins, index: 5, comp.completed_at)
                 SQLiteDatabase.bindText(ins, index: 6, comp.previous_due_at)
                 try SQLiteDatabase.stepDone(ins, conn, context: "恢复备份完成历史")
+            }
+            if let countdowns = snapshot.countdowns {
+                try SQLiteDatabase.execRaw(conn, sql: "DELETE FROM countdowns;")
+                for cd in countdowns {
+                    let ins = try SQLiteDatabase.prepare(
+                        conn,
+                        sql: "INSERT INTO countdowns (id, title, target_ymd, recurrence, fruit_kind, is_pinned, notes, sort_order, deleted_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);"
+                    )
+                    defer { sqlite3_finalize(ins) }
+                    SQLiteDatabase.bindInt(ins, index: 1, cd.id > 0 ? cd.id : nil)
+                    SQLiteDatabase.bindText(ins, index: 2, cd.title)
+                    SQLiteDatabase.bindText(ins, index: 3, cd.target_ymd)
+                    SQLiteDatabase.bindText(ins, index: 4, cd.recurrence.rawValue)
+                    SQLiteDatabase.bindText(ins, index: 5, cd.fruit_kind.rawValue)
+                    SQLiteDatabase.bindInt(ins, index: 6, cd.is_pinned ? 1 : 0)
+                    SQLiteDatabase.bindText(ins, index: 7, cd.notes)
+                    SQLiteDatabase.bindInt(ins, index: 8, cd.sort_order)
+                    SQLiteDatabase.bindText(ins, index: 9, cd.deleted_at)
+                    SQLiteDatabase.bindText(ins, index: 10, cd.updated_at.isEmpty ? nowISO : cd.updated_at)
+                    try SQLiteDatabase.stepDone(ins, conn, context: "恢复倒数日备份")
+                }
+            }
+            if let subs = snapshot.calendar_subscriptions {
+                try SQLiteDatabase.execRaw(conn, sql: "DELETE FROM calendar_subscriptions;")
+                for sub in subs {
+                    let ins = try SQLiteDatabase.prepare(
+                        conn,
+                        sql: "INSERT INTO calendar_subscriptions (id, remote_id, url, name, color, raw_ics_cache, last_fetched_at, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);"
+                    )
+                    defer { sqlite3_finalize(ins) }
+                    SQLiteDatabase.bindInt(ins, index: 1, sub.id > 0 ? sub.id : nil)
+                    SQLiteDatabase.bindInt(ins, index: 2, sub.remote_id)
+                    SQLiteDatabase.bindText(ins, index: 3, sub.url)
+                    SQLiteDatabase.bindText(ins, index: 4, sub.name)
+                    SQLiteDatabase.bindText(ins, index: 5, sub.color)
+                    SQLiteDatabase.bindText(ins, index: 6, sub.raw_ics_cache)
+                    SQLiteDatabase.bindText(ins, index: 7, sub.last_fetched_at)
+                    SQLiteDatabase.bindText(ins, index: 8, sub.last_error)
+                    SQLiteDatabase.bindText(ins, index: 9, sub.created_at.isEmpty ? nowISO : sub.created_at)
+                    SQLiteDatabase.bindText(ins, index: 10, nowISO)
+                    try SQLiteDatabase.stepDone(ins, conn, context: "恢复日历订阅备份")
+                }
+            }
+            if let reviews = snapshot.daily_reviews {
+                try SQLiteDatabase.execRaw(conn, sql: "DELETE FROM daily_reviews;")
+                for rv in reviews {
+                    let ins = try SQLiteDatabase.prepare(
+                        conn,
+                        sql: "INSERT INTO daily_reviews (day_ymd, reflection_text, completed_count, focus_minutes, deferred_count, updated_at) VALUES (?, ?, ?, ?, ?, ?);"
+                    )
+                    defer { sqlite3_finalize(ins) }
+                    SQLiteDatabase.bindText(ins, index: 1, rv.day_ymd)
+                    SQLiteDatabase.bindText(ins, index: 2, rv.reflection_text)
+                    SQLiteDatabase.bindInt(ins, index: 3, rv.completed_count)
+                    SQLiteDatabase.bindInt(ins, index: 4, rv.focus_minutes)
+                    SQLiteDatabase.bindInt(ins, index: 5, rv.deferred_count)
+                    SQLiteDatabase.bindText(ins, index: 6, rv.updated_at.isEmpty ? nowISO : rv.updated_at)
+                    try SQLiteDatabase.stepDone(ins, conn, context: "恢复夕拾复盘备份")
+                }
             }
         }
         try ensureDefaultFruitLists()
@@ -1994,5 +2056,326 @@ public final class LocalTaskRepository: @unchecked Sendable {
         }
         if a.sort_order != b.sort_order { return a.sort_order < b.sort_order }
         return a.id < b.id
+    }
+
+    // MARK: - v2.2.0 Schema v3 扩展：吉日倒数签、外部 ICS 日历订阅、准点提醒去重与夕拾复盘
+
+    public func fetchCountdowns() throws -> [CountdownItem] {
+        try db.performSync { conn in
+            let stmt = try SQLiteDatabase.prepare(
+                conn,
+                sql: "SELECT id, title, target_ymd, recurrence, fruit_kind, is_pinned, notes, sort_order, deleted_at, updated_at FROM countdowns WHERE deleted_at IS NULL ORDER BY is_pinned DESC, sort_order ASC, id ASC;"
+            )
+            defer { sqlite3_finalize(stmt) }
+            var out: [CountdownItem] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                out.append(CountdownItem(
+                    id: SQLiteDatabase.colInt(stmt, 0) ?? 0,
+                    title: SQLiteDatabase.colString(stmt, 1) ?? "",
+                    target_ymd: SQLiteDatabase.colString(stmt, 2) ?? "",
+                    recurrence: CountdownRecurrence(rawValue: SQLiteDatabase.colString(stmt, 3) ?? "none") ?? .none,
+                    fruit_kind: FruitKind(rawValue: SQLiteDatabase.colString(stmt, 4) ?? "tanghulu") ?? .tanghulu,
+                    is_pinned: (SQLiteDatabase.colInt(stmt, 5) ?? 1) != 0,
+                    notes: SQLiteDatabase.colString(stmt, 6) ?? "",
+                    sort_order: SQLiteDatabase.colInt(stmt, 7) ?? 0,
+                    deleted_at: SQLiteDatabase.colString(stmt, 8),
+                    updated_at: SQLiteDatabase.colString(stmt, 9) ?? ""
+                ))
+            }
+            return out
+        }
+    }
+
+    @discardableResult
+    public func upsertCountdown(
+        id: Int? = nil,
+        title: String,
+        targetYMD: String,
+        recurrence: CountdownRecurrence = .none,
+        fruitKind: FruitKind = .tanghulu,
+        isPinned: Bool = true,
+        notes: String = ""
+    ) throws -> CountdownItem {
+        let nowISO = TimeZoneHelper.formatISO(Date())
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedID: Int = try db.inTransaction { conn in
+            if let existingID = id, existingID > 0 {
+                let upd = try SQLiteDatabase.prepare(
+                    conn,
+                    sql: "UPDATE countdowns SET title = ?, target_ymd = ?, recurrence = ?, fruit_kind = ?, is_pinned = ?, notes = ?, updated_at = ? WHERE id = ?;"
+                )
+                defer { sqlite3_finalize(upd) }
+                SQLiteDatabase.bindText(upd, index: 1, cleaned)
+                SQLiteDatabase.bindText(upd, index: 2, targetYMD)
+                SQLiteDatabase.bindText(upd, index: 3, recurrence.rawValue)
+                SQLiteDatabase.bindText(upd, index: 4, fruitKind.rawValue)
+                SQLiteDatabase.bindInt(upd, index: 5, isPinned ? 1 : 0)
+                SQLiteDatabase.bindText(upd, index: 6, notes)
+                SQLiteDatabase.bindText(upd, index: 7, nowISO)
+                SQLiteDatabase.bindInt(upd, index: 8, existingID)
+                try SQLiteDatabase.stepDone(upd, conn, context: "更新倒数日 #\(existingID)")
+                return existingID
+            } else {
+                let ordStmt = try SQLiteDatabase.prepare(conn, sql: "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM countdowns;")
+                defer { sqlite3_finalize(ordStmt) }
+                let nextOrd = sqlite3_step(ordStmt) == SQLITE_ROW ? (SQLiteDatabase.colInt(ordStmt, 0) ?? 1) : 1
+
+                let ins = try SQLiteDatabase.prepare(
+                    conn,
+                    sql: "INSERT INTO countdowns (title, target_ymd, recurrence, fruit_kind, is_pinned, notes, sort_order, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);"
+                )
+                defer { sqlite3_finalize(ins) }
+                SQLiteDatabase.bindText(ins, index: 1, cleaned)
+                SQLiteDatabase.bindText(ins, index: 2, targetYMD)
+                SQLiteDatabase.bindText(ins, index: 3, recurrence.rawValue)
+                SQLiteDatabase.bindText(ins, index: 4, fruitKind.rawValue)
+                SQLiteDatabase.bindInt(ins, index: 5, isPinned ? 1 : 0)
+                SQLiteDatabase.bindText(ins, index: 6, notes)
+                SQLiteDatabase.bindInt(ins, index: 7, nextOrd)
+                SQLiteDatabase.bindText(ins, index: 8, nowISO)
+                try SQLiteDatabase.stepDone(ins, conn, context: "新建倒数日")
+                return Int(sqlite3_last_insert_rowid(conn))
+            }
+        }
+        return (try fetchCountdowns()).first(where: { $0.id == savedID })
+            ?? CountdownItem(id: savedID, title: cleaned, target_ymd: targetYMD, recurrence: recurrence, fruit_kind: fruitKind, is_pinned: isPinned, notes: notes, updated_at: nowISO)
+    }
+
+    public func deleteCountdown(id: Int) throws {
+        let nowISO = TimeZoneHelper.formatISO(Date())
+        try db.performSync { conn in
+            let stmt = try SQLiteDatabase.prepare(conn, sql: "UPDATE countdowns SET deleted_at = ?, updated_at = ? WHERE id = ?;")
+            defer { sqlite3_finalize(stmt) }
+            SQLiteDatabase.bindText(stmt, index: 1, nowISO)
+            SQLiteDatabase.bindText(stmt, index: 2, nowISO)
+            SQLiteDatabase.bindInt(stmt, index: 3, id)
+            try SQLiteDatabase.stepDone(stmt, conn, context: "软删倒数日 #\(id)")
+        }
+    }
+
+    public func fetchCalendarSubscriptions() throws -> [CalendarSubscription] {
+        try db.performSync { conn in
+            let stmt = try SQLiteDatabase.prepare(
+                conn,
+                sql: "SELECT id, remote_id, url, name, color, raw_ics_cache, last_fetched_at, last_error, created_at FROM calendar_subscriptions ORDER BY id ASC;"
+            )
+            defer { sqlite3_finalize(stmt) }
+            var out: [CalendarSubscription] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                out.append(CalendarSubscription(
+                    id: SQLiteDatabase.colInt(stmt, 0) ?? 0,
+                    remote_id: SQLiteDatabase.colInt(stmt, 1),
+                    url: SQLiteDatabase.colString(stmt, 2) ?? "",
+                    name: SQLiteDatabase.colString(stmt, 3) ?? "订阅日历",
+                    color: SQLiteDatabase.colString(stmt, 4) ?? "#C8362B",
+                    raw_ics_cache: SQLiteDatabase.colString(stmt, 5),
+                    last_fetched_at: SQLiteDatabase.colString(stmt, 6),
+                    last_error: SQLiteDatabase.colString(stmt, 7),
+                    created_at: SQLiteDatabase.colString(stmt, 8) ?? ""
+                ))
+            }
+            return out
+        }
+    }
+
+    @discardableResult
+    public func upsertCalendarSubscription(
+        id: Int? = nil,
+        remoteID: Int? = nil,
+        url: String,
+        name: String,
+        color: String = "#C8362B",
+        rawIcsCache: String? = nil,
+        lastFetchedAt: String? = nil,
+        lastError: String? = nil
+    ) throws -> CalendarSubscription {
+        let nowISO = TimeZoneHelper.formatISO(Date())
+        let savedID: Int = try db.inTransaction { conn in
+            if let eid = id, eid > 0 {
+                let upd = try SQLiteDatabase.prepare(
+                    conn,
+                    sql: """
+                    UPDATE calendar_subscriptions
+                    SET remote_id = COALESCE(?, remote_id), url = ?, name = ?, color = ?,
+                        raw_ics_cache = COALESCE(?, raw_ics_cache),
+                        last_fetched_at = COALESCE(?, last_fetched_at),
+                        last_error = ?, updated_at = ?
+                    WHERE id = ?;
+                    """
+                )
+                defer { sqlite3_finalize(upd) }
+                SQLiteDatabase.bindInt(upd, index: 1, remoteID)
+                SQLiteDatabase.bindText(upd, index: 2, url)
+                SQLiteDatabase.bindText(upd, index: 3, name)
+                SQLiteDatabase.bindText(upd, index: 4, color)
+                SQLiteDatabase.bindText(upd, index: 5, rawIcsCache)
+                SQLiteDatabase.bindText(upd, index: 6, lastFetchedAt)
+                SQLiteDatabase.bindText(upd, index: 7, lastError)
+                SQLiteDatabase.bindText(upd, index: 8, nowISO)
+                SQLiteDatabase.bindInt(upd, index: 9, eid)
+                try SQLiteDatabase.stepDone(upd, conn, context: "更新日历订阅 #\(eid)")
+                return eid
+            } else {
+                let ins = try SQLiteDatabase.prepare(
+                    conn,
+                    sql: "INSERT INTO calendar_subscriptions (remote_id, url, name, color, raw_ics_cache, last_fetched_at, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);"
+                )
+                defer { sqlite3_finalize(ins) }
+                SQLiteDatabase.bindInt(ins, index: 1, remoteID)
+                SQLiteDatabase.bindText(ins, index: 2, url)
+                SQLiteDatabase.bindText(ins, index: 3, name)
+                SQLiteDatabase.bindText(ins, index: 4, color)
+                SQLiteDatabase.bindText(ins, index: 5, rawIcsCache)
+                SQLiteDatabase.bindText(ins, index: 6, lastFetchedAt)
+                SQLiteDatabase.bindText(ins, index: 7, lastError)
+                SQLiteDatabase.bindText(ins, index: 8, nowISO)
+                SQLiteDatabase.bindText(ins, index: 9, nowISO)
+                try SQLiteDatabase.stepDone(ins, conn, context: "添加日历订阅")
+                return Int(sqlite3_last_insert_rowid(conn))
+            }
+        }
+        return (try fetchCalendarSubscriptions()).first(where: { $0.id == savedID })
+            ?? CalendarSubscription(id: savedID, remote_id: remoteID, url: url, name: name, color: color, raw_ics_cache: rawIcsCache, last_fetched_at: lastFetchedAt, last_error: lastError, created_at: nowISO)
+    }
+
+    public func deleteCalendarSubscription(id: Int) throws {
+        try db.performSync { conn in
+            let stmt = try SQLiteDatabase.prepare(conn, sql: "DELETE FROM calendar_subscriptions WHERE id = ?;")
+            defer { sqlite3_finalize(stmt) }
+            SQLiteDatabase.bindInt(stmt, index: 1, id)
+            try SQLiteDatabase.stepDone(stmt, conn, context: "删除日历订阅 #\(id)")
+        }
+    }
+
+    public func fetchDailyReview(for dayYMD: String) throws -> DailyReviewRecord? {
+        try db.performSync { conn in
+            let stmt = try SQLiteDatabase.prepare(
+                conn,
+                sql: "SELECT day_ymd, reflection_text, completed_count, focus_minutes, deferred_count, updated_at FROM daily_reviews WHERE day_ymd = ? LIMIT 1;"
+            )
+            defer { sqlite3_finalize(stmt) }
+            SQLiteDatabase.bindText(stmt, index: 1, dayYMD)
+            if sqlite3_step(stmt) == SQLITE_ROW {
+                return DailyReviewRecord(
+                    day_ymd: SQLiteDatabase.colString(stmt, 0) ?? dayYMD,
+                    reflection_text: SQLiteDatabase.colString(stmt, 1) ?? "",
+                    completed_count: SQLiteDatabase.colInt(stmt, 2) ?? 0,
+                    focus_minutes: SQLiteDatabase.colInt(stmt, 3) ?? 0,
+                    deferred_count: SQLiteDatabase.colInt(stmt, 4) ?? 0,
+                    updated_at: SQLiteDatabase.colString(stmt, 5) ?? ""
+                )
+            }
+            return nil
+        }
+    }
+
+    public func fetchAllDailyReviews() throws -> [DailyReviewRecord] {
+        try db.performSync { conn in
+            let stmt = try SQLiteDatabase.prepare(
+                conn,
+                sql: "SELECT day_ymd, reflection_text, completed_count, focus_minutes, deferred_count, updated_at FROM daily_reviews ORDER BY day_ymd DESC;"
+            )
+            defer { sqlite3_finalize(stmt) }
+            var out: [DailyReviewRecord] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                out.append(DailyReviewRecord(
+                    day_ymd: SQLiteDatabase.colString(stmt, 0) ?? "",
+                    reflection_text: SQLiteDatabase.colString(stmt, 1) ?? "",
+                    completed_count: SQLiteDatabase.colInt(stmt, 2) ?? 0,
+                    focus_minutes: SQLiteDatabase.colInt(stmt, 3) ?? 0,
+                    deferred_count: SQLiteDatabase.colInt(stmt, 4) ?? 0,
+                    updated_at: SQLiteDatabase.colString(stmt, 5) ?? ""
+                ))
+            }
+            return out
+        }
+    }
+
+    @discardableResult
+    public func saveDailyReview(
+        dayYMD: String,
+        reflectionText: String,
+        completedCount: Int,
+        focusMinutes: Int,
+        deferredCount: Int
+    ) throws -> DailyReviewRecord {
+        let nowISO = TimeZoneHelper.formatISO(Date())
+        try db.performSync { conn in
+            let stmt = try SQLiteDatabase.prepare(
+                conn,
+                sql: """
+                INSERT INTO daily_reviews (day_ymd, reflection_text, completed_count, focus_minutes, deferred_count, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(day_ymd) DO UPDATE SET
+                    reflection_text = excluded.reflection_text,
+                    completed_count = excluded.completed_count,
+                    focus_minutes = excluded.focus_minutes,
+                    deferred_count = excluded.deferred_count,
+                    updated_at = excluded.updated_at;
+                """
+            )
+            defer { sqlite3_finalize(stmt) }
+            SQLiteDatabase.bindText(stmt, index: 1, dayYMD)
+            SQLiteDatabase.bindText(stmt, index: 2, reflectionText)
+            SQLiteDatabase.bindInt(stmt, index: 3, completedCount)
+            SQLiteDatabase.bindInt(stmt, index: 4, focusMinutes)
+            SQLiteDatabase.bindInt(stmt, index: 5, deferredCount)
+            SQLiteDatabase.bindText(stmt, index: 6, nowISO)
+            try SQLiteDatabase.stepDone(stmt, conn, context: "保存夕拾复盘 \(dayYMD)")
+        }
+        return DailyReviewRecord(
+            day_ymd: dayYMD,
+            reflection_text: reflectionText,
+            completed_count: completedCount,
+            focus_minutes: focusMinutes,
+            deferred_count: deferredCount,
+            updated_at: nowISO
+        )
+    }
+
+    /// 扫描已到点（最近 24 小时内且 `<= now`）、尚未完成且尚未投递相同 `(task_id, reminder_at)` 的待触发提醒任务
+    public func fetchDueUndeliveredReminders(now: Date = Date(), in tz: TimeZone) throws -> [TaskItem] {
+        let nowISO = TimeZoneHelper.formatISO(now)
+        let lookbackISO = TimeZoneHelper.formatISO(now.addingTimeInterval(-24 * 3600))
+        let deliveredPairs: Set<String> = try db.performSync { conn in
+            let stmt = try SQLiteDatabase.prepare(conn, sql: "SELECT task_id, reminder_iso FROM reminder_deliveries;")
+            defer { sqlite3_finalize(stmt) }
+            var set = Set<String>()
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let tid = SQLiteDatabase.colInt(stmt, 0), let riso = SQLiteDatabase.colString(stmt, 1) {
+                    set.insert("\(tid)|\(riso)")
+                }
+            }
+            return set
+        }
+        let all = try fetchAllActiveTasksRaw()
+        return all.filter { task in
+            guard task.status == .pending,
+                  task.parent_id == nil,
+                  let rem = task.reminder_at,
+                  !rem.isEmpty else { return false }
+            guard let remDate = TimeZoneHelper.parseISO(rem, defaultTimeZone: tz) else { return false }
+            let normISO = TimeZoneHelper.formatISO(remDate)
+            return normISO <= nowISO
+                && normISO >= lookbackISO
+                && !deliveredPairs.contains("\(task.id)|\(rem)")
+                && !deliveredPairs.contains("\(task.id)|\(normISO)")
+        }
+        .sorted { ($0.reminder_at ?? "") < ($1.reminder_at ?? "") }
+    }
+
+    public func markReminderDelivered(taskID: Int, reminderISO: String) throws {
+        let nowISO = TimeZoneHelper.formatISO(Date())
+        try db.performSync { conn in
+            let stmt = try SQLiteDatabase.prepare(
+                conn,
+                sql: "INSERT OR REPLACE INTO reminder_deliveries (task_id, reminder_iso, delivered_at) VALUES (?, ?, ?);"
+            )
+            defer { sqlite3_finalize(stmt) }
+            SQLiteDatabase.bindInt(stmt, index: 1, taskID)
+            SQLiteDatabase.bindText(stmt, index: 2, reminderISO)
+            SQLiteDatabase.bindText(stmt, index: 3, nowISO)
+            try SQLiteDatabase.stepDone(stmt, conn, context: "记录提醒已投递 #\(taskID)")
+        }
     }
 }

@@ -23,6 +23,15 @@ public struct StorageSettingsSheet: View {
     @ViewState private var mergeReportMessage: String?
     @ViewState private var versionCheckMessage: String?
 
+    // v2.2.0 灵犀大模型配置（API Key 仅进出 Keychain）与外部 ICS 日历订阅
+    @ViewState private var aiApiKeyInput: String = ""
+    @ViewState private var aiTestMessage: String?
+    @ViewState private var isTestingAi: Bool = false
+    @ViewState private var icsUrlInput: String = ""
+    @ViewState private var icsNameInput: String = ""
+    @ViewState private var icsStatusMessage: String?
+    @ViewState private var isFetchingIcs: Bool = false
+
     public init(store: WorkspaceCoordinator, palette: OrchardPalette, onClose: @escaping () -> Void) {
         self.store = store
         self.palette = palette
@@ -341,7 +350,150 @@ public struct StorageSettingsSheet: View {
                         }
                     }
 
-                    // 3. 桌面驻留、无冲突全局快捷键开关与 GitHub 多版本检查
+                    // 3. v2.2.0 灵犀大模型引擎（Keychain 硬件加密）与外部 ICS 日历订阅
+                    sectionBox(title: "灵犀 AI 引擎（自然语言拆签 · 密钥加密存系统钥匙串）") {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Toggle("启用单机直连大模型（联机模式会自动优先复用果签服务端 AI）", isOn: $store.aiConfig.enabled)
+                                .toggleStyle(.checkbox)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(palette.ink)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 5) {
+                                    ForEach(AiProviderPreset.allCases) { preset in
+                                        let active = store.aiConfig.preset == preset
+                                        Button(preset.label) {
+                                            HapticsEngine.tick()
+                                            var next = store.aiConfig
+                                            next.preset = preset
+                                            next.protocolKind = preset.defaultProtocol
+                                            next.baseURL = preset.defaultBaseURL
+                                            next.model = preset.defaultModel
+                                            next.enabled = true
+                                            store.aiConfig = next
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(.system(size: 9.5, weight: active ? .bold : .medium))
+                                        .foregroundStyle(active ? palette.onBrand : palette.inkSoft)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2.5)
+                                        .background(active ? palette.brand : palette.trayBg, in: Capsule())
+                                    }
+                                }
+                            }
+
+                            HStack(spacing: 6) {
+                                TextField("Base URL（如 https://api.deepseek.com/v1）", text: $store.aiConfig.baseURL)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                TextField("模型名", text: $store.aiConfig.model)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .frame(width: 112)
+                            }
+
+                            HStack(spacing: 6) {
+                                SecureField("API Key（本地 Ollama 可留空，加密存 Keychain）", text: $aiApiKeyInput)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 10.5))
+                                    .onChange(of: aiApiKeyInput) { _, nextVal in
+                                        store.saveAiApiKey(nextVal)
+                                    }
+
+                                Button(isTestingAi ? "探活中…" : "测试连通") {
+                                    testAiConnection()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(isTestingAi)
+                            }
+
+                            if let msg = aiTestMessage {
+                                Text(msg)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(msg.contains("成功") ? palette.fruitCat(.tennis) : palette.brand)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+
+                    sectionBox(title: "外部日历 ICS 订阅（飞书 / Outlook / iCloud / 课表同屏）") {
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(spacing: 6) {
+                                TextField("日历名称", text: $icsNameInput)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 10.5))
+                                    .frame(width: 92)
+                                TextField("https:// 或 webcal:// 订阅链接", text: $icsUrlInput)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                            }
+
+                            HStack(spacing: 6) {
+                                Button(isFetchingIcs ? "拉取中…" : "添加订阅") {
+                                    addIcsUrlSubscription()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(palette.brand)
+                                .controlSize(.mini)
+                                .disabled(isFetchingIcs || icsUrlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                                Button("导入本地 .ics 文件…") {
+                                    pickLocalIcsFile()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+
+                                if !store.calendarSubscriptions.isEmpty {
+                                    Button("刷新全部") {
+                                        isFetchingIcs = true
+                                        Task { @MainActor in
+                                            await store.refreshCalendarSubscriptions()
+                                            isFetchingIcs = false
+                                            icsStatusMessage = "✓ 已刷新 \(store.calendarSubscriptions.count) 个外部日历"
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                            }
+
+                            if let imsg = icsStatusMessage {
+                                Text(imsg)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(palette.inkSoft)
+                            }
+
+                            ForEach(store.calendarSubscriptions) { sub in
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(Color(hex: sub.color))
+                                        .frame(width: 7, height: 7)
+                                    Text(sub.name)
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(palette.ink)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if let err = sub.last_error {
+                                        Text(err)
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(palette.brand)
+                                            .lineLimit(1)
+                                    }
+                                    Button {
+                                        store.removeCalendarSubscription(id: sub.id)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(palette.inkFaint)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. 桌面驻留、无冲突全局快捷键开关与 GitHub 多版本检查
                     sectionBox(title: "桌面驻留与多版本维护") {
                         VStack(alignment: .leading, spacing: 7) {
                             HStack(spacing: 6) {
@@ -403,6 +555,7 @@ public struct StorageSettingsSheet: View {
             } else if serverURLInput.isEmpty {
                 serverURLInput = "http://127.0.0.1:8787"
             }
+            aiApiKeyInput = store.loadSavedAiApiKey()
         }
     }
 
@@ -599,6 +752,60 @@ public struct StorageSettingsSheet: View {
             } catch {
                 versionCheckMessage = error.localizedDescription
             }
+        }
+    }
+
+    private func testAiConnection() {
+        isTestingAi = true
+        aiTestMessage = nil
+        store.saveAiApiKey(aiApiKeyInput)
+        Task { @MainActor in
+            defer { isTestingAi = false }
+            do {
+                let msg = try await store.aiClient.testDirectConnection(config: store.aiConfig, apiKey: aiApiKeyInput)
+                aiTestMessage = "✓ \(msg)"
+            } catch {
+                aiTestMessage = "✕ \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func addIcsUrlSubscription() {
+        let rawURL = icsUrlInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawURL.isEmpty else { return }
+        isFetchingIcs = true
+        icsStatusMessage = nil
+        Task { @MainActor in
+            let err = await store.addAndFetchCalendarSubscription(url: rawURL, name: icsNameInput)
+            isFetchingIcs = false
+            if let e = err {
+                icsStatusMessage = "✕ \(e)"
+            } else {
+                icsUrlInput = ""
+                icsNameInput = ""
+                icsStatusMessage = "✓ 日历订阅已同步（当页命中 \(store.selectedDayIcsEvents.count) 项日程）"
+            }
+        }
+    }
+
+    private func pickLocalIcsFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [UTType(filenameExtension: "ics") ?? .plainText]
+        panel.prompt = "导入 .ics 日历"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if let data = try? Data(contentsOf: url),
+           let content = String(data: data, encoding: .utf8) {
+            let name = icsNameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? url.deletingPathExtension().lastPathComponent
+                : icsNameInput
+            store.importLocalIcsContent(icsText: content, name: name)
+            icsNameInput = ""
+            icsStatusMessage = "✓ 已导入本地日历「\(name)」"
+        } else {
+            icsStatusMessage = "✕ 读取 .ics 文件失败"
         }
     }
 }

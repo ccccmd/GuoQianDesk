@@ -69,6 +69,28 @@ public final class WorkspaceCoordinator: ObservableObject {
         }
     }
 
+    public enum TaskListDisplayMode: String, CaseIterable, Codable, Sendable {
+        case stream         // 经典纵向任务流
+        case quadrantMatrix // 科学四象限（重要 × 紧急）2×2 宫格
+
+        public var label: String {
+            switch self {
+            case .stream: return "列表"
+            case .quadrantMatrix: return "四象限"
+            }
+        }
+    }
+
+    public struct TaskMutationSnapshot: Equatable, Sendable {
+        public var taskID: Int
+        public let prevPlanAt: String?
+        public let prevDueAt: String?
+        public let prevBucket: TaskBucket
+        public let prevPriority: Int
+        public let prevListID: Int?
+        public let prevDurationMin: Int?
+    }
+
     public enum TriageDecision: String, CaseIterable, Sendable {
         case doToday       // 今日立办
         case deferTomorrow // 顺延明日
@@ -112,6 +134,8 @@ public final class WorkspaceCoordinator: ObservableObject {
             case softDeleted(taskIDs: [Int], deletedStamp: String, onlineTargets: [TargetRef])
             case foldedCompleted(dayYMD: String, previousKeys: Set<String>)
             case rescheduled(taskID: Int, prevPlanAt: String?, prevDueAt: String?, prevBucket: TaskBucket)
+            case batchCreated(taskIDs: [Int])
+            case batchMutated(snapshots: [TaskMutationSnapshot])
 
             public func remapped(with idMap: [Int: Int]) -> ActionKind {
                 switch self {
@@ -124,6 +148,14 @@ public final class WorkspaceCoordinator: ObservableObject {
                     return self
                 case .rescheduled(let tid, let prevPlan, let prevDue, let prevBucket):
                     return .rescheduled(taskID: idMap[tid] ?? tid, prevPlanAt: prevPlan, prevDueAt: prevDue, prevBucket: prevBucket)
+                case .batchCreated(let tids):
+                    return .batchCreated(taskIDs: tids.map { idMap[$0] ?? $0 })
+                case .batchMutated(let snaps):
+                    return .batchMutated(snapshots: snaps.map { s in
+                        var copy = s
+                        copy.taskID = idMap[s.taskID] ?? s.taskID
+                        return copy
+                    })
                 }
             }
         }
@@ -161,6 +193,16 @@ public final class WorkspaceCoordinator: ObservableObject {
     }
     @Published public var calendarDisplayMode: CalendarDisplayMode {
         didSet { defaults.set(calendarDisplayMode.rawValue, forKey: Keys.calendarDisplayMode) }
+    }
+    @Published public var taskListDisplayMode: TaskListDisplayMode {
+        didSet { defaults.set(taskListDisplayMode.rawValue, forKey: Keys.taskListDisplayMode) }
+    }
+    @Published public var aiConfig: AiProviderConfig {
+        didSet {
+            if let data = try? JSONEncoder().encode(aiConfig) {
+                defaults.set(data, forKey: Keys.aiConfig)
+            }
+        }
     }
 
     /// 桌面悬浮贴纸与菜单栏弹窗各自独立持有折笺阶段，避免菜单栏切换导致桌面贴纸尺寸错位
@@ -219,6 +261,21 @@ public final class WorkspaceCoordinator: ObservableObject {
     @Published public private(set) var overdueTriageQueue: [TaskItem] = []
     @Published public var isOverdueTriageOpen: Bool = false
     @Published public var isCommandPaletteOpen: Bool = false
+    @Published public var isAiComposerOpen: Bool = false
+    @Published public var aiComposerSeedText: String = ""
+    @Published public var isDailyPlanSheetOpen: Bool = false
+    @Published public var isDailyReviewSheetOpen: Bool = false
+    @Published public var isCountdownCabinetOpen: Bool = false
+
+    // v2.2.0 倒数日、外部 ICS 日历订阅、准点提醒队列与夕拾复盘状态
+    @Published public private(set) var countdowns: [CountdownItem] = []
+    @Published public private(set) var pinnedCountdowns: [CountdownItem] = []
+    @Published public private(set) var calendarSubscriptions: [CalendarSubscription] = []
+    @Published public private(set) var selectedDayIcsEvents: [SubscribedCalendarEvent] = []
+    @Published public private(set) var monthIcsEventsByDay: [String: [SubscribedCalendarEvent]] = [:]
+    @Published public private(set) var activeReminderAlerts: [TaskItem] = []
+    @Published public private(set) var selectedDayReview: DailyReviewRecord?
+    public var onReminderFired: ((TaskItem) -> Void)?
 
     @Published public var isFocusLocked: Bool = false
     @Published public var isIncenseCurtainOpen: Bool = false
@@ -231,11 +288,13 @@ public final class WorkspaceCoordinator: ObservableObject {
 
     public let appVersion: String
     public let apiClient = GuoQianAPIClient()
+    public let aiClient = AiAssistantClient()
     private let defaults: UserDefaults
     private let appSupportRoot: URL
     private var standaloneRepo: LocalTaskRepository
     private var onlineRepo: LocalTaskRepository?
     private var syncTimer: Timer?
+    private var reminderTimer: Timer?
     private var focusTimer: Timer?
     private var lastKnownRemoteTaskRev: Int?
 
@@ -248,12 +307,14 @@ public final class WorkspaceCoordinator: ObservableObject {
         static let globalHotkeysEnabled = "gq.desk.globalHotkeysEnabled"
         static let ambientVisualIntensity = "gq.desk.ambientVisualIntensity"
         static let calendarDisplayMode = "gq.desk.calendarDisplayMode"
+        static let taskListDisplayMode = "gq.desk.taskListDisplayMode"
+        static let aiConfig = "gq.desk.aiConfig"
     }
 
     public init(
         appSupportRoot: URL? = nil,
         defaults: UserDefaults = .standard,
-        appVersion: String = "2.1.0"
+        appVersion: String = "2.2.0"
     ) {
         self.defaults = defaults
         self.appVersion = appVersion
@@ -282,6 +343,14 @@ public final class WorkspaceCoordinator: ObservableObject {
             .flatMap(AmbientVisualIntensity.init(rawValue:)) ?? .full
         self.calendarDisplayMode = defaults.string(forKey: Keys.calendarDisplayMode)
             .flatMap(CalendarDisplayMode.init(rawValue:)) ?? .weekOrMonth
+        self.taskListDisplayMode = defaults.string(forKey: Keys.taskListDisplayMode)
+            .flatMap(TaskListDisplayMode.init(rawValue:)) ?? .stream
+        if let aiData = defaults.data(forKey: Keys.aiConfig),
+           let decodedAI = try? JSONDecoder().decode(AiProviderConfig.self, from: aiData) {
+            self.aiConfig = decodedAI
+        } else {
+            self.aiConfig = AiProviderConfig()
+        }
 
         // 安全解析单机数据库路径（绝不使用 `try!`，遇外接盘未挂载或权限受限时自动回退默认目录）
         let defaultStandaloneFile = baseDir.appendingPathComponent("standalone/guoqian_local.sqlite")
@@ -323,8 +392,12 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         reloadAllFromActiveRepo()
         configureBackgroundSyncTimer()
+        configureReminderTimer()
         if initialMode == .online {
             Task { await triggerSyncNow() }
+        }
+        if !calendarSubscriptions.isEmpty {
+            Task { await refreshCalendarSubscriptions() }
         }
     }
 
@@ -474,6 +547,13 @@ public final class WorkspaceCoordinator: ObservableObject {
             isOverdueTriageOpen = false
         }
 
+        // v2.2.0 同步刷新吉日倒数签、外部 ICS 日历订阅事件与当日复盘记录
+        countdowns = (try? repo.fetchCountdowns()) ?? []
+        pinnedCountdowns = Array(countdowns.filter(\.is_pinned).prefix(2))
+        calendarSubscriptions = (try? repo.fetchCalendarSubscriptions()) ?? []
+        recomputeSubscribedCalendarEvents(in: tz)
+        selectedDayReview = try? repo.fetchDailyReview(for: selectedDayYMD)
+
         pendingOutboxCount = (try? repo.loadOutbox(includePermanentErrors: false).count) ?? 0
         let permFailed = (try? repo.loadPermanentErrorOutbox()) ?? []
         failedOutboxCount = permFailed.count
@@ -599,6 +679,8 @@ public final class WorkspaceCoordinator: ObservableObject {
             list_id: chosenListID,
             due_at: parsed.dueISO,
             plan_at: planISO,
+            reminder_at: parsed.reminderISO,
+            remind_offset_min: parsed.remindOffsetMin,
             priority: parsed.priority,
             duration_min: parsed.durationMin,
             bucket: effectiveBucket,
@@ -762,6 +844,7 @@ public final class WorkspaceCoordinator: ObservableObject {
         planAt: String?? = nil,
         dueAt: String?? = nil,
         reminderAt: String?? = nil,
+        durationMin: Int?? = nil,
         bucket: TaskBucket? = nil
     ) {
         if task.isSyntheticCompletionRow { return }
@@ -774,6 +857,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             due_at: dueAt,
             plan_at: planAt,
             reminder_at: reminderAt,
+            duration_min: durationMin,
             bucket: bucket
         )
         guard let updated = try? repo.updateTask(id: task.realTaskID, patch: patch) else { return }
@@ -794,6 +878,9 @@ public final class WorkspaceCoordinator: ObservableObject {
             }
             if let rOpt = reminderAt {
                 payload["reminder_at"] = rOpt.map { .string($0) } ?? .null
+            }
+            if let durOpt = durationMin {
+                payload["duration_min"] = durOpt.map { .int($0) } ?? .null
             }
             if let b = bucket {
                 payload["bucket"] = .string(b.rawValue)
@@ -1087,6 +1174,36 @@ public final class WorkspaceCoordinator: ObservableObject {
                     dueAt: .some(prevDueAt),
                     bucket: prevBucket
                 )
+            }
+
+        case .batchCreated(let taskIDs):
+            for tid in taskIDs {
+                if let existing = try? repo.fetchTask(byID: tid) {
+                    let target = targetRef(for: existing)
+                    _ = try? repo.softDeleteTask(id: tid)
+                    if storageMode == .online && authSession != nil {
+                        try? repo.enqueueMutation(MutationItem(op: .taskDelete, target_id: target))
+                    }
+                }
+            }
+            if storageMode == .online && authSession != nil {
+                Task { await flushOutboxAndPull() }
+            }
+            reloadAllFromActiveRepo()
+
+        case .batchMutated(let snapshots):
+            for snap in snapshots {
+                if let existing = try? repo.fetchTask(byID: snap.taskID) {
+                    updateTask(
+                        existing,
+                        listID: .some(snap.prevListID),
+                        priority: snap.prevPriority,
+                        planAt: .some(snap.prevPlanAt),
+                        dueAt: .some(snap.prevDueAt),
+                        durationMin: .some(snap.prevDurationMin),
+                        bucket: snap.prevBucket
+                    )
+                }
             }
         }
     }
@@ -1652,5 +1769,579 @@ public final class WorkspaceCoordinator: ObservableObject {
                 }
             }
         }
+    }
+
+    // MARK: - v2.2.0 「灵犀理签」批量入签、准点提醒、吉日倒数、四象限调级、ICS 日历与朝夕复盘
+
+    public func openAiComposer(seedText: String = "") {
+        aiComposerSeedText = seedText
+        isAiComposerOpen = true
+    }
+
+    public func loadSavedAiApiKey() -> String {
+        KeychainStore.loadAiApiKey() ?? ""
+    }
+
+    public func saveAiApiKey(_ rawKey: String) {
+        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            KeychainStore.deleteAiApiKey()
+        } else {
+            try? KeychainStore.saveAiApiKey(trimmed)
+        }
+        objectWillChange.send()
+    }
+
+    /// 将「灵犀拟签审阅笺」中用户勾选确认的拟建任务（含嵌套子任务串）批量落库，并生成单张整批可撤销凭条
+    @discardableResult
+    public func commitProposedBatch(_ drafts: [ProposedTaskDraft]) -> Int {
+        var createdIDs: [Int] = []
+        let tz = activeTimeZone
+
+        for item in drafts where item.selected {
+            let cleanTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cleanTitle.isEmpty { continue }
+
+            var resolvedListID = item.listId
+            if resolvedListID == nil, let fk = item.fruitKind {
+                resolvedListID = lists.first(where: { $0.kind.fruit == fk })?.id
+            }
+
+            var planISO = item.planISO
+            if planISO == nil && item.dueISO == nil {
+                if let (y, m, d) = TimeZoneHelper.parseYMD(selectedDayYMD) {
+                    planISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: 0, minute: 0, in: tz))
+                }
+            }
+
+            if let parent = createTask(draft: TaskDraft(
+                title: cleanTitle,
+                list_id: resolvedListID,
+                due_at: item.dueISO,
+                plan_at: planISO,
+                reminder_at: item.reminderISO,
+                remind_offset_min: item.remindOffsetMin,
+                priority: item.priority,
+                duration_min: item.durationMin,
+                bucket: .active,
+                tag_names: item.tagNames.isEmpty ? nil : item.tagNames
+            )) {
+                createdIDs.append(parent.realTaskID)
+                for sub in item.subtasks {
+                    let st = sub.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if st.isEmpty { continue }
+                    if let child = createTask(draft: TaskDraft(
+                        title: st,
+                        list_id: resolvedListID,
+                        parent_id: parent.realTaskID
+                    )) {
+                        createdIDs.append(child.realTaskID)
+                    }
+                }
+            }
+        }
+
+        if !createdIDs.isEmpty {
+            triggerInkBloom(normX: 0.5, normY: 0.45, colorHex: FruitKind.tanghulu.defaultColorHex)
+            let topCount = drafts.filter { $0.selected && !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+            pushUndoTicket(UndoTicket(
+                id: UUID().uuidString,
+                message: "灵犀已入签 \(topCount) 项任务",
+                kind: .batchCreated(taskIDs: createdIDs),
+                createdAt: Date()
+            ))
+        }
+        return createdIDs.count
+    }
+
+    @discardableResult
+    public func commitDecomposedSubtasks(for parent: TaskItem, steps: [DecomposeStepItem]) -> Int {
+        var createdIDs: [Int] = []
+        for step in steps where step.selected {
+            let st = step.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if st.isEmpty { continue }
+            if let child = createTask(draft: TaskDraft(
+                title: st,
+                list_id: parent.list_id,
+                parent_id: parent.realTaskID,
+                duration_min: step.durationMin
+            )) {
+                createdIDs.append(child.realTaskID)
+            }
+        }
+        if !createdIDs.isEmpty {
+            expandedSubtaskParentIDs.insert(parent.realTaskID)
+            reloadAllFromActiveRepo()
+            pushUndoTicket(UndoTicket(
+                id: UUID().uuidString,
+                message: "已拆入 \(createdIDs.count) 个子步骤 · \(parent.title)",
+                kind: .batchCreated(taskIDs: createdIDs),
+                createdAt: Date()
+            ))
+        }
+        return createdIDs.count
+    }
+
+    // MARK: - 准点提醒轮询与稍后提醒（Snooze）
+
+    private func configureReminderTimer() {
+        reminderTimer?.invalidate()
+        checkDueRemindersNow()
+        reminderTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.checkDueRemindersNow()
+            }
+        }
+    }
+
+    public func checkDueRemindersNow(now: Date = Date()) {
+        let repo = activeRepo
+        guard let dueItems = try? repo.fetchDueUndeliveredReminders(now: now, in: activeTimeZone),
+              !dueItems.isEmpty else { return }
+
+        for item in dueItems {
+            if let rem = item.reminder_at {
+                try? repo.markReminderDelivered(taskID: item.realTaskID, reminderISO: rem)
+            }
+            if !activeReminderAlerts.contains(where: { $0.realTaskID == item.realTaskID }) {
+                activeReminderAlerts.append(item)
+            }
+            onReminderFired?(item)
+        }
+    }
+
+    public func snoozeReminder(_ task: TaskItem, minutes: Int, now: Date = Date()) {
+        let clamped = max(1, min(24 * 60, minutes))
+        let nextISO = TimeZoneHelper.formatISO(now.addingTimeInterval(Double(clamped * 60)))
+        activeReminderAlerts.removeAll { $0.realTaskID == task.realTaskID }
+        updateTask(task, reminderAt: .some(nextISO), bucket: .active)
+    }
+
+    public func snoozeReminderTomorrowMorning(_ task: TaskItem) {
+        let tomorrowYMD = TimeZoneHelper.shiftYMD(todayYMD, days: 1)
+        guard let (y, m, d) = TimeZoneHelper.parseYMD(tomorrowYMD) else { return }
+        let nextISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: 9, minute: 0, in: activeTimeZone))
+        activeReminderAlerts.removeAll { $0.realTaskID == task.realTaskID }
+        updateTask(task, reminderAt: .some(nextISO), bucket: .active)
+    }
+
+    public func completeFromReminder(_ task: TaskItem) {
+        activeReminderAlerts.removeAll { $0.realTaskID == task.realTaskID }
+        if task.status != .done {
+            toggleComplete(task)
+        }
+    }
+
+    public func dismissReminderAlert(taskID: Int) {
+        activeReminderAlerts.removeAll { $0.realTaskID == taskID }
+    }
+
+    // MARK: - 吉日倒数签管理
+
+    @discardableResult
+    public func saveCountdown(
+        id: Int? = nil,
+        title: String,
+        targetYMD: String,
+        recurrence: CountdownRecurrence = .none,
+        fruitKind: FruitKind = .tanghulu,
+        isPinned: Bool = true,
+        notes: String = ""
+    ) -> CountdownItem? {
+        guard TimeZoneHelper.parseYMD(targetYMD) != nil,
+              !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let saved = try? activeRepo.upsertCountdown(
+            id: id,
+            title: title,
+            targetYMD: targetYMD,
+            recurrence: recurrence,
+            fruitKind: fruitKind,
+            isPinned: isPinned,
+            notes: notes
+        )
+        reloadAllFromActiveRepo()
+        return saved
+    }
+
+    public func deleteCountdown(id: Int) {
+        try? activeRepo.deleteCountdown(id: id)
+        reloadAllFromActiveRepo()
+    }
+
+    @discardableResult
+    public func pinTaskAsCountdown(_ task: TaskItem) -> CountdownItem? {
+        let target = TimeZoneHelper.ymd(of: task.due_at ?? task.plan_at, in: activeTimeZone) ?? selectedDayYMD
+        return saveCountdown(
+            title: task.title,
+            targetYMD: target,
+            recurrence: .none,
+            fruitKind: task.fruitKind ?? .tanghulu,
+            isPinned: true,
+            notes: task.notes
+        )
+    }
+
+    // MARK: - 科学四象限跨宫格拖拽调级与时长拉伸
+
+    @discardableResult
+    public func moveTaskToQuadrant(_ task: TaskItem, quadrant: EisenhowerQuadrant) -> Bool {
+        if task.isSyntheticCompletionRow { return false }
+        let tz = activeTimeZone
+        let current = EisenhowerQuadrant.classify(task: task, todayYMD: todayYMD, in: tz)
+        if current == quadrant { return false }
+
+        let snapshot = TaskMutationSnapshot(
+            taskID: task.realTaskID,
+            prevPlanAt: task.plan_at,
+            prevDueAt: task.due_at,
+            prevBucket: task.bucket,
+            prevPriority: task.priority,
+            prevListID: task.list_id,
+            prevDurationMin: task.duration_min
+        )
+
+        var hh = 9, mm = 0
+        if let eff = task.effectiveISO, let dt = TimeZoneHelper.parseISO(eff, defaultTimeZone: tz) {
+            let wp = TimeZoneHelper.wallParts(of: dt, in: tz)
+            hh = wp.hour
+            mm = wp.minute
+        }
+
+        func makeISO(forYMD ymd: String) -> String? {
+            guard let (y, m, d) = TimeZoneHelper.parseYMD(ymd) else { return nil }
+            return TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: hh, minute: mm, in: tz))
+        }
+
+        let effYMD = TimeZoneHelper.ymd(of: task.effectiveISO, in: tz)
+        let dueYMD = TimeZoneHelper.ymd(of: task.due_at, in: tz)
+        let anchorDayYMD = max(todayYMD, selectedDayYMD)
+        var nextPriority = task.priority
+        var nextListID = task.list_id
+        var nextPlan = task.plan_at
+        var nextDue = task.due_at
+
+        switch quadrant {
+        case .urgentImportant:
+            nextPriority = 2
+            if task.recur == nil && (effYMD == nil || effYMD! > todayYMD), let iso = makeISO(forYMD: todayYMD) {
+                if task.due_at != nil { nextDue = iso } else { nextPlan = iso }
+            }
+        case .notUrgentImportant:
+            nextPriority = 1
+            if task.recur == nil {
+                let targetDay = (effYMD != nil && effYMD! >= todayYMD) ? effYMD! : anchorDayYMD
+                if let iso = makeISO(forYMD: targetDay) {
+                    nextPlan = iso
+                    if dueYMD != nil && dueYMD! <= todayYMD {
+                        nextDue = nil
+                    }
+                }
+            }
+        case .urgentNotImportant:
+            nextPriority = 0
+            if task.fruitKind == .tanghulu {
+                nextListID = lists.first(where: { $0.kind == .bread })?.id ?? nextListID
+            }
+            if task.recur == nil, let iso = makeISO(forYMD: todayYMD) {
+                nextDue = iso
+            }
+        case .routine:
+            nextPriority = 0
+            if task.fruitKind == .tanghulu {
+                nextListID = lists.first(where: { $0.kind == .bread })?.id ?? nextListID
+            }
+            if task.recur == nil {
+                let targetDay = (effYMD != nil && effYMD! >= todayYMD) ? effYMD! : anchorDayYMD
+                if let iso = makeISO(forYMD: targetDay) {
+                    nextPlan = iso
+                    if dueYMD != nil && dueYMD! <= todayYMD {
+                        nextDue = nil
+                    }
+                }
+            }
+        }
+
+        updateTask(
+            task,
+            listID: .some(nextListID),
+            priority: nextPriority,
+            planAt: .some(nextPlan),
+            dueAt: .some(nextDue),
+            bucket: .active
+        )
+        pushUndoTicket(UndoTicket(
+            id: UUID().uuidString,
+            message: "已移入「\(quadrant.title)」· \(task.title)",
+            kind: .batchMutated(snapshots: [snapshot]),
+            createdAt: Date()
+        ))
+        return true
+    }
+
+    public func resizeTaskDuration(_ task: TaskItem, minutes: Int) {
+        if task.isSyntheticCompletionRow { return }
+        let clamped = max(15, min(360, ((minutes + 7) / 15) * 15))
+        if task.duration_min == clamped { return }
+        let snapshot = TaskMutationSnapshot(
+            taskID: task.realTaskID,
+            prevPlanAt: task.plan_at,
+            prevDueAt: task.due_at,
+            prevBucket: task.bucket,
+            prevPriority: task.priority,
+            prevListID: task.list_id,
+            prevDurationMin: task.duration_min
+        )
+        updateTask(task, durationMin: .some(clamped))
+        pushUndoTicket(UndoTicket(
+            id: UUID().uuidString,
+            message: "已调整时长为 \(clamped) 分钟 · \(task.title)",
+            kind: .batchMutated(snapshots: [snapshot]),
+            createdAt: Date()
+        ))
+    }
+
+    // MARK: - 外部 ICS 日历订阅与本地导入
+
+    private func recomputeSubscribedCalendarEvents(in tz: TimeZone) {
+        guard !calendarSubscriptions.isEmpty else {
+            selectedDayIcsEvents = []
+            monthIcsEventsByDay = [:]
+            return
+        }
+        let firstGridDay = monthGridDays.first ?? TimeZoneHelper.shiftYMD(selectedDayYMD, days: -15)
+        let lastGridDay = monthGridDays.last ?? TimeZoneHelper.shiftYMD(selectedDayYMD, days: 30)
+        guard let (fy, fm, fd) = TimeZoneHelper.parseYMD(firstGridDay),
+              let (ly, lm, ld) = TimeZoneHelper.parseYMD(lastGridDay) else { return }
+        let winStart = TimeZoneHelper.instant(year: fy, month: fm, day: fd, hour: 0, minute: 0, in: tz).addingTimeInterval(-86400)
+        let winEnd = TimeZoneHelper.instant(year: ly, month: lm, day: ld, hour: 23, minute: 59, in: tz).addingTimeInterval(86400 * 2)
+
+        var allEvents: [SubscribedCalendarEvent] = []
+        for sub in calendarSubscriptions {
+            guard let raw = sub.raw_ics_cache, !raw.isEmpty else { continue }
+            let parsed = IcsAndTimelineLayoutEngine.parseIcsEvents(
+                icsText: raw,
+                subID: sub.id,
+                sourceName: sub.name,
+                color: sub.color,
+                windowStart: winStart,
+                windowEnd: winEnd,
+                fallbackTimeZone: tz
+            )
+            allEvents.append(contentsOf: parsed)
+        }
+
+        var byDay: [String: [SubscribedCalendarEvent]] = [:]
+        for ev in allEvents {
+            if ev.all_day {
+                let startDay = String(ev.start_iso.prefix(10))
+                let endExclDay = String(ev.end_iso.prefix(10))
+                var cur = startDay
+                var guardSteps = 0
+                while (cur < endExclDay || (cur == startDay && endExclDay <= startDay)) && guardSteps < 60 {
+                    byDay[cur, default: []].append(ev)
+                    cur = TimeZoneHelper.shiftYMD(cur, days: 1)
+                    guardSteps += 1
+                    if endExclDay <= startDay { break }
+                }
+            } else if let sDt = TimeZoneHelper.parseISO(ev.start_iso, defaultTimeZone: tz),
+                      let eDt = TimeZoneHelper.parseISO(ev.end_iso, defaultTimeZone: tz) {
+                let sDay = TimeZoneHelper.wallParts(of: sDt, in: tz).ymd
+                let eDay = TimeZoneHelper.wallParts(of: eDt > sDt ? eDt.addingTimeInterval(-1) : sDt, in: tz).ymd
+                var cur = sDay
+                var guardSteps = 0
+                while cur <= eDay && guardSteps < 60 {
+                    byDay[cur, default: []].append(ev)
+                    cur = TimeZoneHelper.shiftYMD(cur, days: 1)
+                    guardSteps += 1
+                }
+            }
+        }
+        monthIcsEventsByDay = byDay
+        selectedDayIcsEvents = (byDay[selectedDayYMD] ?? []).sorted { a, b in
+            if a.all_day != b.all_day { return a.all_day }
+            return a.start_iso < b.start_iso
+        }
+    }
+
+    public func importLocalIcsContent(icsText: String, name: String, color: String = "#3B6E8C") {
+        let nowISO = TimeZoneHelper.formatISO(Date())
+        _ = try? activeRepo.upsertCalendarSubscription(
+            url: "local://\(name)",
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "本地导入日历" : name,
+            color: color,
+            rawIcsCache: String(icsText.prefix(5 * 1024 * 1024)),
+            lastFetchedAt: nowISO,
+            lastError: nil
+        )
+        reloadAllFromActiveRepo()
+    }
+
+    public func addAndFetchCalendarSubscription(url rawURL: String, name: String, color: String = "#C8362B") async -> String? {
+        let normURL = IcsAndTimelineLayoutEngine.normalizeSubscriptionURL(rawURL)
+        guard let url = URL(string: normURL), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            return "请输入合法的 https:// 或 webcal:// 日历订阅链接"
+        }
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (url.host ?? "订阅日历") : name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let sub = try? activeRepo.upsertCalendarSubscription(url: normURL, name: cleanName, color: color) else {
+            return "保存日历订阅失败"
+        }
+        let err = await fetchSingleSubscriptionIcs(sub)
+        reloadAllFromActiveRepo()
+        return err
+    }
+
+    public func refreshCalendarSubscriptions() async {
+        let subs = (try? activeRepo.fetchCalendarSubscriptions()) ?? []
+        for sub in subs where !sub.url.hasPrefix("local://") {
+            _ = await fetchSingleSubscriptionIcs(sub)
+        }
+        reloadAllFromActiveRepo()
+    }
+
+    private func fetchSingleSubscriptionIcs(_ sub: CalendarSubscription) async -> String? {
+        guard let url = URL(string: sub.url) else { return "无效链接" }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 12
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                let err = "拉取失败（HTTP \(http.statusCode)）"
+                _ = try? activeRepo.upsertCalendarSubscription(id: sub.id, url: sub.url, name: sub.name, color: sub.color, lastError: err)
+                return err
+            }
+            let capped = data.prefix(5 * 1024 * 1024)
+            let text = String(data: capped, encoding: .utf8) ?? String(decoding: capped, as: UTF8.self)
+            _ = try? activeRepo.upsertCalendarSubscription(
+                id: sub.id,
+                url: sub.url,
+                name: sub.name,
+                color: sub.color,
+                rawIcsCache: text,
+                lastFetchedAt: TimeZoneHelper.formatISO(Date()),
+                lastError: nil
+            )
+            return nil
+        } catch {
+            let err = "拉取异常：\(error.localizedDescription)"
+            _ = try? activeRepo.upsertCalendarSubscription(id: sub.id, url: sub.url, name: sub.name, color: sub.color, lastError: err)
+            return err
+        }
+    }
+
+    public func removeCalendarSubscription(id: Int) {
+        try? activeRepo.deleteCalendarSubscription(id: id)
+        reloadAllFromActiveRepo()
+    }
+
+    // MARK: - 朝夕理签：一键采纳晨间时间盒 & 晚间「夕拾复盘笺」顺延归档
+
+    @discardableResult
+    public func applyDailyPlanSlots(_ slots: [DailyPlanSlot], dateYMD: String) -> Int {
+        guard let (y, m, d) = TimeZoneHelper.parseYMD(dateYMD) else { return 0 }
+        let tz = activeTimeZone
+        let repo = activeRepo
+        var snapshots: [TaskMutationSnapshot] = []
+
+        for slot in slots where slot.selected {
+            guard let tid = slot.taskId,
+                  let task = try? repo.fetchTask(byID: tid),
+                  task.recur == nil else { continue }
+
+            let sParts = slot.startHM.split(separator: ":")
+            let eParts = slot.endHM.split(separator: ":")
+            guard sParts.count >= 2, let sh = Int(sParts[0]), let sm = Int(sParts[1]) else { continue }
+            var dur = task.duration_min ?? 30
+            if eParts.count >= 2, let eh = Int(eParts[0]), let em = Int(eParts[1]) {
+                let diff = (eh * 60 + em) - (sh * 60 + sm)
+                if diff >= 15 && diff <= 360 { dur = diff }
+            }
+
+            snapshots.append(TaskMutationSnapshot(
+                taskID: task.realTaskID,
+                prevPlanAt: task.plan_at,
+                prevDueAt: task.due_at,
+                prevBucket: task.bucket,
+                prevPriority: task.priority,
+                prevListID: task.list_id,
+                prevDurationMin: task.duration_min
+            ))
+
+            let nextISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: sh, minute: sm, in: tz))
+            if task.due_at != nil {
+                updateTask(task, dueAt: .some(nextISO), durationMin: .some(dur), bucket: .active)
+            } else {
+                updateTask(task, planAt: .some(nextISO), durationMin: .some(dur), bucket: .active)
+            }
+        }
+
+        if !snapshots.isEmpty {
+            calendarDisplayMode = .daylightTimeline
+            pushUndoTicket(UndoTicket(
+                id: UUID().uuidString,
+                message: "已采纳 \(snapshots.count) 项今日时间盒排程",
+                kind: .batchMutated(snapshots: snapshots),
+                createdAt: Date()
+            ))
+        }
+        return snapshots.count
+    }
+
+    @discardableResult
+    public func saveEveningReview(
+        dayYMD: String,
+        reflectionText: String,
+        deferRemainingToTomorrow: Bool
+    ) -> Int {
+        let tz = activeTimeZone
+        var snapshots: [TaskMutationSnapshot] = []
+        let tomorrowYMD = TimeZoneHelper.shiftYMD(todayYMD, days: 1)
+
+        if deferRemainingToTomorrow, let (ty, tm, td) = TimeZoneHelper.parseYMD(tomorrowYMD) {
+            let candidates = selectedDayTasks.filter {
+                $0.status == .pending && $0.parent_id == nil && !$0.isSyntheticCompletionRow && $0.recur == nil
+            }
+            for task in candidates {
+                snapshots.append(TaskMutationSnapshot(
+                    taskID: task.realTaskID,
+                    prevPlanAt: task.plan_at,
+                    prevDueAt: task.due_at,
+                    prevBucket: task.bucket,
+                    prevPriority: task.priority,
+                    prevListID: task.list_id,
+                    prevDurationMin: task.duration_min
+                ))
+                var hh = 9, mm = 0
+                if let eff = task.effectiveISO, let dt = TimeZoneHelper.parseISO(eff, defaultTimeZone: tz) {
+                    let wp = TimeZoneHelper.wallParts(of: dt, in: tz)
+                    hh = wp.hour
+                    mm = wp.minute
+                }
+                let nextISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: hh, minute: mm, in: tz))
+                if task.due_at != nil {
+                    updateTask(task, dueAt: .some(nextISO), bucket: .active)
+                } else {
+                    updateTask(task, planAt: .some(nextISO), bucket: .active)
+                }
+            }
+            if !snapshots.isEmpty {
+                pushUndoTicket(UndoTicket(
+                    id: UUID().uuidString,
+                    message: "夕拾已顺延 \(snapshots.count) 项未完待办至明日",
+                    kind: .batchMutated(snapshots: snapshots),
+                    createdAt: Date()
+                ))
+            }
+        }
+
+        let doneCount = selectedDayTasks.filter { $0.status == .done }.count
+        _ = try? activeRepo.saveDailyReview(
+            dayYMD: dayYMD,
+            reflectionText: reflectionText.trimmingCharacters(in: .whitespacesAndNewlines),
+            completedCount: doneCount,
+            focusMinutes: isFocusLocked ? max(0, focusDurationMinutes - focusRemainingSeconds / 60) : 0,
+            deferredCount: snapshots.count
+        )
+        reloadAllFromActiveRepo()
+        return snapshots.count
     }
 }

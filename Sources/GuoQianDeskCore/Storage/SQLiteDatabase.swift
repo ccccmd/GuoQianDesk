@@ -334,5 +334,52 @@ public final class SQLiteDatabase: @unchecked Sendable {
             }
             try execRaw(conn, sql: "PRAGMA foreign_keys = ON;")
         }
+
+        if ver < 3 {
+            try execRaw(conn, sql: """
+                CREATE TABLE IF NOT EXISTS countdowns (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    target_ymd TEXT NOT NULL,
+                    recurrence TEXT NOT NULL DEFAULT 'none',
+                    fruit_kind TEXT NOT NULL DEFAULT 'tanghulu',
+                    is_pinned INTEGER NOT NULL DEFAULT 1,
+                    notes TEXT NOT NULL DEFAULT '',
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    deleted_at TEXT,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS calendar_subscriptions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    remote_id INTEGER,
+                    url TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    color TEXT NOT NULL DEFAULT '#C8362B',
+                    raw_ics_cache TEXT,
+                    last_fetched_at TEXT,
+                    last_error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS daily_reviews (
+                    day_ymd TEXT PRIMARY KEY,
+                    reflection_text TEXT NOT NULL DEFAULT '',
+                    completed_count INTEGER NOT NULL DEFAULT 0,
+                    focus_minutes INTEGER NOT NULL DEFAULT 0,
+                    deferred_count INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS reminder_deliveries (
+                    task_id INTEGER NOT NULL,
+                    reminder_iso TEXT NOT NULL,
+                    delivered_at TEXT NOT NULL,
+                    PRIMARY KEY (task_id, reminder_iso)
+                );
+            """)
+            try recordVersion(conn, version: 3)
+        }
     }
 }

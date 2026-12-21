@@ -30,6 +30,10 @@
 | :---: | :---: |
 | ![macOS 宋式焚香专注幕](docs/screenshots/incense-zen.png) | ![macOS 二十四节气藏印匣](docs/screenshots/seal-cabinet.png) |
 
+| 「灵犀拟签台」自然语言段落批量提炼与大目标拆解 | 「吉日倒数置顶签 + 真实时长 ICS 双车道光轴 + 科学四象限」 |
+| :---: | :---: |
+| ![macOS 灵犀拟签台](docs/screenshots/ai-composer.png) | ![macOS 倒数签与四象限时间盒](docs/screenshots/quadrant-countdown.png) |
+
 ### Windows 10 / 11 原生端（.NET 8 + WPF Vector + Win32 单文件便携版）
 | 紧凑桌面贴纸（晴窗竹影 · 竹签 + 7日折页周历） | 展卷全览笺（6×7 节气月历 + 拉链专注舱 + 磨砂果袋） | 炉火夜读暗色主题（暖光辉映 + 软胶橡皮擦滑轨） |
 | :---: | :---: | :---: |
@@ -39,6 +43,10 @@
 | :---: | :---: |
 | ![Windows 宋式焚香专注幕](docs/screenshots/win-incense-zen.png) | ![Windows 二十四节气藏印匣](docs/screenshots/win-seal-cabinet.png) |
 
+| 「灵犀拟签台」自然语言段落批量提炼与拆解（WPF） | 「吉日倒数置顶签 + 真实时长 ICS 双车道光轴 + 科学四象限」（WPF） |
+| :---: | :---: |
+| ![Windows 灵犀拟签台](docs/screenshots/win-ai-composer.png) | ![Windows 倒数签与四象限时间盒](docs/screenshots/win-quadrant-countdown.png) |
+
 ---
 
 ## 双平台同仓架构（Co-Evolving Dual-Platform Architecture）
@@ -47,19 +55,19 @@
 
 ```text
 GuoQianDesk/
-├── VERSION                          # 双平台唯一语义化版本真源（如 2.1.0）
+├── VERSION                          # 双平台唯一语义化版本真源（当前 2.2.0）
 ├── CHANGELOG.md                     # 双平台统一版本演进日志
 ├── Package.swift                    # macOS Swift 6 工程清单
 ├── Sources/
-│   ├── GuoQianDeskCore/             # macOS 领域引擎、节气印谱、SQLite3 WAL 仓储、Keychain 与增量同步
-│   ├── GuoQianDesk/                 # macOS NSPanel 四阶贴纸、晴窗竹影/宋式焚香流体烟雾与拟物控件
-│   └── GuoQianDeskTestRunner/       # macOS 135 项自动化断言测试套件
+│   ├── GuoQianDeskCore/             # macOS 领域引擎、灵犀批量分词/AI客户端、ICS解析、SQLite v3、Keychain 与同步
+│   ├── GuoQianDesk/                 # macOS NSPanel 四阶贴纸、灵犀拟签台、四象限、双车道光轴、提醒浮签与拟物控件
+│   └── GuoQianDeskTestRunner/       # macOS 177 项自动化断言测试套件（Suites 1–9）
 ├── windows/
 │   ├── GuoQianDesk.sln              # Windows .NET 8 解决方案
-│   ├── GuoQianDesk.Core/            # C# 同构领域引擎、节气印谱、Microsoft.Data.Sqlite WAL、DPAPI 与增量同步
-│   ├── GuoQianDesk.Windows/         # WPF 晴窗竹影、宋式焚香流体烟雾、四果物理粒子与四阶贴纸
-│   ├── GuoQianDesk.Tests/           # Windows 自动化领域、SQLite、空间排程、藏印与 DPAPI 测试套件
-│   └── scripts/build_windows.ps1    # Windows 单文件 .exe 发布、无头四阶几何自检与 5 张 2x Retina 快照脚本
+│   ├── GuoQianDesk.Core/            # C# 同构领域引擎、灵犀分词/AI客户端、ICS解析、SQLite v3、DPAPI 与增量同步
+│   ├── GuoQianDesk.Windows/         # WPF 灵犀拟签台、四象限、双车道光轴、准点提醒浮签、宋式焚香与四阶贴纸
+│   ├── GuoQianDesk.Tests/           # Windows 180+ 项自动化领域、SQLite v3、ICS、四象限与 DPAPI 测试套件
+│   └── scripts/build_windows.ps1    # Windows 单文件 .exe 发布、无头四阶几何自检与 7 张 2x Retina 快照脚本
 └── .github/workflows/
     └── ci-and-release.yml           # macOS-15 + Windows-Latest 并行构建测试与统一 Release 发布
 ```
@@ -100,6 +108,14 @@ GuoQianDesk/
   - 支持填入任意自托管果签服务地址（公网强制 HTTPS，局域网 / Tailscale `100.64.x.x` 支持勾选自托管 HTTP 许可，内置延迟探活灯）；JWT 凭据分别加密存入 **macOS Keychain** 与 **Windows DPAPI（`ProtectedData` 当前用户加密库）**；
   - 内置离线 `Outbox` 变更队列、永久错误隔离恢复池（一键「改存至收集箱重试」）、手札备注离线缓冲同步、软删「摘回」远端 `/restore` 还原以及 `/api/v1/sync/pull` + `/sync/push` 增量同步；
   - **单机数据一键合并上云**：推动「果币入槽」滑轨即可将单机积攒的任务、子任务串、自建清单与标签按拓扑顺序幂等合并至云端账号。
+
+### 4. 「灵犀理签」全闭环智能日程能力（v2.2.0 新增，macOS & Windows 双端同构）
+- **自然语言自动生签与大目标拆解（「灵犀拟签台」）**：联机复用果签服务端 `/api/v1/ai/*`、单机支持 Keychain/DPAPI 加密接入 **DeepSeek / 通义千问 / Moonshot / OpenAI / Claude / 免密本地 Ollama**，离线自动无感切换本地多句上下文日期继承分词引擎；支持粘贴长段会议纪要一键提炼多条 Todo 与嵌套子步骤串，审阅勾选后一键入签（支持整批撤销）。
+- **双通道准点桌面提醒与稍后提醒（Snooze）**：原生解析 `"提前15分钟提醒"`、`"20分钟后提醒我..."`、`"准点提醒"`，到点同步触发右上角无焦点宣纸朱砂提醒浮签与系统原生通知（`[✓ 完成] [+10分钟] [+1小时] [明早9点]`）。
+- **「吉日倒数签」置顶折角带与纪念日匣**：支持未来倒数日（`还有 N天`）、过往正数纪念日（`已 N天`）与每年循环生日/周年跨年自动滚算。
+- **「科学四象限（重要 × 紧急）」2×2 宣纸宫格**：展卷态一键切换 `列表 ↔ 四象限`（`要务急办 / 笃行蓄力 / 速决杂务 / 从容日常`），支持跨象限拖拽自动调级。
+- **真实时长双车道光轴 + 外部 `.ics` 日历同屏**：支持 `https://` / `webcal://` 飞书/Outlook/iCloud/课表订阅与本地 `.ics` 导入（含 `RRULE` 周期展开），按 `duration_min` 真实比例绘制时长块、底缘 `15m` 拖拽调耗时、双车道 `撞期` 微标与 `+N` 摊开。
+- **「朝理辰光」智能空闲排程 & 「夕拾复盘笺」**：晨间自动避开外部 ICS 会议排入空闲时间盒；晚间汇总今日四果收成、一键顺延未完非循环待办至明日（自动保护循环锚点），并将三言手札钤印于 2x 宣纸日课海报题跋。
 
 ---
 
@@ -160,7 +176,7 @@ Start-Process dist\win-x64\GuoQianDesk.exe
 仓库以根目录 [`VERSION`](VERSION) 与 [`CHANGELOG.md`](CHANGELOG.md) 作为双端唯一版本真源，推送 `vX.Y.Z` 标签后由 GitHub Actions（[`.github/workflows/ci-and-release.yml`](.github/workflows/ci-and-release.yml)）并行验证并汇总发布 macOS 与 Windows 双端安装包：
 
 ```bash
-bash scripts/release.sh 2.1.0 "八重东方新中式纯视觉冲击与空间物理交互双端同步发布"
+bash scripts/release.sh 2.2.0 "灵犀理签智能日程全闭环双端同步发布"
 ```
 
 ## License

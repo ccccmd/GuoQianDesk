@@ -260,7 +260,8 @@ namespace GuoQianDesk.Windows.Views
             Action onCollapse,
             StickerDragSessionWpf? dragSession = null,
             Action? onSwitchToTimeline = null,
-            bool playDominoFlip = false)
+            bool playDominoFlip = false,
+            IReadOnlyDictionary<string, List<SubscribedCalendarEvent>>? icsEventsByDay = null)
         {
             var folioStack = new StackPanel { Orientation = Orientation.Vertical };
 
@@ -441,17 +442,35 @@ namespace GuoQianDesk.Windows.Views
                     Margin = new Thickness(0, 0.5, 0, 1)
                 });
 
-                // 第三行：最多 5 颗果子小点（满不透明度）
-                var dotsRow = new StackPanel
-                {
-                    Orientation = Orientation.Horizontal,
-                    Height = 9
-                };
+                // 第三行：最多 5 颗果子小点（满不透明度）+ 外部 ICS 订阅日历微横标
+                var dotsRow = new Grid { Height = 9 };
+                dotsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                dotsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var dotsLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 foreach (var dot in dots)
                 {
                     var dEl = FruitVectorRenderer.CreateCalendarFruitDot(dot.ListKind, dot.ColorHex, dot.IsDone, 8.0, palette);
                     dEl.Margin = new Thickness(0, 0, 1.2, 0);
-                    dotsRow.Children.Add(dEl);
+                    dotsLeft.Children.Add(dEl);
+                }
+                Grid.SetColumn(dotsLeft, 0);
+                dotsRow.Children.Add(dotsLeft);
+
+                if (icsEventsByDay != null &&
+                    icsEventsByDay.TryGetValue(capturedYmd, out var cellIcs) &&
+                    cellIcs != null && cellIcs.Count > 0)
+                {
+                    var icsBar = new Border
+                    {
+                        Width = 6,
+                        Height = 2.5,
+                        CornerRadius = new CornerRadius(1.2),
+                        Background = OrchardTheme.HexBrush(cellIcs[0].Color),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Grid.SetColumn(icsBar, 1);
+                    dotsRow.Children.Add(icsBar);
                 }
                 cellCol.Children.Add(dotsRow);
 
@@ -542,9 +561,49 @@ namespace GuoQianDesk.Windows.Views
             Action<string> onSubmitText,
             bool autoFocus = false,
             Action? onCancelEscape = null,
-            Action? onOpenPalette = null)
+            Action? onOpenPalette = null,
+            Action<string>? onOpenAiComposer = null)
         {
             var rootStack = new StackPanel { Orientation = Orientation.Vertical };
+
+            TextBox? inputBoxRef = null;
+
+            // 长段多句文本自动浮现「转入灵犀批量拆签」柔性提示带
+            var multiClauseRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var spIcon = OrchardTheme.CreateVectorIcon(VectorIconKind.SparkleGlass, 10, palette.Brand);
+            spIcon.Margin = new Thickness(0, 0, 4, 0);
+            multiClauseRow.Children.Add(spIcon);
+            multiClauseRow.Children.Add(new TextBlock
+            {
+                Text = "检测到多段日程描述 · 点此用「灵犀拟签」自动拆成多条待办",
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = OrchardTheme.Brush(palette.Brand),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            var multiClauseBanner = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Background = OrchardTheme.Brush(palette.BrandSoft, 0.86),
+                BorderBrush = OrchardTheme.Brush(palette.Brand, 0.38),
+                BorderThickness = new Thickness(0.9),
+                Padding = new Thickness(8, 3.5, 8, 3.5),
+                Margin = new Thickness(0, 0, 0, 4),
+                Visibility = Visibility.Collapsed,
+                Child = multiClauseRow
+            };
+            var multiClauseBtn = OrchardTheme.CreateBareButton(
+                multiClauseBanner,
+                "转入灵犀拟签台批量提炼多条待办",
+                onClick: () =>
+                {
+                    if (onOpenAiComposer == null || inputBoxRef == null) return;
+                    string seed = inputBoxRef.Text;
+                    inputBoxRef.Text = "";
+                    onOpenAiComposer(seed);
+                });
+            rootStack.Children.Add(multiClauseBtn);
 
             var chipsScroller = new ScrollViewer
             {
@@ -574,7 +633,7 @@ namespace GuoQianDesk.Windows.Views
             var textHostGrid = new Grid { VerticalAlignment = VerticalAlignment.Center };
             var placeholderTb = new TextBlock
             {
-                Text = "一句话记签：明早9点组会 @糖葫芦 #科研 !!",
+                Text = "一句话记签：明早9点组会 提前15分钟提醒 @糖葫芦 !!",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 11.5,
                 Foreground = OrchardTheme.Brush(palette.InkFaint),
@@ -595,11 +654,49 @@ namespace GuoQianDesk.Windows.Views
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Padding = new Thickness(0)
             };
+            inputBoxRef = inputBox;
             textHostGrid.Children.Add(inputBox);
             Grid.SetColumn(textHostGrid, 1);
             inputGrid.Children.Add(textHostGrid);
 
-            var rightActionHost = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            var rightActionHost = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            if (onOpenAiComposer != null)
+            {
+                var aiInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var aiIc = OrchardTheme.CreateVectorIcon(VectorIconKind.SparkleGlass, 9, palette.Brand);
+                aiIc.Margin = new Thickness(0, 0, 2.5, 0);
+                aiInner.Children.Add(aiIc);
+                var aiLabelTb = new TextBlock
+                {
+                    Text = "灵犀",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = OrchardTheme.Brush(palette.Brand)
+                };
+                aiInner.Children.Add(aiLabelTb);
+
+                var aiChip = new Border
+                {
+                    CornerRadius = new CornerRadius(5),
+                    Background = OrchardTheme.Brush(palette.BrandSoft, 0.85),
+                    BorderBrush = OrchardTheme.Brush(palette.Brand, 0.35),
+                    BorderThickness = new Thickness(0.8),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Margin = new Thickness(5, 0, 0, 0),
+                    Child = aiInner
+                };
+                rightActionHost.Children.Add(OrchardTheme.CreateBareButton(
+                    aiChip,
+                    "打开「灵犀拟签台」：自然语言段落批量提炼 Todo 或拆解大目标",
+                    onClick: () =>
+                    {
+                        string seed = inputBox.Text;
+                        inputBox.Text = "";
+                        onOpenAiComposer(seed);
+                    }));
+            }
 
             var paletteChip = new Border
             {
@@ -679,6 +776,11 @@ namespace GuoQianDesk.Windows.Views
 
                 chipsRow.Children.Clear();
                 string trimmed = raw.Trim();
+                bool isMultiClause = onOpenAiComposer != null &&
+                    (trimmed.Contains('\n') || trimmed.Contains('；') || trimmed.Contains(';') ||
+                     (trimmed.Length >= 26 && (trimmed.Contains('，') || trimmed.Contains(',') || trimmed.Contains('。'))));
+                multiClauseBanner.Visibility = isMultiClause ? Visibility.Visible : Visibility.Collapsed;
+
                 if (!string.IsNullOrEmpty(trimmed))
                 {
                     var parsed = QuickCaptureParser.Parse(trimmed, lists, tags, timeZone);
@@ -721,7 +823,7 @@ namespace GuoQianDesk.Windows.Views
                 ? palette.FruitCat(fk)
                 : chip.Kind switch
                 {
-                    QuickCaptureParser.ChipKind.Priority or QuickCaptureParser.ChipKind.Deadline => palette.Brand,
+                    QuickCaptureParser.ChipKind.Priority or QuickCaptureParser.ChipKind.Deadline or QuickCaptureParser.ChipKind.Reminder => palette.Brand,
                     QuickCaptureParser.ChipKind.Recur => palette.FruitCat(FruitKind.Tennis),
                     QuickCaptureParser.ChipKind.Date or QuickCaptureParser.ChipKind.Duration => palette.FruitCat(FruitKind.Bread),
                     _ => palette.InkSoft
@@ -731,7 +833,7 @@ namespace GuoQianDesk.Windows.Views
                 ? palette.FruitTone(fk2)
                 : chip.Kind switch
                 {
-                    QuickCaptureParser.ChipKind.Priority or QuickCaptureParser.ChipKind.Deadline => palette.BrandSoft,
+                    QuickCaptureParser.ChipKind.Priority or QuickCaptureParser.ChipKind.Deadline or QuickCaptureParser.ChipKind.Reminder => palette.BrandSoft,
                     QuickCaptureParser.ChipKind.Recur => palette.FruitTone(FruitKind.Tennis),
                     QuickCaptureParser.ChipKind.Date or QuickCaptureParser.ChipKind.Duration => palette.FruitTone(FruitKind.Lemon),
                     _ => palette.TrayBg

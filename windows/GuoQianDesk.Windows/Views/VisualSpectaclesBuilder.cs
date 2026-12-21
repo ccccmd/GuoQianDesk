@@ -37,7 +37,10 @@ namespace GuoQianDesk.Windows.Views
         }
 
         private readonly List<(string Ymd, Border CellBorder, Brush NormalBorder, Thickness NormalThickness)> _dayTargets = new();
-        private FrameworkElement? _timelineHitBox;
+        private readonly List<(EisenhowerQuadrant Quadrant, Border CellBorder, Brush NormalBorder, Thickness NormalThickness, Color Accent)> _quadrantTargets = new();
+        private FrameworkElement? _timelineViewport;
+        private FrameworkElement? _timelineCanvas;
+        private bool _timelineIsVertical;
         private Border? _timelineOuterCard;
         private TextBlock? _timelineLiveHint;
         private string _timelineDayYmd = "";
@@ -54,11 +57,14 @@ namespace GuoQianDesk.Windows.Views
         public TaskItem? DraggingTask { get; private set; }
         public string? HoveredDayYmd { get; private set; }
         public TimelineClockSlot? HoveredClockSlot { get; private set; }
+        public EisenhowerQuadrant? HoveredQuadrant { get; private set; }
 
         public void ResetTargets()
         {
             _dayTargets.Clear();
-            _timelineHitBox = null;
+            _quadrantTargets.Clear();
+            _timelineViewport = null;
+            _timelineCanvas = null;
             _timelineOuterCard = null;
             _timelineLiveHint = null;
         }
@@ -73,10 +79,27 @@ namespace GuoQianDesk.Windows.Views
             _dayTargets.Add((ymd, cellBorder, cellBorder.BorderBrush, cellBorder.BorderThickness));
         }
 
+        public void RegisterQuadrant(EisenhowerQuadrant quadrant, Border cellBorder, Color accent)
+        {
+            _quadrantTargets.Add((quadrant, cellBorder, cellBorder.BorderBrush, cellBorder.BorderThickness, accent));
+        }
+
         public void RegisterTimeline(string dayYmd, FrameworkElement hitBox, Border outerCard, TextBlock liveHint)
         {
             _timelineDayYmd = dayYmd;
-            _timelineHitBox = hitBox;
+            _timelineViewport = hitBox;
+            _timelineCanvas = hitBox;
+            _timelineIsVertical = false;
+            _timelineOuterCard = outerCard;
+            _timelineLiveHint = liveHint;
+        }
+
+        public void RegisterVerticalTimeline(string dayYmd, FrameworkElement viewport, FrameworkElement canvas, Border outerCard, TextBlock liveHint)
+        {
+            _timelineDayYmd = dayYmd;
+            _timelineViewport = viewport;
+            _timelineCanvas = canvas;
+            _timelineIsVertical = true;
             _timelineOuterCard = outerCard;
             _timelineLiveHint = liveHint;
         }
@@ -91,6 +114,23 @@ namespace GuoQianDesk.Windows.Views
             double usableLeft = 10.0;
             double usableW = Math.Max(1.0, totalWidth - 20.0);
             double ratio = Math.Clamp((localX - usableLeft) / usableW, 0.0, 1.0);
+            return SlotFromRatio(ratio, dayYmd, startHour, endHour);
+        }
+
+        public static TimelineClockSlot ComputeVerticalClockSlot(
+            double localY,
+            double totalHeight,
+            string dayYmd,
+            int startHour = 8,
+            int endHour = 22)
+        {
+            double usableH = Math.Max(1.0, totalHeight);
+            double ratio = Math.Clamp(localY / usableH, 0.0, 1.0);
+            return SlotFromRatio(ratio, dayYmd, startHour, endHour);
+        }
+
+        private static TimelineClockSlot SlotFromRatio(double ratio, string dayYmd, int startHour, int endHour)
+        {
             double spanMins = (endHour - startHour) * 60.0;
             int rawOffset = (int)Math.Round(ratio * spanMins);
             int snappedOffset = ((rawOffset + 7) / 15) * 15;
@@ -102,6 +142,9 @@ namespace GuoQianDesk.Windows.Views
 
         public void BeginDrag(TaskItem task, FrameworkElement cardRoot, Point ptInCard, OrchardPalette palette)
         {
+            // 严守 AGENTS.md：已完成的任务块不可拖（防误移循环锚点或完成快照）
+            if (task.Status == TaskStatus.Done || task.IsSyntheticCompletionRow) return;
+
             DraggingTask = task;
             _lastPt = ptInCard;
             _lastSampleUtc = DateTime.UtcNow;
@@ -187,13 +230,17 @@ namespace GuoQianDesk.Windows.Views
 
             // 1. 检测十二时辰刻度轴命中
             HoveredClockSlot = null;
-            if (_timelineHitBox != null && _timelineHitBox.IsLoaded && _timelineHitBox.ActualWidth > 20)
+            if (_timelineViewport != null && _timelineCanvas != null &&
+                _timelineViewport.IsLoaded && _timelineViewport.ActualWidth > 20 && _timelineViewport.ActualHeight > 20)
             {
-                var tlTopLeft = _timelineHitBox.TranslatePoint(new Point(0, 0), cardRoot);
-                var tlRect = new Rect(tlTopLeft.X - 4, tlTopLeft.Y - 6, _timelineHitBox.ActualWidth + 8, _timelineHitBox.ActualHeight + 12);
-                if (tlRect.Contains(ptInCard))
+                var vpTopLeft = _timelineViewport.TranslatePoint(new Point(0, 0), cardRoot);
+                var vpRect = new Rect(vpTopLeft.X - 4, vpTopLeft.Y - 4, _timelineViewport.ActualWidth + 8, _timelineViewport.ActualHeight + 8);
+                if (vpRect.Contains(ptInCard))
                 {
-                    var slot = ComputeClockSlot(ptInCard.X - tlTopLeft.X, _timelineHitBox.ActualWidth, _timelineDayYmd);
+                    var cvTopLeft = _timelineCanvas.TranslatePoint(new Point(0, 0), cardRoot);
+                    var slot = _timelineIsVertical
+                        ? ComputeVerticalClockSlot(ptInCard.Y - cvTopLeft.Y, _timelineCanvas.ActualHeight, _timelineDayYmd)
+                        : ComputeClockSlot(ptInCard.X - cvTopLeft.X, _timelineCanvas.ActualWidth, _timelineDayYmd);
                     HoveredClockSlot = slot;
                     if (_timelineOuterCard != null)
                         _timelineOuterCard.BorderBrush = OrchardTheme.Brush(palette.Brand);
@@ -205,7 +252,9 @@ namespace GuoQianDesk.Windows.Views
                     if (_ghostSubHint != null)
                         _ghostSubHint.Text = $"落入辰光 {slot.FormattedClock}（15m 磁吸）";
                     ClearDayCellHighlights();
+                    ClearQuadrantHighlights();
                     HoveredDayYmd = null;
+                    HoveredQuadrant = null;
                     return;
                 }
             }
@@ -214,7 +263,7 @@ namespace GuoQianDesk.Windows.Views
                 _timelineOuterCard.BorderBrush = OrchardTheme.Brush(palette.Line);
             if (_timelineLiveHint != null)
             {
-                _timelineLiveHint.Text = "拖入果签按 15m 排钟点";
+                _timelineLiveHint.Text = "真实时长块 · 底缘可拖调耗时";
                 _timelineLiveHint.Foreground = OrchardTheme.Brush(palette.InkFaint);
             }
 
@@ -239,11 +288,41 @@ namespace GuoQianDesk.Windows.Views
             }
 
             HoveredDayYmd = hitYmd;
+            if (hitYmd != null)
+            {
+                ClearQuadrantHighlights();
+                HoveredQuadrant = null;
+                if (_ghostSubHint != null)
+                    _ghostSubHint.Text = $"改期至 {hitYmd}";
+                return;
+            }
+
+            // 3. 检测科学四象限宫格命中
+            EisenhowerQuadrant? hitQuad = null;
+            foreach (var (q, border, normalBrush, normalThick, accent) in _quadrantTargets)
+            {
+                if (!border.IsLoaded || border.ActualWidth <= 10) continue;
+                var cellOrigin = border.TranslatePoint(new Point(0, 0), cardRoot);
+                var rect = new Rect(cellOrigin.X, cellOrigin.Y, border.ActualWidth, border.ActualHeight);
+                if (hitQuad == null && rect.Contains(ptInCard))
+                {
+                    hitQuad = q;
+                    border.BorderBrush = OrchardTheme.Brush(accent);
+                    border.BorderThickness = new Thickness(1.5);
+                }
+                else
+                {
+                    border.BorderBrush = normalBrush;
+                    border.BorderThickness = normalThick;
+                }
+            }
+
+            HoveredQuadrant = hitQuad;
             if (_ghostSubHint != null)
             {
-                _ghostSubHint.Text = hitYmd != null
-                    ? $"改期至 {hitYmd}"
-                    : "拖入上方日历格或辰光轴排期";
+                _ghostSubHint.Text = hitQuad.HasValue
+                    ? $"移入四象限 · {hitQuad.Value.Title()}（{hitQuad.Value.Subtitle()}）"
+                    : "拖入日历格、时辰轴或四象限即可调排";
             }
         }
 
@@ -256,16 +335,28 @@ namespace GuoQianDesk.Windows.Views
             }
         }
 
+        private void ClearQuadrantHighlights()
+        {
+            foreach (var (_, border, normalBrush, normalThick, _) in _quadrantTargets)
+            {
+                border.BorderBrush = normalBrush;
+                border.BorderThickness = normalThick;
+            }
+        }
+
         public void EndDrag(WorkspaceCoordinator store, FrameworkElement cardRoot, Point ptInCard)
         {
             var task = DraggingTask;
             var slot = HoveredClockSlot;
             var day = HoveredDayYmd;
+            var quad = HoveredQuadrant;
 
             DraggingTask = null;
             HoveredClockSlot = null;
             HoveredDayYmd = null;
+            HoveredQuadrant = null;
             ClearDayCellHighlights();
+            ClearQuadrantHighlights();
             _ghostOverlayCanvas?.Children.Clear();
 
             if (task == null) return;
@@ -283,16 +374,21 @@ namespace GuoQianDesk.Windows.Views
                 if (store.ScheduleTaskOnDate(task, day))
                     store.TriggerInkBloom(normX, normY, colorHex);
             }
+            else if (quad.HasValue)
+            {
+                if (store.MoveTaskToQuadrant(task, quad.Value))
+                    store.TriggerInkBloom(normX, normY, colorHex);
+            }
         }
     }
 
     /// <summary>
-    /// `GuoQianDesk v2.1.0` Windows WPF 高燃视觉奇观与空间交互组件总成（与 macOS SwiftUI 1:1 同构）。
+    /// `GuoQianDesk v2.2.0` Windows WPF 高燃视觉奇观与空间交互组件总成（与 macOS SwiftUI 1:1 同构）。
     /// </summary>
     public static class VisualSpectaclesBuilder
     {
         // =====================================================================
-        // 1. 08:00–22:00 十二时辰刻度光轴（Daylight Timeline）
+        // 1. 08:00–22:00 十二时辰真实时长块 + 外部 .ics 日历同屏双车道光轴
         // =====================================================================
         public static FrameworkElement CreateDaylightTimeline(
             string dayYmd,
@@ -302,14 +398,19 @@ namespace GuoQianDesk.Windows.Views
             OrchardPalette palette,
             StickerDragSessionWpf? dragSession,
             Action onSwitchToCalendar,
-            Action<TaskItem> onSelectTask)
+            Action<TaskItem> onSelectTask,
+            bool isExpanded = false,
+            IReadOnlyList<SubscribedCalendarEvent>? icsEvents = null,
+            Action? onOpenSmartPlan = null,
+            Action<TaskItem, int>? onResizeTaskDuration = null)
         {
             const int startHour = 8;
             const int endHour = 22;
-            (int Hour, string Branch)[] ticks =
-            {
-                (8, "辰"), (10, "巳"), (12, "午"), (14, "未"), (16, "申"), (18, "酉"), (20, "戌"), (22, "亥")
-            };
+            const double hourHeight = 42.0;
+            const double gutterWidth = 40.0;
+
+            var safeIcs = icsEvents ?? Array.Empty<SubscribedCalendarEvent>();
+            var allDayIcs = safeIcs.Where(e => e.AllDay).ToList();
 
             var col = new StackPanel { Orientation = Orientation.Vertical };
 
@@ -318,9 +419,10 @@ namespace GuoQianDesk.Windows.Views
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var titleStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            titleStack.Children.Add(OrchardTheme.CreateVectorIcon(VectorIconKind.SunDay, 11, palette.Brand));
+            titleStack.Children.Add(OrchardTheme.CreateVectorIcon(VectorIconKind.Sundial, 11, palette.Brand));
             titleStack.Children.Add(new TextBlock
             {
                 Text = "十二时辰光轴",
@@ -336,7 +438,7 @@ namespace GuoQianDesk.Windows.Views
 
             var liveHintTb = new TextBlock
             {
-                Text = "拖入果签按 15m 排钟点",
+                Text = "真实时长块 · 底缘可拖调耗时",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 9.5,
                 FontWeight = FontWeights.Medium,
@@ -347,6 +449,35 @@ namespace GuoQianDesk.Windows.Views
             Grid.SetColumn(liveHintTb, 1);
             topGrid.Children.Add(liveHintTb);
 
+            if (onOpenSmartPlan != null)
+            {
+                var planInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var spIcon = OrchardTheme.CreateVectorIcon(VectorIconKind.SparkleGlass, 9, palette.Brand);
+                spIcon.Margin = new Thickness(0, 0, 3, 0);
+                planInner.Children.Add(spIcon);
+                planInner.Children.Add(new TextBlock
+                {
+                    Text = "智能排程",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = OrchardTheme.Brush(palette.Brand)
+                });
+                var planPill = new Border
+                {
+                    CornerRadius = new CornerRadius(9),
+                    Background = OrchardTheme.Brush(palette.BrandSoft),
+                    BorderBrush = OrchardTheme.Brush(palette.Brand, 0.35),
+                    BorderThickness = new Thickness(0.9),
+                    Padding = new Thickness(6.5, 2, 6.5, 2),
+                    Margin = new Thickness(4, 0, 4, 0),
+                    Child = planInner
+                };
+                var planBtn = OrchardTheme.CreateBareButton(planPill, "朝理辰光：避开外部会议，智能将待办排入今日空闲时间盒", onClick: onOpenSmartPlan);
+                Grid.SetColumn(planBtn, 2);
+                topGrid.Children.Add(planBtn);
+            }
+
             var backPill = new Border
             {
                 CornerRadius = new CornerRadius(9),
@@ -356,7 +487,7 @@ namespace GuoQianDesk.Windows.Views
                 Padding = new Thickness(6.5, 2, 6.5, 2),
                 Child = new TextBlock
                 {
-                    Text = "周历",
+                    Text = isExpanded ? "月历" : "周历",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.5,
                     FontWeight = FontWeights.SemiBold,
@@ -364,215 +495,655 @@ namespace GuoQianDesk.Windows.Views
                 }
             };
             var backBtn = OrchardTheme.CreateBareButton(backPill, "切回折页日历视图", onClick: onSwitchToCalendar);
-            Grid.SetColumn(backBtn, 2);
+            Grid.SetColumn(backBtn, 3);
             topGrid.Children.Add(backBtn);
             col.Children.Add(topGrid);
 
-            // 刻度舞台画布（自适应宽度）
-            var scaleHost = new TimelineScaleCanvas(dayYmd, isToday, tasks, timeZone, palette, ticks, startHour, endHour, liveHintTb, onSelectTask)
+            // 全天外部 ICS 日程带
+            if (allDayIcs.Count > 0)
             {
-                Height = 40
+                var adRow = new StackPanel { Orientation = Orientation.Horizontal };
+                adRow.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(3.5),
+                    Background = OrchardTheme.Brush(palette.TrayBg),
+                    Padding = new Thickness(4.5, 1.5, 4.5, 1.5),
+                    Margin = new Thickness(0, 0, 5, 0),
+                    Child = new TextBlock
+                    {
+                        Text = "全天",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 8.5,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = OrchardTheme.Brush(palette.InkFaint)
+                    }
+                });
+                foreach (var ev in allDayIcs)
+                {
+                    Color c = OrchardTheme.Hex(ev.Color);
+                    var evStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    evStack.Children.Add(new Ellipse
+                    {
+                        Width = 5.5,
+                        Height = 5.5,
+                        Fill = OrchardTheme.Brush(c),
+                        Margin = new Thickness(0, 0, 4, 0)
+                    });
+                    evStack.Children.Add(new TextBlock
+                    {
+                        Text = $"[{ev.SourceName}] {ev.Summary}",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = OrchardTheme.Brush(palette.Ink),
+                        MaxWidth = 220,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                    adRow.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(9),
+                        Background = OrchardTheme.Brush(c, palette.IsDark ? 0.22 : 0.12),
+                        BorderBrush = OrchardTheme.Brush(c, 0.45),
+                        BorderThickness = new Thickness(0.8),
+                        Padding = new Thickness(6.5, 2, 6.5, 2),
+                        Margin = new Thickness(0, 0, 5, 0),
+                        Child = evStack
+                    });
+                }
+                col.Children.Add(new ScrollViewer
+                {
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    Margin = new Thickness(0, 0, 0, 4),
+                    Content = adRow
+                });
+            }
+
+            // 纵向真实比例双车道时间轴画布
+            var scaleHost = new VerticalTwoLaneTimelineCanvas(
+                dayYmd,
+                isToday,
+                tasks,
+                safeIcs,
+                timeZone,
+                palette,
+                startHour,
+                endHour,
+                hourHeight,
+                gutterWidth,
+                liveHintTb,
+                onSelectTask,
+                onResizeTaskDuration)
+            {
+                Height = (endHour - startHour) * hourHeight
             };
-            col.Children.Add(scaleHost);
+
+            var scroller = new ScrollViewer
+            {
+                Height = isExpanded ? 142 : 84,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = scaleHost
+            };
+            OrchardTheme.ApplySleekScrollViewerStyle(scroller, palette);
+            scroller.Loaded += (_, _) =>
+            {
+                double initOffset = Math.Max(0, (scaleHost.PreferredAnchorHour - startHour) * hourHeight);
+                scroller.ScrollToVerticalOffset(initOffset);
+            };
+            col.Children.Add(scroller);
 
             var outer = new Border
             {
                 CornerRadius = new CornerRadius(OrchardRadius.M),
-                Background = OrchardTheme.Brush(palette.Card, 0.82),
+                Background = OrchardTheme.Brush(palette.Card, 0.84),
                 BorderBrush = OrchardTheme.Brush(palette.Line),
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(8, 6, 8, 6),
                 Child = col
             };
 
-            dragSession?.RegisterTimeline(dayYmd, scaleHost, outer, liveHintTb);
+            dragSession?.RegisterVerticalTimeline(dayYmd, scroller, scaleHost, outer, liveHintTb);
             return outer;
         }
 
-        private sealed class TimelineScaleCanvas : Canvas
+        private sealed class VerticalTwoLaneTimelineCanvas : Canvas
         {
+            private static readonly Dictionary<int, string> BranchByHour = new()
+            {
+                [8] = "辰", [10] = "巳", [12] = "午", [14] = "未",
+                [16] = "申", [18] = "酉", [20] = "戌", [22] = "亥"
+            };
+
             private readonly string _dayYmd;
             private readonly bool _isToday;
             private readonly IReadOnlyList<TaskItem> _tasks;
+            private readonly IReadOnlyList<SubscribedCalendarEvent> _icsEvents;
             private readonly TimeZoneInfo _tz;
             private readonly OrchardPalette _palette;
-            private readonly (int Hour, string Branch)[] _ticks;
             private readonly int _startHour;
             private readonly int _endHour;
+            private readonly double _hourHeight;
+            private readonly double _gutterWidth;
             private readonly TextBlock _hintTb;
             private readonly Action<TaskItem> _onSelectTask;
+            private readonly Action<TaskItem, int>? _onResizeTaskDuration;
+            private readonly Dictionary<int, int> _previewDurationByTaskId = new();
+            private bool _expandAllLanes;
 
-            public TimelineScaleCanvas(
+            public int PreferredAnchorHour { get; private set; } = 9;
+
+            private sealed record TimedEntry(
+                double StartMin,
+                double EndMin,
+                string TimeLabel,
+                TaskItem? Task,
+                SubscribedCalendarEvent? IcsEvent);
+
+            public VerticalTwoLaneTimelineCanvas(
                 string dayYmd,
                 bool isToday,
                 IReadOnlyList<TaskItem> tasks,
+                IReadOnlyList<SubscribedCalendarEvent> icsEvents,
                 TimeZoneInfo tz,
                 OrchardPalette palette,
-                (int Hour, string Branch)[] ticks,
                 int startHour,
                 int endHour,
+                double hourHeight,
+                double gutterWidth,
                 TextBlock hintTb,
-                Action<TaskItem> onSelectTask)
+                Action<TaskItem> onSelectTask,
+                Action<TaskItem, int>? onResizeTaskDuration)
             {
                 _dayYmd = dayYmd;
                 _isToday = isToday;
                 _tasks = tasks;
+                _icsEvents = icsEvents;
                 _tz = tz;
                 _palette = palette;
-                _ticks = ticks;
                 _startHour = startHour;
                 _endHour = endHour;
+                _hourHeight = hourHeight;
+                _gutterWidth = gutterWidth;
                 _hintTb = hintTb;
                 _onSelectTask = onSelectTask;
+                _onResizeTaskDuration = onResizeTaskDuration;
                 Background = Brushes.Transparent;
+
+                ComputePreferredAnchor();
                 SizeChanged += (_, _) => RebuildChildren();
+            }
+
+            private List<TimedEntry> CollectEntries()
+            {
+                var list = new List<TimedEntry>();
+                double minWin = _startHour * 60.0;
+                double maxWin = _endHour * 60.0;
+
+                foreach (var task in _tasks)
+                {
+                    if (TimeZoneHelper.ParseIso(task.EffectiveIso, _tz) is not DateTimeOffset dt) continue;
+                    var wp = TimeZoneHelper.GetWallParts(dt, _tz);
+                    if (wp.Hour == 0 && wp.Minute == 0) continue; // 00:00 视作未定钟点的全天待办
+                    double startM = wp.Hour * 60.0 + wp.Minute;
+                    int dur = _previewDurationByTaskId.TryGetValue(task.Id, out int pDur) ? pDur : (task.DurationMin ?? 30);
+                    double endM = startM + Math.Max(15, dur);
+                    if (endM <= minWin || startM >= maxWin) continue;
+                    int eTot = (int)Math.Round(endM);
+                    string label = $"{wp.Hour:D2}:{wp.Minute:D2}–{Math.Min(23, eTot / 60):D2}:{eTot % 60:D2}";
+                    list.Add(new TimedEntry(Math.Max(minWin, startM), Math.Min(maxWin, Math.Max(startM + 15, endM)), label, task, null));
+                }
+
+                foreach (var ev in _icsEvents.Where(e => !e.AllDay))
+                {
+                    if (TimeZoneHelper.ParseIso(ev.StartIso, _tz) is not DateTimeOffset sDt ||
+                        TimeZoneHelper.ParseIso(ev.EndIso, _tz) is not DateTimeOffset eDt) continue;
+                    var sWp = TimeZoneHelper.GetWallParts(sDt, _tz);
+                    var eWp = TimeZoneHelper.GetWallParts(eDt, _tz);
+                    double startM = string.CompareOrdinal(sWp.Ymd, _dayYmd) < 0 ? minWin : (sWp.Hour * 60.0 + sWp.Minute);
+                    double endM = string.CompareOrdinal(eWp.Ymd, _dayYmd) > 0 ? maxWin : Math.Max(startM + 15, eWp.Hour * 60.0 + eWp.Minute);
+                    if (endM <= minWin || startM >= maxWin) continue;
+                    int sTot = (int)Math.Round(startM);
+                    int eTot = (int)Math.Round(endM);
+                    string label = $"{sTot / 60:D2}:{sTot % 60:D2}–{Math.Min(23, eTot / 60):D2}:{eTot % 60:D2}";
+                    list.Add(new TimedEntry(Math.Max(minWin, startM), Math.Min(maxWin, Math.Max(startM + 15, endM)), label, null, ev));
+                }
+
+                return list;
+            }
+
+            private void ComputePreferredAnchor()
+            {
+                var entries = CollectEntries();
+                if (entries.Count > 0)
+                {
+                    int minHr = (int)Math.Floor(entries.Min(e => e.StartMin) / 60.0);
+                    PreferredAnchorHour = Math.Clamp(minHr, _startHour, _endHour - 3);
+                }
+                else if (_isToday)
+                {
+                    int nowHr = TimeZoneHelper.GetWallParts(DateTimeOffset.UtcNow, _tz).Hour;
+                    PreferredAnchorHour = Math.Clamp(nowHr - 1, _startHour, _endHour - 3);
+                }
+                else
+                {
+                    PreferredAnchorHour = 9;
+                }
             }
 
             private void RebuildChildren()
             {
                 Children.Clear();
                 double w = ActualWidth;
-                if (w <= 30) return;
+                if (w <= 60) return;
 
-                double leftPad = 10.0;
-                double usableW = Math.Max(1.0, w - 20.0);
+                double laneTotalW = Math.Max(60.0, w - _gutterWidth - 6.0);
+                double totalH = (_endHour - _startHour) * _hourHeight;
 
-                // 1. 昼夜冷暖渐变底轨
-                var trackGrad = new LinearGradientBrush
+                // 1. 整点水平标尺线与支辰标签
+                for (int hr = _startHour; hr <= _endHour; hr++)
                 {
-                    StartPoint = new Point(0, 0.5),
-                    EndPoint = new Point(1, 0.5),
-                    GradientStops = new GradientStopCollection
-                    {
-                        new GradientStop(OrchardTheme.WithAlpha(_palette.FruitFill(FruitKind.Lemon), 0.25), 0.0),
-                        new GradientStop(OrchardTheme.WithAlpha(_palette.Brand, 0.22), 0.55),
-                        new GradientStop(OrchardTheme.WithAlpha(_palette.InkFaint, 0.24), 1.0)
-                    }
-                };
-                var track = new Border
-                {
-                    Width = usableW,
-                    Height = 3,
-                    CornerRadius = new CornerRadius(1.5),
-                    Background = trackGrad
-                };
-                SetLeft(track, leftPad);
-                SetTop(track, 15.5);
-                Children.Add(track);
+                    double y = (hr - _startHour) * _hourHeight;
+                    string lbl = BranchByHour.TryGetValue(hr, out var br) ? $"{hr:D2}{br}" : $"{hr:D2}";
 
-                // 2. 时辰刻度与汉字支辰
-                foreach (var (hr, branch) in _ticks)
-                {
-                    double frac = (hr - _startHour) / (double)(_endHour - _startHour);
-                    double tx = leftPad + usableW * frac;
-
-                    var tickLine = new Rectangle
+                    var tb = new TextBlock
                     {
-                        Width = 1,
-                        Height = 6,
-                        Fill = OrchardTheme.Brush(_palette.LineStrong)
-                    };
-                    SetLeft(tickLine, tx - 0.5);
-                    SetTop(tickLine, 14);
-                    Children.Add(tickLine);
-
-                    var numTb = new TextBlock
-                    {
-                        Text = $"{hr:D2}·{branch}",
+                        Text = lbl,
                         FontFamily = OrchardTheme.MonoFont,
-                        FontSize = 8.2,
-                        Foreground = OrchardTheme.Brush(_palette.InkFaint)
+                        FontSize = 8.5,
+                        Foreground = OrchardTheme.Brush(_palette.InkFaint),
+                        Width = _gutterWidth - 5,
+                        TextAlignment = TextAlignment.Right
                     };
-                    SetLeft(numTb, tx - 11);
-                    SetTop(numTb, 23);
-                    Children.Add(numTb);
+                    SetLeft(tb, 0);
+                    SetTop(tb, Math.Clamp(y - 6, 0, totalH - 12));
+                    Children.Add(tb);
+
+                    var line = new Rectangle
+                    {
+                        Width = laneTotalW + 4,
+                        Height = 0.8,
+                        Fill = OrchardTheme.Brush(_palette.Line, 0.68),
+                        IsHitTestVisible = false
+                    };
+                    SetLeft(line, _gutterWidth);
+                    SetTop(line, y);
+                    Children.Add(line);
                 }
 
-                // 3. 当前时刻朱砂日晷光针
+                // 2. 当前时刻朱砂日晷线（严守 AGENTS.md：画在事件块底层！）
                 var wpNow = TimeZoneHelper.GetWallParts(DateTimeOffset.UtcNow, _tz);
-                int nowMins = wpNow.Hour * 60 + wpNow.Minute;
+                double nowMins = wpNow.Hour * 60.0 + wpNow.Minute;
                 if (_isToday && nowMins >= _startHour * 60 && nowMins <= _endHour * 60)
                 {
-                    double nowFrac = (nowMins - _startHour * 60) / (double)((_endHour - _startHour) * 60);
-                    double nx = leftPad + usableW * nowFrac;
-
-                    var halo = new Ellipse
+                    double ny = (nowMins - _startHour * 60.0) / 60.0 * _hourHeight;
+                    var dot = new Ellipse
                     {
-                        Width = 11,
-                        Height = 11,
-                        Fill = OrchardTheme.Brush(_palette.Brand, 0.22),
-                        IsHitTestVisible = false
-                    };
-                    SetLeft(halo, nx - 5.5);
-                    SetTop(halo, 2.5);
-                    Children.Add(halo);
-
-                    var needle = new Rectangle
-                    {
-                        Width = 1.5,
-                        Height = 20,
+                        Width = 6,
+                        Height = 6,
                         Fill = OrchardTheme.Brush(_palette.Brand),
                         IsHitTestVisible = false
                     };
-                    SetLeft(needle, nx - 0.75);
-                    SetTop(needle, 5);
-                    Children.Add(needle);
+                    SetLeft(dot, _gutterWidth - 2);
+                    SetTop(dot, ny - 3);
+                    Children.Add(dot);
 
-                    var head = new Ellipse
+                    var nLine = new Rectangle
                     {
-                        Width = 5,
-                        Height = 5,
-                        Fill = OrchardTheme.Brush(_palette.Brand),
+                        Width = laneTotalW + 2,
+                        Height = 1.2,
+                        Fill = OrchardTheme.Brush(_palette.Brand, 0.82),
                         IsHitTestVisible = false
                     };
-                    SetLeft(head, nx - 2.5);
-                    SetTop(head, 5.5);
-                    Children.Add(head);
+                    SetLeft(nLine, _gutterWidth + 2);
+                    SetTop(nLine, ny - 0.6);
+                    Children.Add(nLine);
                 }
 
-                // 4. 当日带钟点果签珠
-                var timed = new List<(TaskItem Task, int Mins, string Label)>();
-                foreach (var t in _tasks)
+                // 3. 双车道真实时长块排布（待办 + 外部 ICS）
+                var entries = CollectEntries();
+                var inputBlocks = entries
+                    .Select(e => new IcsAndTimelineLayoutEngine.TimelineInputBlock(e.StartMin, e.EndMin))
+                    .ToList();
+                var layout = IcsAndTimelineLayoutEngine.LayoutColumnBlocks(inputBlocks, _expandAllLanes ? 4 : 2);
+                int conflictCount = 0;
+                for (int ci = 0; ci < entries.Count && ci < layout.Placements.Count; ci++)
                 {
-                    if (TimeZoneHelper.ParseIso(t.EffectiveIso, _tz) is not DateTimeOffset dt) continue;
-                    var p = TimeZoneHelper.GetWallParts(dt, _tz);
-                    if (p.Hour == 0 && p.Minute == 0) continue;
-                    timed.Add((t, p.Hour * 60 + p.Minute, $"{p.Hour:D2}:{p.Minute:D2}"));
+                    if (layout.Placements[ci].HasConflict && entries[ci].Task?.Status != TaskStatus.Done)
+                        conflictCount++;
                 }
-                timed.Sort((a, b) => a.Mins.CompareTo(b.Mins));
-
-                double[] lastFracByLane = { -1.0, -1.0 };
-                double spanMins = (_endHour - _startHour) * 60.0;
-                foreach (var item in timed)
+                if (conflictCount > 0 && !_previewDurationByTaskId.Any())
                 {
-                    int clamped = Math.Clamp(item.Mins, _startHour * 60, _endHour * 60);
-                    double frac = (clamped - _startHour * 60) / spanMins;
-                    int lane = (frac - lastFracByLane[0] < 0.075 && frac - lastFracByLane[1] >= 0.075) ? 1 : 0;
-                    lastFracByLane[lane] = frac;
-
-                    bool done = item.Task.Status == TaskStatus.Done;
-                    FrameworkElement beadVisual = item.Task.FruitKind is FruitKind fk
-                        ? FruitVectorRenderer.CreateFruitEmblem(fk, 13.5, done ? FruitVisualMode.Flat : FruitVisualMode.Line, _palette, solo: true, tiny: true)
-                        : FruitVectorRenderer.CreatePlainRingOrStamp(12, done, item.Task.List?.Color, _palette);
-
-                    var captured = item.Task;
-                    string label = $"{item.Label} · {captured.Title}";
-                    var btn = OrchardTheme.CreateBareButton(beadVisual, label, onClick: () => _onSelectTask(captured));
-                    btn.MouseEnter += (_, _) =>
-                    {
-                        _hintTb.Text = label;
-                        _hintTb.Foreground = OrchardTheme.Brush(_palette.InkSoft);
-                    };
-                    btn.MouseLeave += (_, _) =>
-                    {
-                        _hintTb.Text = "拖入果签按 15m 排钟点";
-                        _hintTb.Foreground = OrchardTheme.Brush(_palette.InkFaint);
-                    };
-
-                    SetLeft(btn, leftPad + usableW * frac - 6.8);
-                    SetTop(btn, lane == 0 ? 4.0 : 13.0);
-                    Children.Add(btn);
+                    _hintTb.Text = $"撞期 {conflictCount} 项 · 已双车道并排";
+                    _hintTb.Foreground = OrchardTheme.Brush(_palette.Brand);
                 }
+
+                for (int idx = 0; idx < entries.Count; idx++)
+                {
+                    var entry = entries[idx];
+                    var placement = idx < layout.Placements.Count
+                        ? layout.Placements[idx]
+                        : new IcsAndTimelineLayoutEngine.TimelineBlockPlacement(0, 1, false, false);
+                    if (placement.Folded) continue;
+
+                    const double gap = 4.0;
+                    int cols = Math.Max(1, placement.TotalLanes);
+                    double blockW = Math.Max(48.0, (laneTotalW - gap * (cols - 1)) / cols);
+                    double blockX = _gutterWidth + 2.0 + placement.Lane * (blockW + gap);
+                    double blockY = (entry.StartMin - _startHour * 60.0) / 60.0 * _hourHeight;
+                    double rawH = (entry.EndMin - entry.StartMin) / 60.0 * _hourHeight;
+                    double blockH = Math.Max(21.0, rawH - 2.0); // 首尾相接留 2px 呼吸缝
+
+                    var blockEl = entry.Task != null
+                        ? BuildTaskTimeBlock(entry.Task, entry.TimeLabel, placement, blockW, blockH)
+                        : BuildIcsTimeBlock(entry.IcsEvent!, entry.TimeLabel, placement, blockW, blockH);
+
+                    SetLeft(blockEl, blockX);
+                    SetTop(blockEl, blockY);
+                    Children.Add(blockEl);
+                }
+
+                // 4. 超出 2 车道的折叠簇 `+N` 胶囊（点击整列摊开）
+                foreach (var cluster in layout.MoreClusters)
+                {
+                    const double gap = 4.0;
+                    int cols = Math.Max(1, cluster.TotalLanes);
+                    double blockW = Math.Max(48.0, (laneTotalW - gap * (cols - 1)) / cols);
+                    double blockX = _gutterWidth + 2.0 + cluster.Lane * (blockW + gap);
+                    double blockY = (cluster.StartMinute - _startHour * 60.0) / 60.0 * _hourHeight;
+
+                    var morePill = new Border
+                    {
+                        Width = blockW,
+                        Height = 21,
+                        CornerRadius = new CornerRadius(5),
+                        Background = OrchardTheme.Brush(_palette.BrandSoft),
+                        BorderBrush = OrchardTheme.Brush(_palette.Brand, 0.65),
+                        BorderThickness = new Thickness(1),
+                        Child = new TextBlock
+                        {
+                            Text = $"+{cluster.Count} 项重叠 · 点此摊开",
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 9,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = OrchardTheme.Brush(_palette.Brand),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center
+                        }
+                    };
+                    var moreBtn = OrchardTheme.CreateBareButton(morePill, "点击摊开全部重叠车道", onClick: () =>
+                    {
+                        _expandAllLanes = true;
+                        RebuildChildren();
+                    });
+                    SetLeft(moreBtn, blockX);
+                    SetTop(moreBtn, blockY);
+                    Children.Add(moreBtn);
+                }
+            }
+
+            private FrameworkElement BuildTaskTimeBlock(
+                TaskItem task,
+                string timeLabel,
+                IcsAndTimelineLayoutEngine.TimelineBlockPlacement placement,
+                double width,
+                double height)
+            {
+                bool isDone = task.Status == TaskStatus.Done;
+                Color accent = task.FruitKind is FruitKind af ? _palette.FruitCat(af) : _palette.Brand;
+                Color tone = task.FruitKind is FruitKind tf ? _palette.FruitTone(tf) : _palette.CardRaised;
+                bool canResize = !isDone && !task.IsSyntheticCompletionRow && _onResizeTaskDuration != null;
+
+                var head = new Grid();
+                head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                FrameworkElement icon = task.FruitKind is FruitKind fk
+                    ? FruitVectorRenderer.CreateFruitEmblem(fk, 12.5, isDone ? FruitVisualMode.Flat : FruitVisualMode.Line, _palette, solo: true, tiny: true)
+                    : FruitVectorRenderer.CreatePlainRingOrStamp(11.5, isDone, task.List?.Color, _palette);
+                icon.Margin = new Thickness(0, 0, 4, 0);
+                Grid.SetColumn(icon, 0);
+                head.Children.Add(icon);
+
+                var titleTb = new TextBlock
+                {
+                    Text = task.Title,
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    FontWeight = isDone ? FontWeights.Normal : FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(isDone ? _palette.InkFaint : _palette.Ink),
+                    TextDecorations = isDone ? TextDecorations.Strikethrough : null,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(titleTb, 1);
+                head.Children.Add(titleTb);
+
+                if (placement.HasConflict && !isDone)
+                {
+                    var conflictBadge = new Border
+                    {
+                        CornerRadius = new CornerRadius(3),
+                        Background = OrchardTheme.Brush(_palette.Brand),
+                        Padding = new Thickness(4, 0.5, 4, 0.5),
+                        Margin = new Thickness(3, 0, 0, 0),
+                        Child = new TextBlock
+                        {
+                            Text = "撞期",
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 8,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = OrchardTheme.Brush(_palette.OnBrand)
+                        }
+                    };
+                    Grid.SetColumn(conflictBadge, 2);
+                    head.Children.Add(conflictBadge);
+                }
+
+                var contentCol = new StackPanel { Orientation = Orientation.Vertical };
+                contentCol.Children.Add(head);
+                if (height >= 32)
+                {
+                    contentCol.Children.Add(new TextBlock
+                    {
+                        Text = timeLabel,
+                        FontFamily = OrchardTheme.MonoFont,
+                        FontSize = 8.5,
+                        Foreground = OrchardTheme.Brush(_palette.InkFaint),
+                        Margin = new Thickness(0, 1, 0, 0)
+                    });
+                }
+
+                var bodyBtn = OrchardTheme.CreateBareButton(
+                    new Border
+                    {
+                        Padding = new Thickness(5.5, 2.5, 5.5, canResize ? 5 : 2),
+                        Child = contentCol
+                    },
+                    $"{timeLabel} · {task.Title}",
+                    onClick: () => _onSelectTask(task));
+
+                bodyBtn.MouseEnter += (_, _) =>
+                {
+                    _hintTb.Text = $"{timeLabel} · {task.Title}";
+                    _hintTb.Foreground = OrchardTheme.Brush(_palette.InkSoft);
+                };
+
+                var hostGrid = new Grid { Width = width, Height = height };
+                hostGrid.Children.Add(bodyBtn);
+
+                // 底缘 15m 步进时长拉伸手把
+                if (canResize)
+                {
+                    var handle = new Border
+                    {
+                        Height = 7,
+                        VerticalAlignment = VerticalAlignment.Bottom,
+                        Background = Brushes.Transparent,
+                        Cursor = Cursors.SizeNS,
+                        ToolTip = "上下拖拽底缘，按 15 分钟步进调整预计耗时",
+                        Child = new Border
+                        {
+                            Width = Math.Min(26, width * 0.35),
+                            Height = 2.5,
+                            CornerRadius = new CornerRadius(1.2),
+                            Background = OrchardTheme.Brush(accent, 0.45),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Bottom,
+                            Margin = new Thickness(0, 0, 0, 1.5)
+                        }
+                    };
+
+                    bool resizing = false;
+                    Point startPt = default;
+                    int baseDur = task.DurationMin ?? 30;
+
+                    handle.MouseLeftButtonDown += (_, e) =>
+                    {
+                        e.Handled = true;
+                        resizing = true;
+                        startPt = e.GetPosition(this);
+                        baseDur = task.DurationMin ?? 30;
+                        handle.CaptureMouse();
+                    };
+                    handle.MouseMove += (_, e) =>
+                    {
+                        if (!resizing) return;
+                        double dy = e.GetPosition(this).Y - startPt.Y;
+                        int deltaMins = (int)Math.Round(dy / _hourHeight * 60.0);
+                        int snapped = Math.Clamp(((baseDur + deltaMins + 7) / 15) * 15, 15, 360);
+                        if (!_previewDurationByTaskId.TryGetValue(task.Id, out int cur) || cur != snapped)
+                        {
+                            _previewDurationByTaskId[task.Id] = snapped;
+                            _hintTb.Text = $"调整耗时：{snapped} 分钟 · {task.Title}";
+                            _hintTb.Foreground = OrchardTheme.Brush(_palette.Brand);
+                        }
+                    };
+                    handle.MouseLeftButtonUp += (_, e) =>
+                    {
+                        if (!resizing) return;
+                        e.Handled = true;
+                        resizing = false;
+                        handle.ReleaseMouseCapture();
+                        if (_previewDurationByTaskId.TryGetValue(task.Id, out int finalDur))
+                        {
+                            _previewDurationByTaskId.Remove(task.Id);
+                            _onResizeTaskDuration?.Invoke(task, finalDur);
+                        }
+                        RebuildChildren();
+                    };
+                    hostGrid.Children.Add(handle);
+                }
+
+                return new Border
+                {
+                    Width = width,
+                    Height = height,
+                    CornerRadius = new CornerRadius(5),
+                    Background = isDone
+                        ? OrchardTheme.Brush(_palette.TrayBg, 0.85)
+                        : OrchardTheme.Brush(tone, _palette.IsDark ? 0.88 : 0.92),
+                    BorderBrush = placement.HasConflict && !isDone
+                        ? OrchardTheme.Brush(_palette.Brand)
+                        : OrchardTheme.Brush(accent, isDone ? 0.32 : 0.62),
+                    BorderThickness = new Thickness(placement.HasConflict && !isDone ? 1.2 : 0.9),
+                    Child = hostGrid
+                };
+            }
+
+            private FrameworkElement BuildIcsTimeBlock(
+                SubscribedCalendarEvent ev,
+                string timeLabel,
+                IcsAndTimelineLayoutEngine.TimelineBlockPlacement placement,
+                double width,
+                double height)
+            {
+                Color c = OrchardTheme.Hex(ev.Color);
+                var row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                row.Children.Add(new Border
+                {
+                    Background = OrchardTheme.Brush(c),
+                    CornerRadius = new CornerRadius(4, 0, 0, 4)
+                });
+
+                var col = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(5, 2.5, 5, 2.5) };
+                var head = new Grid();
+                head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var titleTb = new TextBlock
+                {
+                    Text = $"[{ev.SourceName}] {ev.Summary}",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(_palette.Ink),
+                    TextWrapping = height >= 46 ? TextWrapping.Wrap : TextWrapping.NoWrap,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxHeight = height >= 46 ? 28 : 15
+                };
+                Grid.SetColumn(titleTb, 0);
+                head.Children.Add(titleTb);
+
+                if (placement.HasConflict)
+                {
+                    var cb = new Border
+                    {
+                        CornerRadius = new CornerRadius(3),
+                        Background = OrchardTheme.Brush(_palette.BrandSoft),
+                        Padding = new Thickness(3.5, 0.5, 3.5, 0.5),
+                        Margin = new Thickness(3, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Top,
+                        Child = new TextBlock
+                        {
+                            Text = "撞期",
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 8,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = OrchardTheme.Brush(_palette.Brand)
+                        }
+                    };
+                    Grid.SetColumn(cb, 1);
+                    head.Children.Add(cb);
+                }
+                col.Children.Add(head);
+
+                if (height >= 32)
+                {
+                    col.Children.Add(new TextBlock
+                    {
+                        Text = timeLabel,
+                        FontFamily = OrchardTheme.MonoFont,
+                        FontSize = 8.5,
+                        Foreground = OrchardTheme.Brush(_palette.InkSoft),
+                        Margin = new Thickness(0, 1, 0, 0)
+                    });
+                }
+
+                Grid.SetColumn(col, 1);
+                row.Children.Add(col);
+
+                var card = new Border
+                {
+                    Width = width,
+                    Height = height,
+                    CornerRadius = new CornerRadius(5),
+                    Background = OrchardTheme.Brush(c, _palette.IsDark ? 0.22 : 0.13),
+                    BorderBrush = OrchardTheme.Brush(c, 0.50),
+                    BorderThickness = new Thickness(0.9),
+                    ToolTip = $"外部日历 [{ev.SourceName}] {timeLabel} · {ev.Summary}",
+                    Child = row
+                };
+                card.MouseEnter += (_, _) =>
+                {
+                    _hintTb.Text = $"[{ev.SourceName}] {timeLabel} · {ev.Summary}";
+                    _hintTb.Foreground = OrchardTheme.Brush(_palette.InkSoft);
+                };
+                return card;
             }
         }
 
@@ -1831,7 +2402,8 @@ namespace GuoQianDesk.Windows.Views
             SolarAlmanac.AlmanacSnapshot? almanac,
             IReadOnlyList<TaskItem> tasks,
             int unlockedSealCount,
-            OrchardPalette palette)
+            OrchardPalette palette,
+            string? reflectionText = null)
         {
             var doneTasks = tasks.Where(t => t.Status == TaskStatus.Done).ToList();
             var pendingTasks = tasks.Where(t => t.Status == TaskStatus.Pending).ToList();
@@ -1984,6 +2556,43 @@ namespace GuoQianDesk.Windows.Views
                 Child = listCol
             });
 
+            // 3b. 夕拾复盘三言手札题跋（若已填写则钤印于日课海报底部）
+            string cleanReflection = (reflectionText ?? "").Trim();
+            if (!string.IsNullOrEmpty(cleanReflection))
+            {
+                var noteCol = new StackPanel { Orientation = Orientation.Vertical };
+                noteCol.Children.Add(new TextBlock
+                {
+                    Text = "夕拾手札",
+                    FontFamily = OrchardTheme.SerifFont,
+                    FontSize = 9,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = OrchardTheme.Brush(palette.Brand),
+                    Margin = new Thickness(0, 0, 0, 3)
+                });
+                noteCol.Children.Add(new TextBlock
+                {
+                    Text = cleanReflection,
+                    FontFamily = OrchardTheme.SerifFont,
+                    FontSize = 10.5,
+                    Foreground = OrchardTheme.Brush(palette.InkSoft),
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxHeight = 46,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+
+                col.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(OrchardRadius.S),
+                    Background = OrchardTheme.Brush(palette.BrandSoft, 0.48),
+                    BorderBrush = OrchardTheme.Brush(palette.Brand, 0.30),
+                    BorderThickness = new Thickness(0.8),
+                    Padding = new Thickness(10, 7, 10, 7),
+                    Margin = new Thickness(0, 0, 0, 11),
+                    Child = noteCol
+                });
+            }
+
             // 4. 落款与朱砂方印
             var footGrid = new Grid();
             footGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -2070,7 +2679,11 @@ namespace GuoQianDesk.Windows.Views
             Action onOpenSealCabinet,
             Action onOpenDayPoster,
             Action<TaskItem> onSelectTask,
-            Action onClose)
+            Action onClose,
+            Action? onOpenAiComposer = null,
+            Action? onOpenCountdowns = null,
+            Action? onOpenDailyPlan = null,
+            Action? onOpenEveningReview = null)
         {
             var outerCol = new StackPanel { Orientation = Orientation.Vertical };
 
@@ -2263,6 +2876,40 @@ namespace GuoQianDesk.Windows.Views
 
                 (string Title, string Sub, Action Run)[] cmds =
                 {
+                    ("打开「灵犀拟签」自然语言批量生签与拆解", "粘贴会议纪要或输入大目标自动提炼多条待办", () =>
+                    {
+                        onClose();
+                        if (onOpenAiComposer != null) onOpenAiComposer();
+                        else store.OpenAiComposer("");
+                    }),
+                    ("开启「朝理辰光」智能时间盒排程", "避开外部日历会议，智能排入空闲时段", () =>
+                    {
+                        onClose();
+                        if (onOpenDailyPlan != null) onOpenDailyPlan();
+                        else store.SetDailyPlanOpen(true);
+                    }),
+                    ("打开「夕拾复盘笺」日结与未完顺延", "汇总今日收果、未完一键顺延明日并题写海报手札", () =>
+                    {
+                        onClose();
+                        if (onOpenEveningReview != null) onOpenEveningReview();
+                        else store.SetDailyReviewOpen(true);
+                    }),
+                    (store.ActiveTaskListMode == WorkspaceCoordinator.TaskListDisplayMode.QuadrantMatrix
+                        ? "切回经典待办列表流视图"
+                        : "切换至「科学四象限（重要 × 紧急）」宫格",
+                        "支持跨象限拖拽自动调优先级与排期", () =>
+                        {
+                            store.SetTaskListDisplayMode(store.ActiveTaskListMode == WorkspaceCoordinator.TaskListDisplayMode.QuadrantMatrix
+                                ? WorkspaceCoordinator.TaskListDisplayMode.Stream
+                                : WorkspaceCoordinator.TaskListDisplayMode.QuadrantMatrix);
+                            onClose();
+                        }),
+                    ("打开「吉日倒数签」纪念日管理匣", $"倒数日、正数纪念日与每年循环生日置顶（当前 {store.Countdowns.Count} 项）", () =>
+                    {
+                        onClose();
+                        if (onOpenCountdowns != null) onOpenCountdowns();
+                        else store.SetCountdownCabinetOpen(true);
+                    }),
                     ("掀开「二十四节气藏印匣」", $"已解锁 {store.UnlockedSealCount}/24 枚金石方印", () => { onClose(); onOpenSealCabinet(); }),
                     ("生成「今日宣纸日课 2x 海报」", "一键复制高清图入剪贴板或保存 PNG", () => { onClose(); onOpenDayPoster(); }),
                     (store.IsFocusLocked ? "展开「宋式焚香」破风青烟幕" : "拉上封签 · 开启宋式焚香专注", $"{store.FocusDurationMinutes} 分钟一炷香", () =>
@@ -2272,7 +2919,7 @@ namespace GuoQianDesk.Windows.Views
                         onClose();
                     }),
                     (store.ActiveCalendarMode == WorkspaceCoordinator.CalendarDisplayMode.DaylightTimeline ? "切回折页周历 / 月历" : "切换至 08:00–22:00 十二时辰光轴",
-                        "支持 15m 磁吸拖拽排期", () =>
+                        "支持真实时长块、ICS 同屏与 15m 磁吸排期", () =>
                         {
                             store.SetCalendarDisplayMode(store.ActiveCalendarMode == WorkspaceCoordinator.CalendarDisplayMode.DaylightTimeline
                                 ? WorkspaceCoordinator.CalendarDisplayMode.WeekOrMonth
@@ -2502,7 +3149,7 @@ namespace GuoQianDesk.Windows.Views
 
     public sealed class DaySummaryPosterWindow : Window
     {
-        public DaySummaryPosterWindow(Window owner, WorkspaceCoordinator store)
+        public DaySummaryPosterWindow(Window owner, WorkspaceCoordinator store, Action? onOpenEveningReview = null)
         {
             Owner = owner;
             Title = "今日宣纸日课海报 · 2x 高清制笺";
@@ -2536,12 +3183,16 @@ namespace GuoQianDesk.Windows.Views
             };
 
             var palette = OrchardPalette.Resolve(store.CurrentTheme);
-            var almanac = SolarAlmanac.Compute(store.TodayYmd);
+            string targetDay = store.SelectedDayYmd;
+            var targetTasks = store.SelectedDayTasks;
+            string? reflection = store.SelectedDayReview?.ReflectionText;
+            var almanac = SolarAlmanac.Compute(targetDay);
 
             var col = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(14) };
 
             var head = new Grid { Margin = new Thickness(0, 0, 0, 10) };
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             head.Children.Add(new TextBlock
             {
@@ -2552,6 +3203,33 @@ namespace GuoQianDesk.Windows.Views
                 Foreground = OrchardTheme.Brush(palette.Ink),
                 VerticalAlignment = VerticalAlignment.Center
             });
+
+            if (onOpenEveningReview != null)
+            {
+                var revPill = new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    Background = OrchardTheme.Brush(palette.BrandSoft),
+                    Padding = new Thickness(7, 2.5, 7, 2.5),
+                    Margin = new Thickness(0, 0, 6, 0),
+                    Child = new TextBlock
+                    {
+                        Text = "夕拾题跋",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = OrchardTheme.Brush(palette.Brand)
+                    }
+                };
+                var revBtn = OrchardTheme.CreateBareButton(revPill, "打开夕拾复盘笺编辑手札题跋", onClick: () =>
+                {
+                    Close();
+                    onOpenEveningReview();
+                });
+                Grid.SetColumn(revBtn, 1);
+                head.Children.Add(revBtn);
+            }
+
             var closeBtn = OrchardTheme.CreateBareButton(
                 new Border
                 {
@@ -2563,16 +3241,17 @@ namespace GuoQianDesk.Windows.Views
                 },
                 "关闭",
                 onClick: Close);
-            Grid.SetColumn(closeBtn, 1);
+            Grid.SetColumn(closeBtn, 2);
             head.Children.Add(closeBtn);
             col.Children.Add(head);
 
             var posterVisual = VisualSpectaclesBuilder.BuildDaySummaryPosterCardContent(
-                store.TodayYmd,
+                targetDay,
                 almanac,
-                store.TodayTasks,
+                targetTasks,
                 store.UnlockedSealCount,
-                palette);
+                palette,
+                reflection);
             posterVisual.HorizontalAlignment = HorizontalAlignment.Center;
             col.Children.Add(posterVisual);
 
@@ -2613,7 +3292,7 @@ namespace GuoQianDesk.Windows.Views
             btnRow.Children.Add(OrchardTheme.CreateBareButton(copyPill, "复制 2x 宣纸海报至系统剪贴板", onClick: () =>
             {
                 var freshPoster = VisualSpectaclesBuilder.BuildDaySummaryPosterCardContent(
-                    store.TodayYmd, almanac, store.TodayTasks, store.UnlockedSealCount, palette);
+                    targetDay, almanac, targetTasks, store.UnlockedSealCount, palette, reflection);
                 var rtb = VisualSpectaclesBuilder.RenderElementAt2xRetina(freshPoster, 312);
                 Clipboard.SetImage(rtb);
                 statusTb.Text = "✓ 已复制 2x Retina 宣纸海报至系统剪贴板";
@@ -2642,12 +3321,12 @@ namespace GuoQianDesk.Windows.Views
                 {
                     Title = "保存 2x 宣纸日课海报",
                     Filter = "PNG 图像 (*.png)|*.png",
-                    FileName = $"果签日课-{store.TodayYmd}.png"
+                    FileName = $"果签日课-{targetDay}.png"
                 };
                 if (dlg.ShowDialog(this) == true)
                 {
                     var freshPoster = VisualSpectaclesBuilder.BuildDaySummaryPosterCardContent(
-                        store.TodayYmd, almanac, store.TodayTasks, store.UnlockedSealCount, palette);
+                        targetDay, almanac, targetTasks, store.UnlockedSealCount, palette, reflection);
                     var rtb = VisualSpectaclesBuilder.RenderElementAt2xRetina(freshPoster, 312);
                     var enc = new PngBitmapEncoder();
                     enc.Frames.Add(BitmapFrame.Create(rtb));

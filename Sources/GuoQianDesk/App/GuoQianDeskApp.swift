@@ -11,6 +11,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
     private var quickCapturePanel: SpotlightQuickCapturePanel!
     private var menuBarController: MenuBarController!
     private var hotkeyManager: GlobalHotkeyManager!
+    private var reminderController: ReminderNotificationController!
     private var cancellables = Set<AnyCancellable>()
 
     public static func main() {
@@ -26,7 +27,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
         // 挂载标准隐藏式主菜单，确保 `.accessory` 模式下全局输入框 `⌘C / ⌘V / ⌘X / ⌘A / ⌘Z` 沿 Responder Chain 正常派发
         installStandardMainMenu()
 
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.1.0"
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.2.0"
         let args = CommandLine.arguments
 
         // 支持构建验收自动化快照模式：`--render-preview <compact.png> <expanded.png> [dark.png]`
@@ -45,6 +46,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
             stickerPanel: stickerPanel,
             quickCapturePanel: quickCapturePanel
         )
+        reminderController = ReminderNotificationController(store: store)
         hotkeyManager = GlobalHotkeyManager(
             initiallyEnabled: store.globalHotkeysEnabled,
             onToggleSticker: { [weak self] in
@@ -196,6 +198,100 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
                 size: cabinetSize,
                 isDark: false,
                 to: args[idx + 5]
+            )
+        }
+
+        // 6. v2.2.0 「灵犀拟签台」自然语言段落批量提炼与子任务拆解审阅笺（如传入第 6 个输出路径）
+        if let idx = args.firstIndex(of: "--render-preview"), idx + 6 < args.count {
+            let palette = OrchardPalette.resolve(.solarPaper)
+            previewStore.aiComposerSeedText = "明早9点半组会汇报（梳理核心结论大纲、汇总消融对比图表） 提前15分钟提醒 #科研 !!；下午2点半核对第三章表格 45m，晚上8点有氧慢跑30分钟"
+            let composerSize = NSSize(width: 404, height: 472)
+            let composerCard = AiDraftComposerSheetView(
+                store: previewStore,
+                palette: palette,
+                onClose: {}
+            )
+            .frame(width: composerSize.width, height: composerSize.height)
+            .background(
+                XuanGlassCardSurface(palette: palette, themeStyle: .solarPaper, paperOpacity: 0.97, cornerRadius: OrchardRadius.l, trackHoverRim: false)
+            )
+            saveViewPNG(
+                composerCard,
+                size: composerSize,
+                isDark: false,
+                to: args[idx + 6]
+            )
+        }
+
+        // 7. v2.2.0 「吉日倒数置顶签 + 十二时辰真实时长 ICS 双车道光轴 + 科学四象限宫格」全览笺（如传入第 7 个输出路径）
+        if let idx = args.firstIndex(of: "--render-preview"), idx + 7 < args.count {
+            previewStore.themeStyle = .solarPaper
+            previewStore.desktopStage = .expanded
+            previewStore.toggleFocusZipper(locked: false)
+            let tz = previewStore.activeTimeZone
+            let today = previewStore.todayYMD
+            _ = previewStore.saveCountdown(
+                title: "论文终稿截稿",
+                targetYMD: TimeZoneHelper.shiftYMD(today, days: 18),
+                recurrence: .none,
+                fruitKind: .tanghulu,
+                isPinned: true
+            )
+            _ = previewStore.saveCountdown(
+                title: "立项纪念日",
+                targetYMD: TimeZoneHelper.shiftYMD(today, days: -365),
+                recurrence: .none,
+                fruitKind: .bread,
+                isPinned: true
+            )
+            let ymdCompact = today.replacingOccurrences(of: "-", with: "")
+            let demoICS = """
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            BEGIN:VEVENT
+            SUMMARY:实验室季度进展评审会
+            DTSTART:\(ymdCompact)T100000
+            DTEND:\(ymdCompact)T113000
+            END:VEVENT
+            END:VCALENDAR
+            """
+            previewStore.importLocalIcsContent(icsText: demoICS, name: "飞书日历", color: "#3B6E8C")
+            if let (y, m, d) = TimeZoneHelper.parseYMD(today) {
+                let hawID = previewStore.lists.first(where: { $0.kind == .tanghulu })?.id
+                let tennisID = previewStore.lists.first(where: { $0.kind == .tennis })?.id
+                let breadID = previewStore.lists.first(where: { $0.kind == .bread })?.id
+                _ = previewStore.createTask(draft: TaskDraft(
+                    title: "汇报消融实验结论",
+                    list_id: hawID,
+                    plan_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: 10, minute: 30, in: tz)),
+                    priority: 2,
+                    duration_min: 60
+                ))
+                _ = previewStore.createTask(draft: TaskDraft(
+                    title: "精读顶会新论文两篇",
+                    list_id: tennisID,
+                    plan_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y + 0, month: m, day: d, hour: 15, minute: 0, in: tz)),
+                    priority: 1,
+                    duration_min: 45
+                ))
+                _ = previewStore.createTask(draft: TaskDraft(
+                    title: "回复审稿邮件与报销单",
+                    list_id: breadID,
+                    plan_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: 13, minute: 30, in: tz)),
+                    priority: 0,
+                    duration_min: 30
+                ))
+            }
+            previewStore.undoStack.forEach { previewStore.dismissUndo($0.id) }
+            previewStore.calendarDisplayMode = .daylightTimeline
+            previewStore.taskListDisplayMode = .quadrantMatrix
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+
+            saveViewPNG(
+                StickerRootView(store: previewStore).frame(width: expandedSize.width, height: expandedSize.height),
+                size: expandedSize,
+                isDark: false,
+                to: args[idx + 7]
             )
         }
 

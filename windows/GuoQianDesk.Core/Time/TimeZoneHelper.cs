@@ -199,6 +199,12 @@ namespace GuoQianDesk.Core.Time
             return 0;
         }
 
+        public static int DaysInMonth(int year, int month)
+        {
+            if (year < 1 || year > 9999 || month < 1 || month > 12) return 30;
+            return DateTime.DaysInMonth(year, month);
+        }
+
         /// <summary>
         /// 星期几：0 = 周日 .. 6 = 周六（与 JS Date.getDay() 及 RecurRule.ByWeekday 完全一致）。
         /// </summary>
