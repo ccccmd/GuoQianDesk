@@ -84,14 +84,17 @@ namespace GuoQianDesk.Windows.Views
             grid.Children.Add(new Line
             {
                 X1 = 0,
-                Y1 = 2,
+                Y1 = 0,
                 X2 = 0,
-                Y2 = 120,
+                Y2 = 1,
+                Stretch = Stretch.Fill,
+                Width = 1,
                 Stroke = OrchardTheme.Brush(lc, alpha),
                 StrokeThickness = 1.0,
                 StrokeDashArray = new DoubleCollection { 2.5, 2.5 },
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(16, 2, 0, 2)
+                VerticalAlignment = VerticalAlignment.Stretch,
+                Margin = new Thickness(16, 3, 0, 3)
             });
 
             grid.Children.Add(new Border
