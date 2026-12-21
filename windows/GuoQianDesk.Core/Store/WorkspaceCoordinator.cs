@@ -1082,6 +1082,7 @@ namespace GuoQianDesk.Core.Store
         public void ClearActiveFlight()
         {
             ActiveFlight = null;
+            ArrivingKeys.Clear();
             NotifyAll();
         }
 
