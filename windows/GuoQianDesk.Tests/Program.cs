@@ -914,11 +914,12 @@ namespace GuoQianDesk.Tests
                 }
 
                 using var store = new WorkspaceCoordinator(wsDir, "2.2.1");
+                var storeTz = store.ActiveTimeZone;
                 var (ty, tm, td) = TimeZoneHelper.ParseYmd(store.TodayYmd)!.Value;
 
                 // 2. `remind_offset_min` SQLite 持久化 + 改期/光轴/朝排自动联动平移 `ReminderAt` + Undo 原子回滚
-                string tenAm = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 10, 0, 0, tz));
-                string nine45Am = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 9, 45, 0, tz));
+                string tenAm = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 10, 0, 0, storeTz));
+                string nine45Am = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 9, 45, 0, storeTz));
                 var offsetTask = store.CreateTask(new TaskDraft
                 {
                     Title = "带提前15分钟提醒的组会",
@@ -930,19 +931,19 @@ namespace GuoQianDesk.Tests
 
                 Expect(store.ScheduleTaskAtClock(offsetTask, store.TodayYmd, 15, 30), "Rescheduled task to 15:30 on timeline");
                 var at1530 = store.TodayTasks.First(t => t.RealTaskId == offsetTask.RealTaskId);
-                ExpectEqual(TimeZoneHelper.Hm(at1530.ReminderAt, tz), "15:15", "ReminderAt auto-shifted to 15:15 (-15m) on clock reschedule");
+                ExpectEqual(TimeZoneHelper.Hm(at1530.ReminderAt, storeTz), "15:15", "ReminderAt auto-shifted to 15:15 (-15m) on clock reschedule");
 
                 store.PerformUndo(store.UndoStack.First());
                 var undoneClock = store.TodayTasks.First(t => t.RealTaskId == offsetTask.RealTaskId);
-                ExpectEqual(TimeZoneHelper.Hm(undoneClock.PlanAt, tz), "10:00", "Undo restored PlanAt 10:00");
-                ExpectEqual(TimeZoneHelper.Hm(undoneClock.ReminderAt, tz), "09:45", "Undo restored ReminderAt 09:45");
+                ExpectEqual(TimeZoneHelper.Hm(undoneClock.PlanAt, storeTz), "10:00", "Undo restored PlanAt 10:00");
+                ExpectEqual(TimeZoneHelper.Hm(undoneClock.ReminderAt, storeTz), "09:45", "Undo restored ReminderAt 09:45");
 
                 store.RescheduleTask(undoneClock, 1);
                 string tomorrowYmd = TimeZoneHelper.ShiftYmd(store.TodayYmd, 1);
                 store.SelectDay(tomorrowYmd);
                 var tmrTask = store.SelectedDayTasks.First(t => t.RealTaskId == offsetTask.RealTaskId);
-                ExpectEqual(TimeZoneHelper.Ymd(tmrTask.ReminderAt, tz), tomorrowYmd, "RescheduleTask(+1d) shifted ReminderAt date to tomorrow");
-                ExpectEqual(TimeZoneHelper.Hm(tmrTask.ReminderAt, tz), "09:45", "RescheduleTask(+1d) preserved 09:45 reminder clock");
+                ExpectEqual(TimeZoneHelper.Ymd(tmrTask.ReminderAt, storeTz), tomorrowYmd, "RescheduleTask(+1d) shifted ReminderAt date to tomorrow");
+                ExpectEqual(TimeZoneHelper.Hm(tmrTask.ReminderAt, storeTz), "09:45", "RescheduleTask(+1d) preserved 09:45 reminder clock");
 
                 int appliedSlots = store.ApplyDailyPlanSlots(new List<DailyPlanSlot>
                 {
@@ -950,7 +951,7 @@ namespace GuoQianDesk.Tests
                 }, tomorrowYmd);
                 ExpectEqual(appliedSlots, 1, "ApplyDailyPlanSlots updated 1 task");
                 var slotShifted = store.SelectedDayTasks.First(t => t.RealTaskId == offsetTask.RealTaskId);
-                ExpectEqual(TimeZoneHelper.Hm(slotShifted.ReminderAt, tz), "15:45", "ApplyDailyPlanSlots shifted ReminderAt to 15:45");
+                ExpectEqual(TimeZoneHelper.Hm(slotShifted.ReminderAt, storeTz), "15:45", "ApplyDailyPlanSlots shifted ReminderAt to 15:45");
                 store.SelectDay(store.TodayYmd);
 
                 // 3. 离线 `negID -> serverID` 转正时迁移 `reminder_deliveries`，杜绝联机同步后重复响铃
@@ -958,15 +959,17 @@ namespace GuoQianDesk.Tests
                 using (var cacheRepo = new LocalTaskRepository(cacheDbPath, seedStarterDataIfEmpty: false))
                 {
                     string tempKey = "tmp_offline_rem_1";
+                    string tenAmShanghai = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(2026, 12, 21, 10, 0, 0, tz));
+                    string nine45AmShanghai = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(2026, 12, 21, 9, 45, 0, tz));
                     var offlineCreated = cacheRepo.CreateTask(new TaskDraft
                     {
                         Title = "离线已响铃任务",
-                        PlanAt = tenAm,
-                        ReminderAt = nine45Am,
+                        PlanAt = tenAmShanghai,
+                        ReminderAt = nine45AmShanghai,
                         RemindOffsetMin = 15
                     }, tz, useNegativeTempId: true, clientTempId: tempKey);
                     Expect(offlineCreated.Id < 0, "Allocated negative temp ID for offline online-cache task");
-                    cacheRepo.MarkReminderDelivered(offlineCreated.Id, nine45Am);
+                    cacheRepo.MarkReminderDelivered(offlineCreated.Id, nine45AmShanghai);
                     cacheRepo.EnqueueMutation(new MutationItem { MutationId = "m_rem_mig", Op = MutationOp.TaskCreate, TempId = tempKey });
                     cacheRepo.CompleteOutboxPush(
                         new HashSet<string> { "m_rem_mig" },
@@ -975,7 +978,7 @@ namespace GuoQianDesk.Tests
 
                     var dueAfterPromote = cacheRepo.FetchDueUndeliveredReminders(
                         tz,
-                        TimeZoneHelper.Instant(ty, tm, td, 9, 50, 0, tz));
+                        TimeZoneHelper.Instant(2026, 12, 21, 9, 50, 0, tz));
                     Expect(!dueAfterPromote.Any(t => t.RealTaskId == 501), "Migrated reminder_deliveries prevents duplicate firing after negID -> 501 promotion");
 
                     // 6. 远端 `cal_subs` 基线落库与增量 `cal_sub` 删除同步
@@ -1049,11 +1052,11 @@ namespace GuoQianDesk.Tests
                 // 7. 云端 `/ai/parse-batch` 仅日期草稿与本地时刻/提醒词元融合补全
                 string rawNl = "明天上午9点半组会汇报 提前15分钟提醒";
                 string serverDateOnlyJson = $"{{\"tasks\":[{{\"title\":\"组会汇报\",\"plan_at\":\"{tomorrowYmd}\",\"priority\":1}}]}}";
-                var serverDecoded = AiAssistantClient.DecodeLlmTasksJson(serverDateOnlyJson, store.Lists, tz)!;
-                var enriched = AiAssistantClient.EnrichServerDraftsWithLocalTokens(serverDecoded, rawNl, store.Lists, store.Tags, tz);
-                ExpectEqual(TimeZoneHelper.Hm(enriched[0].PlanIso, tz), "09:30", "Enriched date-only server draft with local 09:30 clock");
+                var serverDecoded = AiAssistantClient.DecodeLlmTasksJson(serverDateOnlyJson, store.Lists, storeTz)!;
+                var enriched = AiAssistantClient.EnrichServerDraftsWithLocalTokens(serverDecoded, rawNl, store.Lists, store.Tags, storeTz);
+                ExpectEqual(TimeZoneHelper.Hm(enriched[0].PlanIso, storeTz), "09:30", "Enriched date-only server draft with local 09:30 clock");
                 ExpectEqual(enriched[0].RemindOffsetMin, 15, "Enriched date-only server draft with local 15m reminder offset");
-                ExpectEqual(TimeZoneHelper.Hm(enriched[0].ReminderIso, tz), "09:15", "Enriched date-only server draft computed 09:15 ReminderIso");
+                ExpectEqual(TimeZoneHelper.Hm(enriched[0].ReminderIso, storeTz), "09:15", "Enriched date-only server draft computed 09:15 ReminderIso");
             }
             finally
             {

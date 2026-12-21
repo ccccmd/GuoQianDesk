@@ -943,11 +943,12 @@ func runAuditHardeningV221Suite() throws {
     }
 
     let store = WorkspaceCoordinator(appSupportRoot: wsDir, defaults: suiteDefaults, appVersion: "2.2.1")
+    let storeTZ = store.activeTimeZone
     let (ty, tm, td) = TimeZoneHelper.parseYMD(store.todayYMD)!
 
     // 2. `remind_offset_min` SQLite 持久化 + 改期/光轴/朝排/复盘自动联动平移 `reminder_at` + Undo 原子回滚
-    let tenAM = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 10, minute: 0, in: tz))
-    let nine45AM = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 9, minute: 45, in: tz))
+    let tenAM = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 10, minute: 0, in: storeTZ))
+    let nine45AM = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 9, minute: 45, in: storeTZ))
     let offsetTask = store.createTask(draft: TaskDraft(
         title: "带提前15分钟提醒的组会",
         plan_at: tenAM,
@@ -958,46 +959,48 @@ func runAuditHardeningV221Suite() throws {
 
     expect(store.scheduleTaskAtClock(offsetTask, dayYMD: store.todayYMD, hour: 15, quarterMinute: 30), "Rescheduled task to 15:30 on timeline")
     let at1530 = store.todayTasks.first(where: { $0.realTaskID == offsetTask.realTaskID })!
-    expectEqual(TimeZoneHelper.hm(of: at1530.reminder_at, in: tz), "15:15", "reminder_at auto-shifted to 15:15 (-15m) on clock reschedule")
+    expectEqual(TimeZoneHelper.hm(of: at1530.reminder_at, in: storeTZ), "15:15", "reminder_at auto-shifted to 15:15 (-15m) on clock reschedule")
 
     if let undoClock = store.undoStack.first {
         store.performUndo(undoClock)
     }
     let undoneClock = store.todayTasks.first(where: { $0.realTaskID == offsetTask.realTaskID })!
-    expectEqual(TimeZoneHelper.hm(of: undoneClock.plan_at, in: tz), "10:00", "Undo restored plan_at 10:00")
-    expectEqual(TimeZoneHelper.hm(of: undoneClock.reminder_at, in: tz), "09:45", "Undo restored reminder_at 09:45")
+    expectEqual(TimeZoneHelper.hm(of: undoneClock.plan_at, in: storeTZ), "10:00", "Undo restored plan_at 10:00")
+    expectEqual(TimeZoneHelper.hm(of: undoneClock.reminder_at, in: storeTZ), "09:45", "Undo restored reminder_at 09:45")
 
     store.rescheduleTask(undoneClock, dayOffsetFromToday: 1)
     let tomorrowYMD = TimeZoneHelper.shiftYMD(store.todayYMD, days: 1)
     store.selectDay(tomorrowYMD)
     let tmrTask = store.selectedDayTasks.first(where: { $0.realTaskID == offsetTask.realTaskID })!
-    expectEqual(TimeZoneHelper.ymd(of: tmrTask.reminder_at, in: tz), tomorrowYMD, "rescheduleTask(+1d) shifted reminder_at date to tomorrow")
-    expectEqual(TimeZoneHelper.hm(of: tmrTask.reminder_at, in: tz), "09:45", "rescheduleTask(+1d) preserved 09:45 reminder clock")
+    expectEqual(TimeZoneHelper.ymd(of: tmrTask.reminder_at, in: storeTZ), tomorrowYMD, "rescheduleTask(+1d) shifted reminder_at date to tomorrow")
+    expectEqual(TimeZoneHelper.hm(of: tmrTask.reminder_at, in: storeTZ), "09:45", "rescheduleTask(+1d) preserved 09:45 reminder clock")
 
     let appliedSlots = store.applyDailyPlanSlots([
         DailyPlanSlot(selected: true, taskId: tmrTask.realTaskID, title: tmrTask.title, startHM: "16:00", endHM: "16:45", reason: "下午空档")
     ], dateYMD: tomorrowYMD)
     expectEqual(appliedSlots, 1, "applyDailyPlanSlots updated 1 task")
     let slotShifted = store.selectedDayTasks.first(where: { $0.realTaskID == offsetTask.realTaskID })!
-    expectEqual(TimeZoneHelper.hm(of: slotShifted.reminder_at, in: tz), "15:45", "applyDailyPlanSlots shifted reminder_at to 15:45")
+    expectEqual(TimeZoneHelper.hm(of: slotShifted.reminder_at, in: storeTZ), "15:45", "applyDailyPlanSlots shifted reminder_at to 15:45")
     store.selectDay(store.todayYMD)
 
     // 3. 离线 `negID -> serverID` 转正时迁移 `reminder_deliveries`，杜绝联机同步后重复响铃
     let cacheDB = try SQLiteDatabase(path: ":memory:")
     let cacheRepo = try LocalTaskRepository(db: cacheDB, seedStarterDataIfEmpty: false)
     let tempKey = "tmp_offline_rem_1"
+    let tenAMShanghai = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: 2026, month: 12, day: 21, hour: 10, minute: 0, in: tz))
+    let nine45AMShanghai = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: 2026, month: 12, day: 21, hour: 9, minute: 45, in: tz))
     let offlineCreated = try cacheRepo.createTask(
-        draft: TaskDraft(title: "离线已响铃任务", plan_at: tenAM, reminder_at: nine45AM, remind_offset_min: 15),
+        draft: TaskDraft(title: "离线已响铃任务", plan_at: tenAMShanghai, reminder_at: nine45AMShanghai, remind_offset_min: 15),
         in: tz,
         useNegativeTempID: true,
         clientTempID: tempKey
     )
     expect(offlineCreated.id < 0, "Allocated negative temp ID for offline online-cache task")
-    try cacheRepo.markReminderDelivered(taskID: offlineCreated.id, reminderISO: nine45AM)
+    try cacheRepo.markReminderDelivered(taskID: offlineCreated.id, reminderISO: nine45AMShanghai)
     try cacheRepo.enqueueMutation(MutationItem(mutation_id: "m_rem_mig", op: .taskCreate, temp_id: tempKey))
     try cacheRepo.completeOutboxPush(succeededMutationIDs: ["m_rem_mig"], idMap: [tempKey: 501], failuresByMutationID: [:])
     let dueAfterPromote = try cacheRepo.fetchDueUndeliveredReminders(
-        now: TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 9, minute: 50, in: tz),
+        now: TimeZoneHelper.instant(year: 2026, month: 12, day: 21, hour: 9, minute: 50, in: tz),
         in: tz
     )
     expect(!dueAfterPromote.contains(where: { $0.realTaskID == 501 }), "Migrated reminder_deliveries prevents duplicate firing after negID -> 501 promotion")
@@ -1079,17 +1082,17 @@ func runAuditHardeningV221Suite() throws {
     let serverDateOnlyJSON = """
     {"tasks":[{"title":"组会汇报","plan_at":"\(tomorrowStr)","priority":1}]}
     """
-    let serverDecoded = AiAssistantClient.decodeLLMTasksJSON(serverDateOnlyJSON, lists: store.lists, in: tz)!
+    let serverDecoded = AiAssistantClient.decodeLLMTasksJSON(serverDateOnlyJSON, lists: store.lists, in: storeTZ)!
     let enriched = AiAssistantClient.enrichServerDraftsWithLocalTokens(
         serverDecoded,
         rawText: rawNL,
         lists: store.lists,
         tags: store.tags,
-        in: tz
+        in: storeTZ
     )
-    expectEqual(TimeZoneHelper.hm(of: enriched.first?.planISO, in: tz), "09:30", "Enriched date-only server draft with local 09:30 clock")
+    expectEqual(TimeZoneHelper.hm(of: enriched.first?.planISO, in: storeTZ), "09:30", "Enriched date-only server draft with local 09:30 clock")
     expectEqual(enriched.first?.remindOffsetMin, 15, "Enriched date-only server draft with local 15m reminder offset")
-    expectEqual(TimeZoneHelper.hm(of: enriched.first?.reminderISO, in: tz), "09:15", "Enriched date-only server draft computed 09:15 reminderISO")
+    expectEqual(TimeZoneHelper.hm(of: enriched.first?.reminderISO, in: storeTZ), "09:15", "Enriched date-only server draft computed 09:15 reminderISO")
 }
 
 // MARK: - Entry (驱动主线程 RunLoop，确保 `@MainActor` 状态机测试不死锁)
