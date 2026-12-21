@@ -875,11 +875,11 @@ namespace GuoQianDesk.Windows.Views
             {
                 double w = Math.Max(150, width);
                 double h = Math.Max(24, height);
-                double travel = Math.Max(1, w - PullWidth - 10);
+                double travel = Math.Max(1, w - PullWidth - 13);
                 double zipperX = 5 + _progress * travel;
                 _pullTranslate.X = _progress * travel;
 
-                double closedWidth = Math.Clamp(zipperX + PullWidth * 0.5, 0, w);
+                double closedWidth = _progress >= 0.98 ? w : Math.Clamp(zipperX + PullWidth * 0.5, 0, w);
                 _closedLinenOverlay.Clip = new RectangleGeometry(new Rect(0, 0, closedWidth, h));
 
                 double badgeMaskWidth = Math.Clamp(zipperX - 4, 0, w);
@@ -897,6 +897,12 @@ namespace GuoQianDesk.Windows.Views
                 while (x < w - 12)
                 {
                     double dist = x - sliderCenter;
+                    if (dist > 0 && _progress >= 0.98)
+                    {
+                        x += 3.6;
+                        idx++;
+                        continue;
+                    }
                     double spread = dist <= 0 ? 0 : Math.Min(1.0, dist / 26.0) * (h * 0.30);
                     bool isTop = (idx % 2) == 0;
                     double ty = isTop ? (midY - 2.1 - spread) : (midY + 0.3 + spread);
@@ -929,7 +935,7 @@ namespace GuoQianDesk.Windows.Views
             {
                 if (!_dragging) return;
                 double w = Math.Max(150, ActualWidth);
-                double travel = Math.Max(1, w - PullWidth - 10);
+                double travel = Math.Max(1, w - PullWidth - 13);
                 double baseX = _isLocked ? travel : 0;
                 double dx = e.GetPosition(this).X - _dragStart.X;
                 _progress = Math.Clamp((baseX + dx) / travel, 0, 1);

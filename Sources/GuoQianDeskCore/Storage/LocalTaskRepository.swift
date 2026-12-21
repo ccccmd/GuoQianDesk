@@ -563,8 +563,8 @@ public final class LocalTaskRepository: @unchecked Sendable {
             }
 
             guard task.bucket == .active else { continue }
-            if let effYMD = TimeZoneHelper.ymd(of: task.effectiveISO, in: tz),
-               effYMD >= firstYMD && effYMD <= lastYMD {
+            let effYMD = TimeZoneHelper.ymd(of: task.effectiveISO, in: tz)
+            if let effYMD, effYMD >= firstYMD && effYMD <= lastYMD {
                 let effectiveKind: ListKind = (effYMD < todayYMD) ? .lemon : kind
                 let effectiveColor = (effYMD < todayYMD) ? FruitKind.lemon.defaultColorHex : color
                 pendingByDay[effYMD, default: 0] += 1
@@ -582,7 +582,7 @@ public final class LocalTaskRepository: @unchecked Sendable {
                     in: tz
                 )
                 for vISO in virtuals {
-                    if let vYMD = TimeZoneHelper.ymd(of: vISO, in: tz), vYMD > todayYMD {
+                    if let vYMD = TimeZoneHelper.ymd(of: vISO, in: tz), vYMD > todayYMD, vYMD != effYMD {
                         pendingByDay[vYMD, default: 0] += 1
                         dotsByDay[vYMD, default: []].append(
                             CalendarCellDot(id: "v-\(task.id)-\(vYMD)", listKind: kind, colorHex: color, isDone: false, title: task.title)
@@ -1392,8 +1392,18 @@ public final class LocalTaskRepository: @unchecked Sendable {
                 if item.op == .taskCreate, var p = item.payload {
                     p.removeValue(forKey: "list_id")
                     p.removeValue(forKey: "parent_id")
+                    p.removeValue(forKey: "prev_id")
                     p["bucket"] = .string("active")
                     item.payload = p
+                    if let tmpID = item.temp_id, !tmpID.isEmpty {
+                        let rstTask = try SQLiteDatabase.prepare(
+                            conn,
+                            sql: "UPDATE tasks SET list_id = NULL, parent_id = NULL, prev_id = NULL, bucket = 'active' WHERE client_temp_id = ?;"
+                        )
+                        defer { sqlite3_finalize(rstTask) }
+                        SQLiteDatabase.bindText(rstTask, index: 1, tmpID)
+                        try SQLiteDatabase.stepDone(rstTask, conn, context: "剥离失败离线任务清单/父子/延续链引用至收集箱")
+                    }
                 }
                 let pJSON = try item.payload.map { String(data: try JSONEncoder().encode($0), encoding: .utf8) ?? "" }
                 let upd = try SQLiteDatabase.prepare(
@@ -2772,10 +2782,17 @@ public final class LocalTaskRepository: @unchecked Sendable {
         return groups
     }
 
-    /// 获取归属指定果子清单的全部活跃顶层任务（供四座果袋专属微工坊全貌呈现）
+    /// 获取归属指定果子清单的全部活跃顶层任务（过滤搁置在 `someday` 的暂缓项，供四座果袋专属微工坊全貌呈现）
     public func fetchActiveTasksInFruitList(_ fruit: FruitKind, todayYMD: String, in tz: TimeZone) throws -> [TaskItem] {
-        let top = try fetchAllActiveTasksRaw().filter { $0.parent_id == nil && $0.list?.kind.fruit == fruit }
+        let top = try fetchAllActiveTasksRaw().filter {
+            $0.parent_id == nil && $0.bucket == .active && $0.list?.kind.fruit == fruit
+        }
         return top.sorted { Self.compareTasksForDisplay($0, $1, todayYMD: todayYMD, in: tz) }
+    }
+
+    /// 查询指定顶层任务的当前直接活跃后继（`prev_id == taskID && deleted_at IS NULL`）
+    public func fetchDirectActiveSuccessor(of taskID: Int) throws -> TaskItem? {
+        try fetchAllActiveTasksRaw().first { $0.parent_id == nil && $0.prev_id == taskID }
     }
 
     /// 重排父任务下子果的顺序（更新 `sort_order = 1..N`）

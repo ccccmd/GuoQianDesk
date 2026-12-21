@@ -34,7 +34,7 @@
 | :---: | :---: |
 | ![macOS 灵犀拟签台](docs/screenshots/ai-composer.png) | ![macOS 倒数签与四象限时间盒](docs/screenshots/quadrant-countdown.png) |
 
-| `v2.3.0`「四果百戏 · 专属微工坊」（串签坊 · 对打球场 · 三炉烘焙坊 · 鲜榨破冰台） |
+| `v2.3.1`「四果百戏 · 专属微工坊」（串签坊 · 对打球场 · 三炉烘焙坊 · 鲜榨破冰台） |
 | :---: |
 | ![macOS 四果专属微工坊全景](docs/screenshots/four-fruit-ateliers.png) |
 
@@ -51,7 +51,7 @@
 | :---: | :---: |
 | ![Windows 灵犀拟签台](docs/screenshots/win-ai-composer.png) | ![Windows 倒数签与四象限时间盒](docs/screenshots/win-quadrant-countdown.png) |
 
-| `v2.3.0`「四果百戏 · 专属微工坊」（WPF 串签坊 · 对打球场 · 三炉烘焙坊 · 鲜榨破冰台） |
+| `v2.3.1`「四果百戏 · 专属微工坊」（WPF 串签坊 · 对打球场 · 三炉烘焙坊 · 鲜榨破冰台） |
 | :---: |
 | ![Windows 四果专属微工坊全景](docs/screenshots/win-four-fruit-ateliers.png) |
 
@@ -63,18 +63,18 @@
 
 ```text
 GuoQianDesk/
-├── VERSION                          # 双平台唯一语义化版本真源（当前 2.3.0）
+├── VERSION                          # 双平台唯一语义化版本真源（当前 2.3.1）
 ├── CHANGELOG.md                     # 双平台统一版本演进日志
 ├── Package.swift                    # macOS Swift 6 工程清单
 ├── Sources/
-│   ├── GuoQianDeskCore/             # macOS 领域引擎、四果工坊/延续链状态机、灵犀AI、ICS解析、SQLite v3、Keychain 与同步
+│   ├── GuoQianDeskCore/             # macOS 领域引擎、四果工坊/延续链状态机、灵犀AI、ICS解析、SQLite v4、Keychain 与同步
 │   ├── GuoQianDesk/                 # macOS NSPanel 四阶贴纸、四果专属微工坊、智能退让联动、灵犀拟签台、四象限与拟物控件
-│   └── GuoQianDeskTestRunner/       # macOS 260+ 项自动化断言测试套件（Suites 1–12）
+│   └── GuoQianDeskTestRunner/       # macOS 290+ 项自动化断言测试套件（Suites 1–13）
 ├── windows/
 │   ├── GuoQianDesk.sln              # Windows .NET 8 解决方案
-│   ├── GuoQianDesk.Core/            # C# 同构领域引擎、四果工坊/延续链状态机、灵犀AI、ICS解析、SQLite v3、DPAPI 与增量同步
+│   ├── GuoQianDesk.Core/            # C# 同构领域引擎、四果工坊/延续链状态机、灵犀AI、ICS解析、SQLite v4、DPAPI 与增量同步
 │   ├── GuoQianDesk.Windows/         # WPF PerMonitorV2 多屏适配、四果专属微工坊、灵犀拟签台、四象限、宋式焚香与四阶贴纸
-│   ├── GuoQianDesk.Tests/           # Windows 260+ 项自动化领域、四果工坊、延续链、SQLite v3、ICS 与 DPAPI 测试套件（Suites 1–12）
+│   ├── GuoQianDesk.Tests/           # Windows 290+ 项自动化领域、四果工坊、延续链、SQLite v4、ICS 与 DPAPI 测试套件（Suites 1–13）
 │   └── scripts/build_windows.ps1    # Windows 单文件 .exe 发布、无头四阶几何自检与 8 张 2x Retina 快照脚本
 └── .github/workflows/
     └── ci-and-release.yml           # macOS-15 + Windows-Latest 并行构建测试与统一 Release 发布
@@ -193,7 +193,7 @@ Start-Process dist\win-x64\GuoQianDesk.exe
 仓库以根目录 [`VERSION`](VERSION) 与 [`CHANGELOG.md`](CHANGELOG.md) 作为双端唯一版本真源，推送 `vX.Y.Z` 标签后由 GitHub Actions（[`.github/workflows/ci-and-release.yml`](.github/workflows/ci-and-release.yml)）并行验证并汇总发布 macOS 与 Windows 双端安装包：
 
 ```bash
-bash scripts/release.sh 2.3.0 "四果百戏专属微工坊：串签坊延续链、网球14日落点场、面包三炉七片与柠檬5m破冰台双端发布"
+bash scripts/release.sh 2.3.1 "v2.3.1 独立审计加固：SQLite v4平滑升级、延续链云合并拓扑与四果微工坊精雕双端发布"
 ```
 
 ## License

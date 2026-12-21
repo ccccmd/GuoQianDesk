@@ -32,7 +32,7 @@ namespace GuoQianDesk.Windows
             string appVersion = Assembly.GetExecutingAssembly()
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
                 ?.Split('+')[0]
-                ?? "2.3.0";
+                ?? "2.3.1";
 
             // 1. CI 无头窗口几何与磁吸贴边自检模式
             if (e.Args.Any(a => string.Equals(a, "--verify-window-mechanics", StringComparison.OrdinalIgnoreCase)))

@@ -74,12 +74,27 @@ public enum CloudMergeService {
             }
         }
 
-        let orderedLocal = localTasks.sorted { a, b in
-            let aIsChild = a.parent_id != nil
-            let bIsChild = b.parent_id != nil
-            if aIsChild != bIsChild { return !aIsChild }
-            return a.id < b.id
+        // 顶层任务按 `prev_id` 前驱优先做无环拓扑排序，子任务紧随全部顶层任务之后
+        let topLevelByID = Dictionary(uniqueKeysWithValues: localTasks.filter { $0.parent_id == nil }.map { ($0.id, $0) })
+        var orderedTop: [TaskItem] = []
+        var emittedTop = Set<Int>()
+        var visitingTop = Set<Int>()
+        func emitTopTask(_ t: TaskItem) {
+            if emittedTop.contains(t.id) { return }
+            if visitingTop.contains(t.id) { return } // 防环护栏
+            visitingTop.insert(t.id)
+            if let prev = t.prev_id, let pred = topLevelByID[prev] {
+                emitTopTask(pred)
+            }
+            visitingTop.remove(t.id)
+            emittedTop.insert(t.id)
+            orderedTop.append(t)
         }
+        for topTask in localTasks.filter({ $0.parent_id == nil }).sorted(by: { $0.id < $1.id }) {
+            emitTopTask(topTask)
+        }
+        let childTasks = localTasks.filter { $0.parent_id != nil }.sorted { $0.id < $1.id }
+        let orderedLocal = orderedTop + childTasks
 
         var mutations: [MutationItem] = []
         var verifiedFingerprints: [(fingerprint: String, remoteEntityID: Int?)] = []
@@ -133,6 +148,13 @@ public enum CloudMergeService {
                     payload["parent_id"] = .int(remotePID)
                 }
             }
+            if task.parent_id == nil, let prev = task.prev_id {
+                if let remotePrev = localParentToRemoteID[prev] {
+                    payload["prev_id"] = .int(remotePrev)
+                } else if let prevTemp = localIDToTempID[prev] {
+                    payload["prev_id"] = .string(prevTemp)
+                }
+            }
             if let due = task.due_at {
                 payload["due_at"] = .string(due)
             }
@@ -141,6 +163,9 @@ public enum CloudMergeService {
             }
             if let rem = task.reminder_at {
                 payload["reminder_at"] = .string(rem)
+            }
+            if let remOff = task.remind_offset_min {
+                payload["remind_offset_min"] = .int(remOff)
             }
             if let dur = task.duration_min {
                 payload["duration_min"] = .int(dur)

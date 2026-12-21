@@ -155,6 +155,9 @@ public struct MonthCalendarFolioView: View {
                             .onChange(of: btnGeo.frame(in: .named("StickerCardSpace"))) { _, nf in
                                 dragSession?.registerSpringTrigger(id: "month-to-timeline", frame: nf, action: toTimeline)
                             }
+                            .onDisappear {
+                                dragSession?.unregisterSpringTrigger(id: "month-to-timeline")
+                            }
                     }
                 )
                 .help("切换至十二时辰刻度光轴（拖着任务悬停此处可自动展开）")
@@ -252,6 +255,10 @@ public struct MonthCalendarFolioView: View {
             RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
                 .strokeBorder(palette.line, lineWidth: 1)
         )
+        .onDisappear {
+            dragSession?.unregisterAllDayCells(source: "month")
+            dragSession?.unregisterSpringTrigger(id: "month-to-timeline")
+        }
     }
 }
 
@@ -362,11 +369,23 @@ private struct MonthDayCellView: View {
                         .onAppear {
                             dragSession?.registerDayCell(
                                 ymd: ymd,
+                                source: "month",
                                 frame: cellGeo.frame(in: .named("StickerCardSpace"))
                             )
                         }
                         .onChange(of: cellGeo.frame(in: .named("StickerCardSpace"))) { _, next in
-                            dragSession?.registerDayCell(ymd: ymd, frame: next)
+                            dragSession?.registerDayCell(ymd: ymd, source: "month", frame: next)
+                        }
+                        .onChange(of: ymd) { oldVal, newVal in
+                            dragSession?.unregisterDayCell(ymd: oldVal, source: "month")
+                            dragSession?.registerDayCell(
+                                ymd: newVal,
+                                source: "month",
+                                frame: cellGeo.frame(in: .named("StickerCardSpace"))
+                            )
+                        }
+                        .onDisappear {
+                            dragSession?.unregisterDayCell(ymd: ymd, source: "month")
                         }
                 }
             )

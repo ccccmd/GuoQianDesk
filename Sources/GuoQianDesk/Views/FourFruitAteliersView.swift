@@ -90,9 +90,9 @@ public struct FourFruitAtelierContainerView: View {
                     case .tennis:
                         TennisRallyCourtAtelierView(store: store, palette: palette, onSelectTask: onSelectTask)
                     case .bread:
-                        BreadBakeryTrayAtelierView(store: store, palette: palette)
+                        BreadBakeryTrayAtelierView(store: store, palette: palette, onSelectTask: onSelectTask)
                     case .lemon:
-                        LemonPressIcebreakerAtelierView(store: store, palette: palette)
+                        LemonPressIcebreakerAtelierView(store: store, palette: palette, onSelectTask: onSelectTask)
                     }
                 }
                 .padding(.bottom, 6)
@@ -119,6 +119,7 @@ private struct TanghuluSkewerAtelierView: View {
             ForEach(Array(store.tanghuluChainGroups.enumerated()), id: \.offset) { _, group in
                 ChainSkewerGroupCard(
                     members: group,
+                    store: store,
                     palette: palette,
                     onToggleComplete: { store.toggleComplete($0) },
                     onAppendTail: { tailTitle in
@@ -149,7 +150,9 @@ private struct TanghuluSkewerAtelierView: View {
                         project: project,
                         subtasks: store.subtasksByParent[project.id] ?? [],
                         isPendingSeal: store.pendingSealPromptTaskID == project.realTaskID,
+                        store: store,
                         palette: palette,
+                        onSelectTask: onSelectTask,
                         onToggleComplete: { store.toggleComplete($0) },
                         onAddSubBerry: { berryTitle in
                             _ = store.createTask(draft: TaskDraft(
@@ -229,6 +232,7 @@ private struct TanghuluSkewerAtelierView: View {
                             ForEach(Array(rowItems.enumerated()), id: \.element.id) { colIdx, rec in
                                 HangingTrophySkewerCell(
                                     record: rec,
+                                    rowCount: rowItems.count,
                                     isFirstInRow: colIdx == 0,
                                     isLastInRow: colIdx == rowItems.count - 1,
                                     palette: palette
@@ -251,6 +255,7 @@ private struct TanghuluSkewerAtelierView: View {
 
 private struct HangingTrophySkewerCell: View {
     let record: SealedSkewerRecord
+    let rowCount: Int
     let isFirstInRow: Bool
     let isLastInRow: Bool
     let palette: OrchardPalette
@@ -261,6 +266,8 @@ private struct HangingTrophySkewerCell: View {
     var body: some View {
         let shownBerries = min(4, max(1, record.berryCount))
         let shortMD = record.sealedYMD.count >= 10 ? String(record.sealedYMD.suffix(5)) : record.sealedYMD
+        let isWideRow = rowCount <= 2
+        let cellW: CGFloat = rowCount == 1 ? 196 : (rowCount == 2 ? 156 : 86)
 
         VStack(spacing: 3) {
             // 每格自带一段竹横杆，首尾相连
@@ -311,17 +318,32 @@ private struct HangingTrophySkewerCell: View {
             .rotationEffect(.degrees((isHovered && !reduceMotion) ? -4.5 : 0), anchor: .top)
             .animation(.spring(response: 0.28, dampingFraction: 0.58), value: isHovered)
 
-            Text(record.title)
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(palette.ink)
-                .lineLimit(1)
-                .frame(width: 80)
+            if isWideRow {
+                // 严守 `AGENTS.md`：陈列架仅 1–2 根签时放宽横杆并将「名称 · 日期」排在同一行，不把标题挤成 74pt 截断
+                HStack(spacing: 3.5) {
+                    Text(record.title)
+                        .font(.system(size: 9.8, weight: .medium))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+                    Text("· \(shortMD)")
+                        .font(.system(size: 8.8, weight: .medium, design: .monospaced))
+                        .foregroundStyle(palette.inkFaint)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .frame(width: cellW - 8)
+            } else {
+                Text(record.title)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+                    .frame(width: 80)
 
-            Text("\(shortMD) · \(record.berryCount)颗")
-                .font(.system(size: 8.8, weight: .medium, design: .monospaced))
-                .foregroundStyle(palette.inkFaint)
+                Text("\(shortMD) · \(record.berryCount)颗")
+                    .font(.system(size: 8.8, weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.inkFaint)
+            }
         }
-        .frame(width: 86)
+        .frame(width: cellW)
         .onHover { isHovered = $0 }
         .help("\(record.title)（\(record.sealedYMD) 收签，共 \(record.berryCount) 颗）")
     }
@@ -329,6 +351,7 @@ private struct HangingTrophySkewerCell: View {
 
 private struct ChainSkewerGroupCard: View {
     let members: [TaskItem]
+    @ObservedObject var store: WorkspaceCoordinator
     let palette: OrchardPalette
     let onToggleComplete: (TaskItem) -> Void
     let onAppendTail: (String) -> Void
@@ -375,9 +398,12 @@ private struct ChainSkewerGroupCard: View {
                             }
                             .buttonStyle(.plain)
 
-                            Button {
-                                onSelectMember(item)
-                            } label: {
+                            AtelierInlineEditTitleButton(
+                                task: item,
+                                store: store,
+                                palette: palette,
+                                onLocateInList: onSelectMember
+                            ) {
                                 HStack(spacing: 4) {
                                     Text("\(idx + 1).")
                                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
@@ -389,7 +415,6 @@ private struct ChainSkewerGroupCard: View {
                                         .lineLimit(1)
                                 }
                             }
-                            .buttonStyle(.plain)
 
                             Spacer(minLength: 4)
                         }
@@ -426,7 +451,9 @@ private struct TrueSkewerProjectCard: View {
     let project: TaskItem
     let subtasks: [TaskItem]
     let isPendingSeal: Bool
+    @ObservedObject var store: WorkspaceCoordinator
     let palette: OrchardPalette
+    let onSelectTask: (TaskItem) -> Void
     let onToggleComplete: (TaskItem) -> Void
     let onAddSubBerry: (String) -> Void
     let onReorderSubBerries: ([Int]) -> Void
@@ -458,11 +485,18 @@ private struct TrueSkewerProjectCard: View {
                 }
                 .buttonStyle(.plain)
 
-                Text(project.title)
-                    .font(.system(size: 12.2, weight: isDone ? .regular : .semibold))
-                    .foregroundStyle(isDone ? palette.inkFaint : palette.ink)
-                    .strikethrough(isDone, color: palette.inkFaint)
-                    .lineLimit(1)
+                AtelierInlineEditTitleButton(
+                    task: project,
+                    store: store,
+                    palette: palette,
+                    onLocateInList: onSelectTask
+                ) {
+                    Text(project.title)
+                        .font(.system(size: 12.2, weight: isDone ? .regular : .semibold))
+                        .foregroundStyle(isDone ? palette.inkFaint : palette.ink)
+                        .strikethrough(isDone, color: palette.inkFaint)
+                        .lineLimit(1)
+                }
 
                 if !subtasks.isEmpty {
                     MiniSubtaskSkewerBadge(
@@ -728,6 +762,7 @@ private struct TennisRallyCourtAtelierView: View {
                 ForEach(store.tennisCourtSnapshots) { snap in
                     VolleyTrajectoryCard(
                         snapshot: snap,
+                        store: store,
                         palette: palette,
                         onVolleyReturn: {
                             store.toggleComplete(snap.task)
@@ -744,6 +779,7 @@ private struct TennisRallyCourtAtelierView: View {
 
 private struct VolleyTrajectoryCard: View {
     let snapshot: TennisCourtItemSnapshot
+    @ObservedObject var store: WorkspaceCoordinator
     let palette: OrchardPalette
     let onVolleyReturn: () -> Void
     let onSelectTask: () -> Void
@@ -761,13 +797,17 @@ private struct VolleyTrajectoryCard: View {
                     solo: true,
                     palette: palette
                 )
-                Button(action: onSelectTask) {
+                AtelierInlineEditTitleButton(
+                    task: task,
+                    store: store,
+                    palette: palette,
+                    onLocateInList: { _ in onSelectTask() }
+                ) {
                     Text(task.title)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
                 }
-                .buttonStyle(.plain)
 
                 if let rule = task.recur {
                     Text(rule.summaryLabel)
@@ -906,6 +946,7 @@ private struct VolleyTrajectoryCard: View {
 private struct BreadBakeryTrayAtelierView: View {
     @ObservedObject var store: WorkspaceCoordinator
     let palette: OrchardPalette
+    let onSelectTask: (TaskItem) -> Void
 
     @ViewState private var showRecipeDrawer: Bool = false
 
@@ -1021,8 +1062,10 @@ private struct BreadBakeryTrayAtelierView: View {
                                 ForEach(items) { breadTask in
                                     WarmBreadBakeTile(
                                         task: breadTask,
+                                        store: store,
                                         timeZone: store.activeTimeZone,
                                         palette: palette,
+                                        onLocateInList: { onSelectTask(breadTask) },
                                         onToggleBake: {
                                             store.toggleComplete(breadTask)
                                         },
@@ -1100,13 +1143,16 @@ private struct SevenSliceGoldenLoafGraphic: View {
 
 private struct WarmBreadBakeTile: View {
     let task: TaskItem
+    @ObservedObject var store: WorkspaceCoordinator
     let timeZone: TimeZone
     let palette: OrchardPalette
+    let onLocateInList: () -> Void
     let onToggleBake: () -> Void
     let onErase: () -> Void
 
     @ViewState private var burstAt: Date? = nil
     @ViewState private var isHovered: Bool = false
+    @ViewState private var showEditPopover: Bool = false
 
     private var clockLabel: String {
         guard let iso = task.effectiveISO,
@@ -1120,8 +1166,10 @@ private struct WarmBreadBakeTile: View {
 
     var body: some View {
         let isBaked = (task.status == .done)
+        let isFutureBlocked = task.virtualOccurrence
 
         Button {
+            guard !isFutureBlocked else { return }
             HapticsEngine.stamp()
             if !isBaked {
                 burstAt = Date()
@@ -1137,6 +1185,7 @@ private struct WarmBreadBakeTile: View {
                         solo: true,
                         palette: palette
                     )
+                    .opacity(isFutureBlocked ? 0.48 : 1.0)
                     Spacer(minLength: 2)
                     Text(isBaked ? "已出炉 ✓" : clockLabel)
                         .font(.system(size: 9.2, weight: .bold, design: .monospaced))
@@ -1152,7 +1201,11 @@ private struct WarmBreadBakeTile: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: 4) {
-                    if let s = task.streak, s > 0 {
+                    if isFutureBlocked {
+                        Text("未来排期 · 到日可烤")
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(palette.inkFaint)
+                    } else if let s = task.streak, s > 0 {
                         Text("连烤 \(s) 天")
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(palette.fruitCat(.bread))
@@ -1192,12 +1245,25 @@ private struct WarmBreadBakeTile: View {
             )
         }
         .buttonStyle(.plain)
+        .disabled(isFutureBlocked)
         .onHover { isHovered = $0 }
+        .popover(isPresented: $showEditPopover, arrowEdge: .trailing) {
+            atelierTaskEditPopover(for: task, store: store, palette: palette) {
+                showEditPopover = false
+            }
+        }
         .contextMenu {
-            Button(isBaked ? "撤回此次出炉" : "烤熟出炉") { onToggleBake() }
+            if !isFutureBlocked {
+                Button(isBaked ? "撤回此次出炉" : "烤熟出炉") { onToggleBake() }
+            }
+            if !task.isSyntheticCompletionRow {
+                Button("编辑果签…") { showEditPopover = true }
+            }
+            Button("在日签列表中定位") { onLocateInList() }
             Divider()
             Button("抹去此项口粮", role: .destructive) { onErase() }
         }
+        .help(isFutureBlocked ? "未来循环实例不可提前勾选" : (isBaked ? "点击撤回此次出炉" : "单击烤熟出炉"))
     }
 }
 
@@ -1206,6 +1272,7 @@ private struct WarmBreadBakeTile: View {
 private struct LemonPressIcebreakerAtelierView: View {
     @ObservedObject var store: WorkspaceCoordinator
     let palette: OrchardPalette
+    let onSelectTask: (TaskItem) -> Void
 
     var body: some View {
         let snap = store.lemonAciditySnapshot
@@ -1280,9 +1347,11 @@ private struct LemonPressIcebreakerAtelierView: View {
                     LemonIcebreakerCard(
                         task: sourTask,
                         subtasks: store.subtasksByParent[sourTask.id] ?? [],
+                        store: store,
                         todayYMD: store.todayYMD,
                         timeZone: store.activeTimeZone,
                         palette: palette,
+                        onLocateInList: { onSelectTask(sourTask) },
                         onSliceStarter: { startFocus in
                             _ = store.sliceLemonIcebreaker(sourTask, startFiveMinFocus: startFocus)
                         },
@@ -1305,9 +1374,11 @@ private struct LemonPressIcebreakerAtelierView: View {
 private struct LemonIcebreakerCard: View {
     let task: TaskItem
     let subtasks: [TaskItem]
+    @ObservedObject var store: WorkspaceCoordinator
     let todayYMD: String
     let timeZone: TimeZone
     let palette: OrchardPalette
+    let onLocateInList: () -> Void
     let onSliceStarter: (Bool) -> Void
     let onToggleSubtask: (TaskItem) -> Void
     let onSqueezeComplete: () -> Void
@@ -1325,10 +1396,17 @@ private struct LemonIcebreakerCard: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
                 FruitEmblemCanvas(kind: .lemon, size: 20, mode: .line, solo: true, palette: palette)
-                Text(task.title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(palette.ink)
-                    .lineLimit(1)
+                AtelierInlineEditTitleButton(
+                    task: task,
+                    store: store,
+                    palette: palette,
+                    onLocateInList: { _ in onLocateInList() }
+                ) {
+                    Text(task.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 4)
                 Text(overdueDays > 0 ? "酸 \(overdueDays) 天 · \(acidDeg)°" : "待破冰 · 1°")
                     .font(.system(size: 9.8, weight: .bold, design: .monospaced))
@@ -1426,4 +1504,109 @@ private struct LemonIcebreakerCard: View {
         )
         .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m).strokeBorder(palette.line, lineWidth: 1))
     }
+}
+
+// MARK: - 工坊内联点击标题原位编辑小笺（保持停留在当前微工坊，右键可跳转日签列表定位）
+
+private struct AtelierInlineEditTitleButton<Label: View>: View {
+    let task: TaskItem
+    @ObservedObject var store: WorkspaceCoordinator
+    let palette: OrchardPalette
+    let onLocateInList: (TaskItem) -> Void
+    @ViewBuilder let label: () -> Label
+
+    @ViewState private var showEditPopover: Bool = false
+
+    var body: some View {
+        Button {
+            guard !task.isSyntheticCompletionRow else { return }
+            HapticsEngine.tick()
+            showEditPopover = true
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showEditPopover, arrowEdge: .trailing) {
+            atelierTaskEditPopover(for: task, store: store, palette: palette) {
+                showEditPopover = false
+            }
+        }
+        .contextMenu {
+            if !task.isSyntheticCompletionRow {
+                Button("编辑果签…") { showEditPopover = true }
+            }
+            Button("在日签列表中定位") { onLocateInList(task) }
+        }
+        .help("点击原位编辑果签（右键可在日签列表中定位）")
+    }
+}
+
+@MainActor
+private func atelierTaskEditPopover(
+    for item: TaskItem,
+    store: WorkspaceCoordinator,
+    palette: OrchardPalette,
+    onDismiss: @escaping () -> Void
+) -> some View {
+    TaskEditPopoverView(
+        task: item,
+        lists: store.lists,
+        palette: palette,
+        chainMembers: store.chainMembers(for: item),
+        onAiDecompose: { title, notes in
+            let onlineSess: AuthSession? = (store.storageMode == .online) ? store.authSession : nil
+            let remoteTaskID: Int? = (store.storageMode == .online && item.realTaskID > 0) ? item.realTaskID : nil
+            let res = await store.aiClient.decomposeTaskGoal(
+                taskID: remoteTaskID,
+                title: title,
+                notes: notes,
+                onlineSession: onlineSess,
+                directConfig: store.aiConfig,
+                directApiKey: store.loadSavedAiApiKey()
+            )
+            return res.steps
+        },
+        onCommitDecomposedSteps: { steps in
+            _ = store.commitDecomposedSubtasks(for: item, steps: steps)
+            onDismiss()
+        },
+        onPinAsCountdown: { nextTitle, nextNotes, nextListID in
+            let target = TimeZoneHelper.ymd(of: item.due_at ?? item.plan_at, in: store.activeTimeZone) ?? store.selectedDayYMD
+            let fk = store.lists.first(where: { $0.id == nextListID })?.kind.fruit ?? item.fruitKind ?? .tanghulu
+            _ = store.saveCountdown(
+                title: nextTitle,
+                targetYMD: target,
+                recurrence: .none,
+                fruitKind: fk,
+                isPinned: true,
+                notes: nextNotes
+            )
+            onDismiss()
+        },
+        onAppendChainContinuation: { contTitle in
+            _ = store.appendContinuationTask(after: item, title: contTitle)
+            onDismiss()
+        },
+        onUnlinkChain: {
+            store.unlinkTaskFromChain(item)
+            onDismiss()
+        },
+        onApplyServePreset: { preset in
+            store.applyTennisServePreset(item, preset: preset)
+            onDismiss()
+        },
+        onSave: { nextTitle, nextNotes, nextPrio, nextListID in
+            store.updateTask(item, title: nextTitle, notes: nextNotes, listID: .some(nextListID), priority: nextPrio)
+            onDismiss()
+        },
+        onReschedule: { offset in
+            store.rescheduleTask(item, dayOffsetFromToday: offset)
+            onDismiss()
+        },
+        onErase: {
+            onDismiss()
+            store.deleteTaskWithEraser(item)
+        },
+        onCancel: onDismiss
+    )
 }

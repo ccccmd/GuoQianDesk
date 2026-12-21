@@ -219,9 +219,10 @@ namespace GuoQianDesk.Windows
                 return;
             }
 
-            _activeZipperVisual?.UpdateFocusTick(_store.FocusRemainingSeconds, _store.FocusDurationMinutes, _store.FocusBoundTaskTitle);
-            _activeCurtainVisual?.UpdateFocusTick(_store.FocusRemainingSeconds, _store.FocusDurationMinutes, _store.FocusBoundTaskTitle);
-            _activePillVisual?.UpdateFocusTick(_store.FocusRemainingSeconds, _store.FocusDurationMinutes, _store.FocusBoundTaskTitle);
+            int activeFocusMins = _store.IsFocusLocked ? _store.ActiveFocusSessionMinutes : _store.FocusDurationMinutes;
+            _activeZipperVisual?.UpdateFocusTick(_store.FocusRemainingSeconds, activeFocusMins, _store.FocusBoundTaskTitle);
+            _activeCurtainVisual?.UpdateFocusTick(_store.FocusRemainingSeconds, activeFocusMins, _store.FocusBoundTaskTitle);
+            _activePillVisual?.UpdateFocusTick(_store.FocusRemainingSeconds, activeFocusMins, _store.FocusBoundTaskTitle);
             _trayController?.RefreshTrayState();
         }
 
@@ -1029,7 +1030,7 @@ namespace GuoQianDesk.Windows
             {
                 var pill = VisualSpectaclesBuilder.CreateFocusIncensePill(
                     _store.FocusRemainingSeconds,
-                    _store.FocusDurationMinutes,
+                    _store.IsFocusLocked ? _store.ActiveFocusSessionMinutes : _store.FocusDurationMinutes,
                     _store.FocusBoundTaskTitle,
                     palette,
                     _store.CurrentTheme,
@@ -1265,7 +1266,7 @@ namespace GuoQianDesk.Windows
                 var zipper = TactileControlsBuilder.CreateZipperFocusCapsule(
                     _store.IsFocusLocked,
                     _store.FocusRemainingSeconds,
-                    _store.FocusDurationMinutes,
+                    _store.IsFocusLocked ? _store.ActiveFocusSessionMinutes : _store.FocusDurationMinutes,
                     palette,
                     locked => _store.ToggleFocusZipper(locked),
                     onOpenIncenseCurtain: () => _store.SetIncenseCurtainOpen(true),
@@ -1432,7 +1433,8 @@ namespace GuoQianDesk.Windows
                     activeAtelierFruit,
                     _store,
                     palette,
-                    FocusAndHighlightTask);
+                    FocusAndHighlightTask,
+                    onOpenEditor: OpenTaskEditorDialog);
             }
             else
             {
@@ -1510,7 +1512,7 @@ namespace GuoQianDesk.Windows
             {
                 var curtain = VisualSpectaclesBuilder.CreateIncenseZenCurtain(
                     _store.FocusRemainingSeconds,
-                    _store.FocusDurationMinutes,
+                    _store.IsFocusLocked ? _store.ActiveFocusSessionMinutes : _store.FocusDurationMinutes,
                     _store.FocusBoundTaskTitle,
                     palette,
                     onCollapseCurtain: () => _store.SetIncenseCurtainOpen(false),
@@ -1877,7 +1879,7 @@ namespace GuoQianDesk.Windows
                 };
             }
 
-            var listStack = new StackPanel { Orientation = Orientation.Vertical };
+            var listStack = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 0, 5, 0) };
             foreach (var item in items)
             {
                 var captured = item;

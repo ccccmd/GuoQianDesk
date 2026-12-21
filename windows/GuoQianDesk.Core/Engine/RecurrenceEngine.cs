@@ -81,6 +81,51 @@ namespace GuoQianDesk.Core.Engine
             return dates.Where(d => d >= from && d <= to).Select(TimeZoneHelper.FormatIso).ToList();
         }
 
+        /// <summary>
+        /// 计算给定日期窗口 [fromYmd, toYmd]（且不早于 activeSinceYmd）内按 RecurRule 应触发的全部日历日集合
+        /// （完整支持 anchor、nthWeekday、月末 -1/31 夹逼、法定节假日顺延与 until）。
+        /// </summary>
+        public static HashSet<string> ScheduledDayKeys(
+            RecurRule rule,
+            string seedIso,
+            string fromYmd,
+            string toYmd,
+            string activeSinceYmd,
+            TimeZoneInfo tz)
+        {
+            if (TimeZoneHelper.ParseIso(seedIso, tz) is not DateTimeOffset seedDate ||
+                TimeZoneHelper.DaysFromYmd(fromYmd) is not int fromDay ||
+                TimeZoneHelper.DaysFromYmd(toYmd) is not int toDay ||
+                TimeZoneHelper.DaysFromYmd(activeSinceYmd) is not int sinceDay)
+            {
+                return new HashSet<string>(StringComparer.Ordinal);
+            }
+
+            int effFrom = Math.Max(fromDay, sinceDay);
+            if (effFrom > toDay)
+                return new HashSet<string>(StringComparer.Ordinal);
+
+            if (rule.Mode == RecurMode.Completion)
+            {
+                var set = new HashSet<string>(StringComparer.Ordinal);
+                string seedYmd = TimeZoneHelper.GetWallParts(seedDate, tz).Ymd;
+                if (string.CompareOrdinal(seedYmd, TimeZoneHelper.YmdFromDays(effFrom)) >= 0 &&
+                    string.CompareOrdinal(seedYmd, toYmd) <= 0)
+                {
+                    set.Add(seedYmd);
+                }
+                return set;
+            }
+
+            bool shift = rule.CalendarPolicy == CalendarPolicy.SkipCnHoliday && rule.HolidayShift == HolidayShift.NextWorkday;
+            int after = effFrom - 1 - (shift ? MaxHolidayShift : 0);
+            var dates = Occurrences(rule, seedDate, after, tz, window: (effFrom, toDay), limit: null);
+            var result = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var d in dates)
+                result.Add(TimeZoneHelper.GetWallParts(d, tz).Ymd);
+            return result;
+        }
+
         private static int DayNumber(DateTimeOffset date, TimeZoneInfo tz)
         {
             var w = TimeZoneHelper.GetWallParts(date, tz);

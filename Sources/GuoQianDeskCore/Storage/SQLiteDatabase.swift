@@ -381,5 +381,20 @@ public final class SQLiteDatabase: @unchecked Sendable {
             """)
             try recordVersion(conn, version: 3)
         }
+
+        if ver < 4 {
+            // 幂等补齐 v2.2+ `remind_offset_min`、`duration_min` 与 v2.3+ `prev_id` 延续链字段，确保任意老版本工作区无缝平滑升级
+            if !hasColumn(conn, table: "tasks", column: "remind_offset_min") {
+                try execRaw(conn, sql: "ALTER TABLE tasks ADD COLUMN remind_offset_min INTEGER;")
+            }
+            if !hasColumn(conn, table: "tasks", column: "duration_min") {
+                try execRaw(conn, sql: "ALTER TABLE tasks ADD COLUMN duration_min INTEGER;")
+            }
+            if !hasColumn(conn, table: "tasks", column: "prev_id") {
+                try execRaw(conn, sql: "ALTER TABLE tasks ADD COLUMN prev_id INTEGER;")
+            }
+            try execRaw(conn, sql: "CREATE INDEX IF NOT EXISTS idx_tasks_prev ON tasks(prev_id, deleted_at);")
+            try recordVersion(conn, version: 4)
+        }
     }
 }

@@ -650,7 +650,7 @@ namespace GuoQianDesk.Windows.Views
             }
             else
             {
-                var listCol = new StackPanel { Orientation = Orientation.Vertical };
+                var listCol = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 0, 5, 0) };
                 foreach (var item in items)
                 {
                     subtasksByParent.TryGetValue(item.Id, out var subs);
@@ -793,18 +793,15 @@ namespace GuoQianDesk.Windows.Views
             if (subtasks.Count > 0)
             {
                 int doneSub = subtasks.Count(s => s.Status == TaskStatus.Done);
-                var subTb = new TextBlock
-                {
-                    Text = $"{doneSub}/{subtasks.Count}",
-                    FontFamily = OrchardTheme.MonoFont,
-                    FontSize = 9.0,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = OrchardTheme.Brush(palette.FruitCat(FruitKind.Tanghulu)),
-                    Margin = new Thickness(4, 1, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Top
-                };
-                Grid.SetColumn(subTb, 2);
-                row.Children.Add(subTb);
+                var miniSkewer = FruitVectorRenderer.CreateMiniSubtaskSkewerBadge(
+                    doneSub,
+                    subtasks.Count,
+                    task.FruitKind ?? FruitKind.Tanghulu,
+                    palette);
+                miniSkewer.Margin = new Thickness(4, 1, 0, 0);
+                miniSkewer.VerticalAlignment = VerticalAlignment.Top;
+                Grid.SetColumn(miniSkewer, 2);
+                row.Children.Add(miniSkewer);
             }
             else if (!string.IsNullOrEmpty(hm) && hm != "00:00")
             {

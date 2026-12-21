@@ -1,5 +1,6 @@
 import Foundation
 import GuoQianDeskCore
+import SQLite3
 
 private var passedAssertions = 0
 private var failedAssertions = 0
@@ -1298,7 +1299,8 @@ func runFourFruitAteliersV23Suite() throws {
     expect(sliceSub != nil, "sliceLemonIcebreaker generates 5-minute starter slice subtask")
     expectEqual(sliceSub?.duration_min, 5, "Icebreaker slice duration_min == 5")
     expectEqual(store.isFocusLocked, true, "startFiveMinFocus locks 5-minute Pomodoro")
-    expectEqual(store.focusDurationMinutes, 5, "Pomodoro duration set to 5 minutes")
+    expectEqual(store.activeFocusSessionMinutes, 5, "Active Pomodoro session uses 5-minute icebreaker override")
+    expectEqual(store.focusDurationMinutes, 25, "User default focusDurationMinutes (25m) preserved without overwrite")
     store.toggleFocusZipper(locked: false)
 
     store.toggleComplete(sourTask)
@@ -1327,6 +1329,220 @@ func runFourFruitAteliersV23Suite() throws {
     expectEqual(store.endowTaskIntoFruitPocket(recurGuardTask, targetFruit: .bread), false, "Recurring tasks reject drag-to-pocket endowment to protect anchor")
 }
 
+// MARK: - Suite 13: v2.3.1 独立审计 20 项回归加固（Schema v4 旧库迁移、全字段撤销、Outbox prev_id 剥离、柠檬过滤、原子赋性撤销与连胜衰减）
+
+@MainActor
+func runAuditHardeningV231Suite() throws {
+    print("==> [13/13] Running v2.3.1 Independent Audit Hardening (Schema v4 Migration, Full-Snapshot Undo, Outbox prev_id Rescue & Atelier Guards) Suite...")
+    let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent("gq_v231_audit_\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    // 1. P0-1: 模拟旧版（无 prev_id / 无 remind_offset_min，user_version = 3）数据库升级至 Schema v4 零崩溃、零丢数
+    let legacyPath = tempRoot.appendingPathComponent("legacy_v22.sqlite").path
+    do {
+        var rawConn: OpaquePointer?
+        expectEqual(sqlite3_open(legacyPath, &rawConn), SQLITE_OK, "Open raw legacy SQLite file")
+        if let c = rawConn {
+            let legacyDDL = """
+            CREATE TABLE lists (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'custom',
+                color TEXT NOT NULL DEFAULT '#86632F',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE tags (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                color TEXT NOT NULL DEFAULT '#86632F',
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                client_temp_id TEXT,
+                list_id INTEGER,
+                parent_id INTEGER,
+                title TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                priority INTEGER NOT NULL DEFAULT 0,
+                due_at TEXT,
+                plan_at TEXT,
+                reminder_at TEXT,
+                duration_min INTEGER,
+                bucket TEXT NOT NULL DEFAULT 'active',
+                recur_json TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                completed_at TEXT,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                streak INTEGER NOT NULL DEFAULT 0,
+                deleted_at TEXT,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO tasks (title, status, bucket, updated_at) VALUES ('老版本遗留果签', 'pending', 'active', '2026-12-01T00:00:00.000Z');
+            PRAGMA user_version = 3;
+            """
+            expectEqual(sqlite3_exec(c, legacyDDL, nil, nil, nil), SQLITE_OK, "Seed legacy v3 schema without prev_id or remind_offset_min")
+            sqlite3_close(c)
+        }
+    }
+
+    let migratedDB = try SQLiteDatabase(path: legacyPath)
+    let migratedRepo = try LocalTaskRepository(db: migratedDB, seedStarterDataIfEmpty: false)
+    let tz = TimeZone.current
+    let todayYMD = TimeZoneHelper.todayKey(in: tz)
+    let migratedToday = try migratedRepo.fetchTasksForDay(todayYMD, todayYMD: todayYMD, in: tz)
+    expect(migratedToday.contains(where: { $0.title == "老版本遗留果签" }), "Legacy DB upgraded smoothly to Schema v4 with existing task preserved")
+    let postMigHead = try migratedRepo.createTask(draft: TaskDraft(title: "升级后首环", remind_offset_min: 15), in: tz)
+    let postMigTail = try migratedRepo.createTask(draft: TaskDraft(title: "升级后次环", prev_id: postMigHead.id), in: tz)
+    expectEqual(postMigTail.prev_id, postMigHead.id, "Upgraded legacy DB supports prev_id continuation chain writes")
+
+    // 2. P0-5: retryPermanentErrorsInInbox 同时剥离载荷与本地临时行的 prev_id
+    let rescueDB = try SQLiteDatabase(path: ":memory:")
+    let rescueRepo = try LocalTaskRepository(db: rescueDB, seedStarterDataIfEmpty: false)
+    let rescueListID = try rescueRepo.fetchLists(todayYMD: todayYMD, in: tz).first!.id
+    let rescuePrev = try rescueRepo.createTask(draft: TaskDraft(title: "远端已删前驱", list_id: rescueListID), in: tz)
+    let tmpChainKey = "tmp_chain_perm_err"
+    let localTempChainTask = try rescueRepo.createTask(
+        draft: TaskDraft(title: "跨清单失败延续链环", list_id: rescueListID, prev_id: rescuePrev.id),
+        in: tz,
+        useNegativeTempID: true,
+        clientTempID: tmpChainKey
+    )
+    expectEqual(localTempChainTask.prev_id, rescuePrev.id, "Offline task starts with local prev_id")
+    try rescueRepo.enqueueMutation(MutationItem(
+        mutation_id: "m_perm_prev",
+        op: .taskCreate,
+        temp_id: tmpChainKey,
+        payload: [
+            "title": .string("跨清单失败延续链环"),
+            "list_id": .int(rescueListID),
+            "prev_id": .int(rescuePrev.id)
+        ]
+    ))
+    try rescueRepo.completeOutboxPush(
+        succeededMutationIDs: [],
+        idMap: [:],
+        failuresByMutationID: ["m_perm_prev": (status: 400, message: "Invalid cross-list prev_id")]
+    )
+    expectEqual(try rescueRepo.loadPermanentErrorOutbox().count, 1, "400 marks outbox item as permanent error")
+    try rescueRepo.retryPermanentErrorsInInbox()
+    let rescuedOutbox = try rescueRepo.loadOutbox(includePermanentErrors: true)
+    expectEqual(rescuedOutbox.count, 1, "Rescued item returned to active outbox")
+    expect(rescuedOutbox[0].item.payload?["list_id"] == nil, "retryPermanentErrorsInInbox stripped list_id")
+    expect(rescuedOutbox[0].item.payload?["prev_id"] == nil, "retryPermanentErrorsInInbox stripped prev_id to break permanent error loop")
+    let rescuedLocalRow = try rescueRepo.fetchTask(byID: localTempChainTask.id)
+    expect(rescuedLocalRow?.list_id == nil && rescuedLocalRow?.prev_id == nil, "Local offline task row also cleared list_id and prev_id")
+
+    // 3. P0-2, P1-1, P1-2, P1-6, P1-9, P1-11: WorkspaceCoordinator 状态机回归
+    let suiteDefaults = UserDefaults(suiteName: "com.ccccmd.guoqiandesk.tests.v231.\(UUID().uuidString)")!
+    let store = WorkspaceCoordinator(appSupportRoot: tempRoot.appendingPathComponent("ws"), defaults: suiteDefaults, appVersion: "2.3.1")
+    let storeTZ = store.activeTimeZone
+    let sToday = store.todayYMD
+    let (ty, tm, td) = TimeZoneHelper.parseYMD(sToday)!
+    let hawID = store.lists.first(where: { $0.kind == .tanghulu })!.id
+    let tennisID = store.lists.first(where: { $0.kind == .tennis })!.id
+    let lemonID = store.lists.first(where: { $0.kind == .lemon })!.id
+
+    let chA = store.createTask(draft: TaskDraft(
+        title: "链首实验",
+        list_id: hawID,
+        plan_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 10, minute: 0, in: storeTZ))
+    ))!
+    let chB = store.appendContinuationTask(after: chA, title: "链尾绘图")!
+    expectEqual(chB.prev_id, chA.realTaskID, "chB linked after chA")
+
+    store.resizeTaskDuration(chB, minutes: 60)
+    store.performUndo(store.undoStack.first!)
+    let chBAfterDurUndo = store.chainMembers(for: chA).last!
+    expectEqual(chBAfterDurUndo.prev_id, chA.realTaskID, "Undo resizeTaskDuration preserves prev_id continuation link")
+
+    _ = store.moveTaskToQuadrant(chBAfterDurUndo, quadrant: .urgentImportant)
+    store.performUndo(store.undoStack.first!)
+    let chBAfterQuadUndo = store.chainMembers(for: chA).last!
+    expectEqual(chBAfterQuadUndo.prev_id, chA.realTaskID, "Undo moveTaskToQuadrant preserves prev_id continuation link")
+
+    let origRecDue = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 9, minute: 0, in: storeTZ))
+    let recQuadTask = store.createTask(draft: TaskDraft(
+        title: "每日固定晨读",
+        list_id: tennisID,
+        due_at: origRecDue,
+        priority: 0,
+        recur: RecurRule(freq: .daily, interval: 1)
+    ))!
+    _ = store.moveTaskToQuadrant(recQuadTask, quadrant: .notUrgentImportant)
+    let movedRec = store.todayTasks.first(where: { $0.realTaskID == recQuadTask.realTaskID })!
+    expectEqual(movedRec.due_at, origRecDue, "moveTaskToQuadrant protects recurring task due_at anchor from shifting to tomorrow")
+    expectEqual(movedRec.priority, 1, "moveTaskToQuadrant still updates recurring task priority")
+    store.performUndo(store.undoStack.first!)
+    let undoneRec = store.todayTasks.first(where: { $0.realTaskID == recQuadTask.realTaskID })!
+    expect(undoneRec.recur != nil, "Undo moveTaskToQuadrant preserves recurring rule")
+
+    // 软删链首直接撤销自动重连后继；拖链首入 [柠檬] 果袋单票原子撤销（还原清单 + 重连后继 + 清理 5m 破冰子任务）
+    let latestChA = store.chainMembers(for: chA).first!
+    store.deleteTaskWithEraser(latestChA)
+    store.performUndo(store.undoStack.first!)
+    expectEqual(store.chainMembers(for: chA).map(\.realTaskID), [chA.realTaskID, chB.realTaskID], "Immediate undo of soft-deleted predecessor re-attaches detached successor")
+
+    let undoCountBeforeLemon = store.undoStack.count
+    let freshChA = store.chainMembers(for: chA).first!
+    expectEqual(store.endowTaskIntoFruitPocket(freshChA, targetFruit: .lemon), true, "Endow chA into Lemon pocket")
+    expectEqual(store.undoStack.count, undoCountBeforeLemon + 1, "Dropping into Lemon pocket pushes exactly 1 atomic Undo ticket")
+    let autoSlices = store.subtasksByParent[chA.realTaskID] ?? []
+    expectEqual(autoSlices.count, 1, "Lemon pocket endowment auto-created 1 5m icebreaker subtask")
+    expectEqual(autoSlices.first?.list_id, lemonID, "Auto-created 5m slice subtask inherits Lemon list_id")
+
+    store.performUndo(store.undoStack.first!)
+    expectEqual((store.subtasksByParent[chA.realTaskID] ?? []).count, 0, "Single atomic Undo removes auto-created 5m slice subtask without orphan")
+    let restoredChain = store.chainMembers(for: chA)
+    expectEqual(restoredChain.first?.list_id, hawID, "Atomic Undo restores chA back to Tanghulu list")
+    expectEqual(restoredChain.map(\.realTaskID), [chA.realTaskID, chB.realTaskID], "Atomic Undo re-attaches detached chain successor chB")
+
+    // 柠檬破冰台排除改期至未来的任务与 someday 搁置任务
+    let lemonToday = store.createTask(draft: TaskDraft(
+        title: "今日待榨柠檬签",
+        list_id: lemonID,
+        due_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 11, minute: 0, in: storeTZ))
+    ))!
+    expect(store.lemonAciditySnapshot.sortedSourTasks.contains(where: { $0.realTaskID == lemonToday.realTaskID }), "Today's Lemon task appears in icebreaker")
+    store.rescheduleTask(lemonToday, dayOffsetFromToday: 1)
+    expect(!store.lemonAciditySnapshot.sortedSourTasks.contains(where: { $0.realTaskID == lemonToday.realTaskID }), "Deferring Lemon task to tomorrow immediately removes it from icebreaker")
+
+    let threeDaysAgo = TimeZoneHelper.shiftYMD(sToday, days: -3)
+    let (oy3, om3, od3) = TimeZoneHelper.parseYMD(threeDaysAgo)!
+    let lemonOverdue = store.createTask(draft: TaskDraft(
+        title: "搁置暂缓陈酸签",
+        list_id: lemonID,
+        due_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: oy3, month: om3, day: od3, hour: 10, minute: 0, in: storeTZ))
+    ))!
+    expect(store.lemonAciditySnapshot.sortedSourTasks.contains(where: { $0.realTaskID == lemonOverdue.realTaskID }), "Overdue task starts in icebreaker")
+    store.applyTriageDecision(lemonOverdue, decision: .moveToSomeday)
+    expect(!store.lemonAciditySnapshot.sortedSourTasks.contains(where: { $0.realTaskID == lemonOverdue.realTaskID }), "Moving overdue task to someday removes it from LemonAciditySnapshot")
+
+    // applyTennisServePreset 拦截子任务，且周末创建的工作日发球自动对齐至下周一并联动平移提醒
+    let subGuardParent = store.createTask(draft: TaskDraft(title: "网球父项", list_id: tennisID))!
+    let subGuardChild = store.createTask(draft: TaskDraft(title: "网球子果", list_id: tennisID, parent_id: subGuardParent.realTaskID))!
+    store.applyTennisServePreset(subGuardChild, preset: .daily)
+    let fetchedChild = store.subtasksByParent[subGuardParent.realTaskID]?.first(where: { $0.realTaskID == subGuardChild.realTaskID })
+    expect(fetchedChild?.recur == nil, "applyTennisServePreset rejects subtasks to uphold top-level recurrence invariant")
+
+    let satDue = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: 2026, month: 12, day: 26, hour: 9, minute: 0, in: storeTZ))
+    let satRem = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: 2026, month: 12, day: 26, hour: 8, minute: 45, in: storeTZ))
+    let satServeTask = store.createTask(draft: TaskDraft(
+        title: "周末建立的工作日晨练",
+        list_id: tennisID,
+        due_at: satDue,
+        reminder_at: satRem,
+        remind_offset_min: 15
+    ))!
+    store.applyTennisServePreset(satServeTask, preset: .weekdayMonFri)
+    let alignedSnap = store.tennisCourtSnapshots.first(where: { $0.task.realTaskID == satServeTask.realTaskID })
+    expectEqual(TimeZoneHelper.ymd(of: alignedSnap?.task.due_at, in: storeTZ), "2026-12-28", "Saturday .weekdayMonFri serve seed aligned to Monday 2026-12-28")
+    expectEqual(TimeZoneHelper.ymd(of: alignedSnap?.task.reminder_at, in: storeTZ), "2026-12-28", "Reminder date shifted alongside aligned Monday seed")
+    expectEqual(TimeZoneHelper.hm(of: alignedSnap?.task.reminder_at, in: storeTZ), "08:45", "Reminder clock 08:45 preserved after seed alignment")
+}
+
 // MARK: - Entry (驱动主线程 RunLoop，确保 `@MainActor` 状态机测试不死锁)
 
 nonisolated(unsafe) var isFinished = false
@@ -1344,6 +1560,7 @@ Task { @MainActor in
         try runAuditHardeningV221Suite()
         try runUiVisualMotionV222Suite()
         try runFourFruitAteliersV23Suite()
+        try runAuditHardeningV231Suite()
 
         if CommandLine.arguments.contains("--e2e"),
            let e2eURL = ProcessInfo.processInfo.environment["GUOQIAN_E2E_URL"],

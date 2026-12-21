@@ -305,6 +305,25 @@ public final class GuoQianAPIClient: Sendable {
         return env.task
     }
 
+    public func reorderTasks(session: AuthSession, ids: [Int]) async throws {
+        struct ReorderBody: Encodable {
+            let ids: [Int]
+        }
+        struct ReorderEnvelope: Decodable {
+            let updated: Int?
+        }
+        let positiveIDs = ids.filter { $0 > 0 }
+        guard !positiveIDs.isEmpty else { return }
+        let _: ReorderEnvelope = try await request(
+            origin: session.origin,
+            path: "/tasks/reorder",
+            method: "PATCH",
+            encodableBody: ReorderBody(ids: positiveIDs),
+            token: session.token,
+            userID: session.user.id
+        )
+    }
+
     public func createList(session: AuthSession, name: String, color: String) async throws -> TaskList {
         let env: ListCreatedEnvelope = try await request(
             origin: session.origin,

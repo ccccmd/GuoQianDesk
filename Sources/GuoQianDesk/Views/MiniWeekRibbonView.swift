@@ -147,11 +147,23 @@ public struct MiniWeekRibbonView: View {
                                     .onAppear {
                                         dragSession?.registerDayCell(
                                             ymd: ymd,
+                                            source: "week",
                                             frame: cellGeo.frame(in: .named("StickerCardSpace"))
                                         )
                                     }
                                     .onChange(of: cellGeo.frame(in: .named("StickerCardSpace"))) { _, next in
-                                        dragSession?.registerDayCell(ymd: ymd, frame: next)
+                                        dragSession?.registerDayCell(ymd: ymd, source: "week", frame: next)
+                                    }
+                                    .onChange(of: ymd) { oldVal, newVal in
+                                        dragSession?.unregisterDayCell(ymd: oldVal, source: "week")
+                                        dragSession?.registerDayCell(
+                                            ymd: newVal,
+                                            source: "week",
+                                            frame: cellGeo.frame(in: .named("StickerCardSpace"))
+                                        )
+                                    }
+                                    .onDisappear {
+                                        dragSession?.unregisterDayCell(ymd: ymd, source: "week")
                                     }
                             }
                         )
@@ -190,6 +202,9 @@ public struct MiniWeekRibbonView: View {
                                     .onChange(of: btnGeo.frame(in: .named("StickerCardSpace"))) { _, nf in
                                         dragSession?.registerSpringTrigger(id: "week-to-timeline", frame: nf, action: toTimeline)
                                     }
+                                    .onDisappear {
+                                        dragSession?.unregisterSpringTrigger(id: "week-to-timeline")
+                                    }
                             }
                         )
                         .help("切换至 08:00–22:00 十二时辰刻度光轴（拖着任务悬停此处可自动展开）")
@@ -222,6 +237,9 @@ public struct MiniWeekRibbonView: View {
                                 }
                                 .onChange(of: btnGeo.frame(in: .named("StickerCardSpace"))) { _, nf in
                                     dragSession?.registerSpringTrigger(id: "week-expand-month", frame: nf, action: onExpandMonth)
+                                }
+                                .onDisappear {
+                                    dragSession?.unregisterSpringTrigger(id: "week-expand-month")
                                 }
                         }
                     )
@@ -262,5 +280,10 @@ public struct MiniWeekRibbonView: View {
             RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
                 .strokeBorder(palette.line, lineWidth: 1)
         )
+        .onDisappear {
+            dragSession?.unregisterAllDayCells(source: "week")
+            dragSession?.unregisterSpringTrigger(id: "week-to-timeline")
+            dragSession?.unregisterSpringTrigger(id: "week-expand-month")
+        }
     }
 }

@@ -32,7 +32,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
         // 挂载标准隐藏式主菜单，确保 `.accessory` 模式下全局输入框 `⌘C / ⌘V / ⌘X / ⌘A / ⌘Z` 沿 Responder Chain 正常派发
         installStandardMainMenu()
 
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.3.0"
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.3.1"
         let args = CommandLine.arguments
 
         // 支持构建验收自动化快照模式：`--render-preview <compact.png> <expanded.png> [dark.png]`
@@ -266,6 +266,10 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
         }
         if menuBarController?.isPopoverShown == true {
             menuBarController.closePopover()
+            return
+        }
+        if store.activeSealCeremonyTitle != nil {
+            store.dismissSealCeremony()
             return
         }
         if store.isCommandPaletteOpen {

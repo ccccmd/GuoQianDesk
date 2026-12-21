@@ -25,7 +25,7 @@ public final class StickerDragSession: ObservableObject {
     @Published public var hoveredQuadrant: EisenhowerQuadrant?
     @Published public var hoveredBasketFruit: FruitKind?
 
-    private var dayCellFrames: [String: CGRect] = [:]
+    private var dayCellFrames: [String: (source: String, frame: CGRect)] = [:]
     private var quadrantFrames: [EisenhowerQuadrant: CGRect] = [:]
     private var basketPocketFrames: [FruitKind: CGRect] = [:]
     private var springTriggers: [String: (frame: CGRect, action: () -> Void)] = [:]
@@ -45,13 +45,23 @@ public final class StickerDragSession: ObservableObject {
         draggingTask != nil
     }
 
-    public func registerDayCell(ymd: String, frame: CGRect) {
+    public func registerDayCell(ymd: String, source: String = "cal", frame: CGRect) {
         guard frame.width > 4 && frame.height > 4 else { return }
-        dayCellFrames[ymd] = frame
+        dayCellFrames[ymd] = (source, frame)
     }
 
-    public func unregisterDayCell(ymd: String) {
-        dayCellFrames.removeValue(forKey: ymd)
+    public func unregisterDayCell(ymd: String, source: String? = nil) {
+        if let src = source {
+            if dayCellFrames[ymd]?.source == src {
+                dayCellFrames.removeValue(forKey: ymd)
+            }
+        } else {
+            dayCellFrames.removeValue(forKey: ymd)
+        }
+    }
+
+    public func unregisterAllDayCells(source: String) {
+        dayCellFrames = dayCellFrames.filter { $0.value.source != source }
     }
 
     public func registerQuadrant(_ quadrant: EisenhowerQuadrant, frame: CGRect) {
@@ -190,8 +200,8 @@ public final class StickerDragSession: ObservableObject {
 
         // 2. 命中周历 / 月历日期格
         var matchedYMD: String?
-        for (ymd, rect) in dayCellFrames {
-            if rect.contains(locationInCard) {
+        for (ymd, entry) in dayCellFrames {
+            if entry.frame.contains(locationInCard) {
                 matchedYMD = ymd
                 break
             }
@@ -573,11 +583,21 @@ public struct DaylightTimelineView: View {
             inputBlocks,
             maxLanes: expandAllLanes ? 4 : 2
         )
-        let conflictCount = entries.enumerated().filter { idx, entry in
-            guard idx < layout.placements.count && layout.placements[idx].hasConflict else { return false }
+        // 仅在未完成待办与外部有效 ICS 日程之间判定真实撞期（已完成任务不触发虚假红色「撞期」警报）
+        let activeEntries = entries.filter { entry in
             if case .task(let t) = entry.payload, t.status == .done { return false }
             return true
-        }.count
+        }
+        let activeLayout = IcsAndTimelineLayoutEngine.layoutColumnBlocks(
+            activeEntries.map { IcsAndTimelineLayoutEngine.TimelineInputBlock(startMinute: $0.startMin, endMinute: $0.endMin) },
+            maxLanes: expandAllLanes ? 4 : 2
+        )
+        let activeConflictIDs: Set<String> = Set(
+            activeEntries.enumerated().compactMap { idx, entry in
+                (idx < activeLayout.placements.count && activeLayout.placements[idx].hasConflict) ? entry.id : nil
+            }
+        )
+        let conflictCount = activeConflictIDs.count
         let totalCanvasHeight = CGFloat(endHour - startHour) * hourHeight
 
         VStack(alignment: .leading, spacing: 5) {
@@ -671,6 +691,9 @@ public struct DaylightTimelineView: View {
                             }
                             .onChange(of: btnGeo.frame(in: .named("StickerCardSpace"))) { _, nf in
                                 dragSession.registerSpringTrigger(id: "timeline-to-calendar", frame: nf, action: onSwitchToCalendar)
+                            }
+                            .onDisappear {
+                                dragSession.unregisterSpringTrigger(id: "timeline-to-calendar")
                             }
                     }
                 )
@@ -792,7 +815,7 @@ public struct DaylightTimelineView: View {
 
                                         timeBlockView(
                                             entry: entry,
-                                            placement: placement,
+                                            hasActiveConflict: activeConflictIDs.contains(entry.id),
                                             width: blockW,
                                             height: blockH
                                         )
@@ -907,7 +930,7 @@ public struct DaylightTimelineView: View {
     @ViewBuilder
     private func timeBlockView(
         entry: RawTimeEntry,
-        placement: IcsAndTimelineLayoutEngine.TimelineBlockPlacement,
+        hasActiveConflict: Bool,
         width: CGFloat,
         height: CGFloat
     ) -> some View {
@@ -951,7 +974,7 @@ public struct DaylightTimelineView: View {
 
                             Spacer(minLength: 2)
 
-                            if placement.hasConflict && !isDone {
+                            if hasActiveConflict && !isDone {
                                 Text("撞期")
                                     .font(.system(size: 8, weight: .bold))
                                     .foregroundStyle(palette.onBrand)
@@ -980,8 +1003,8 @@ public struct DaylightTimelineView: View {
                     .overlay(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .strokeBorder(
-                                placement.hasConflict && !isDone ? palette.brand : accent.opacity(isDone ? 0.32 : 0.62),
-                                lineWidth: placement.hasConflict && !isDone ? 1.2 : 0.9
+                                hasActiveConflict && !isDone ? palette.brand : accent.opacity(isDone ? 0.32 : 0.62),
+                                lineWidth: hasActiveConflict && !isDone ? 1.2 : 0.9
                             )
                     )
                 }
@@ -1039,7 +1062,7 @@ public struct DaylightTimelineView: View {
 
                         Spacer(minLength: 2)
 
-                        if placement.hasConflict {
+                        if hasActiveConflict {
                             Text("撞期")
                                 .font(.system(size: 8, weight: .bold))
                                 .foregroundStyle(palette.brand)

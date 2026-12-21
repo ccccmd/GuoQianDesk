@@ -23,6 +23,12 @@ public struct EisenhowerMatrixView: View {
     public let onRescheduleTask: (TaskItem, Int) -> Void
     public let onSaveEditTask: (TaskItem, String, String, Int, Int?) -> Void
     public let onEraseDeleteTask: (TaskItem) -> Void
+    public var chainMembersProvider: ((TaskItem) -> [TaskItem])?
+    public var onAiDecompose: ((TaskItem, String, String) async -> [DecomposeStepItem])?
+    public var onCommitDecomposedSteps: ((TaskItem, [DecomposeStepItem]) -> Void)?
+    public var onAppendChainContinuation: ((TaskItem, String) -> Void)?
+    public var onUnlinkChain: ((TaskItem) -> Void)?
+    public var onApplyServePreset: ((TaskItem, TennisServePreset) -> Void)?
 
     private let columns = [
         GridItem(.flexible(), spacing: 7),
@@ -45,7 +51,13 @@ public struct EisenhowerMatrixView: View {
         onFocusTask: @escaping (TaskItem) -> Void,
         onRescheduleTask: @escaping (TaskItem, Int) -> Void,
         onSaveEditTask: @escaping (TaskItem, String, String, Int, Int?) -> Void,
-        onEraseDeleteTask: @escaping (TaskItem) -> Void
+        onEraseDeleteTask: @escaping (TaskItem) -> Void,
+        chainMembersProvider: ((TaskItem) -> [TaskItem])? = nil,
+        onAiDecompose: ((TaskItem, String, String) async -> [DecomposeStepItem])? = nil,
+        onCommitDecomposedSteps: ((TaskItem, [DecomposeStepItem]) -> Void)? = nil,
+        onAppendChainContinuation: ((TaskItem, String) -> Void)? = nil,
+        onUnlinkChain: ((TaskItem) -> Void)? = nil,
+        onApplyServePreset: ((TaskItem, TennisServePreset) -> Void)? = nil
     ) {
         self.tasks = tasks
         self.subtasksByParent = subtasksByParent
@@ -63,6 +75,12 @@ public struct EisenhowerMatrixView: View {
         self.onRescheduleTask = onRescheduleTask
         self.onSaveEditTask = onSaveEditTask
         self.onEraseDeleteTask = onEraseDeleteTask
+        self.chainMembersProvider = chainMembersProvider
+        self.onAiDecompose = onAiDecompose
+        self.onCommitDecomposedSteps = onCommitDecomposedSteps
+        self.onAppendChainContinuation = onAppendChainContinuation
+        self.onUnlinkChain = onUnlinkChain
+        self.onApplyServePreset = onApplyServePreset
     }
 
     private var groupedByQuadrant: [EisenhowerQuadrant: [TaskItem]] {
@@ -117,7 +135,13 @@ public struct EisenhowerMatrixView: View {
             onFocusTask: onFocusTask,
             onRescheduleTask: onRescheduleTask,
             onSaveEditTask: onSaveEditTask,
-            onEraseDeleteTask: onEraseDeleteTask
+            onEraseDeleteTask: onEraseDeleteTask,
+            chainMembersProvider: chainMembersProvider,
+            onAiDecompose: onAiDecompose,
+            onCommitDecomposedSteps: onCommitDecomposedSteps,
+            onAppendChainContinuation: onAppendChainContinuation,
+            onUnlinkChain: onUnlinkChain,
+            onApplyServePreset: onApplyServePreset
         )
     }
 }
@@ -140,6 +164,12 @@ private struct QuadrantCellCard: View {
     let onRescheduleTask: (TaskItem, Int) -> Void
     let onSaveEditTask: (TaskItem, String, String, Int, Int?) -> Void
     let onEraseDeleteTask: (TaskItem) -> Void
+    let chainMembersProvider: ((TaskItem) -> [TaskItem])?
+    let onAiDecompose: ((TaskItem, String, String) async -> [DecomposeStepItem])?
+    let onCommitDecomposedSteps: ((TaskItem, [DecomposeStepItem]) -> Void)?
+    let onAppendChainContinuation: ((TaskItem, String) -> Void)?
+    let onUnlinkChain: ((TaskItem) -> Void)?
+    let onApplyServePreset: ((TaskItem, TennisServePreset) -> Void)?
 
     private var pendingCount: Int {
         items.filter { $0.status == .pending }.count
@@ -209,7 +239,7 @@ private struct QuadrantCellCard: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
+                ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 3.5) {
                         ForEach(items) { item in
                             QuadrantCompactTaskRow(
@@ -229,7 +259,13 @@ private struct QuadrantCellCard: View {
                                 onFocusTask: onFocusTask,
                                 onRescheduleTask: onRescheduleTask,
                                 onSaveEditTask: onSaveEditTask,
-                                onEraseDeleteTask: onEraseDeleteTask
+                                onEraseDeleteTask: onEraseDeleteTask,
+                                chainMembersProvider: chainMembersProvider,
+                                onAiDecompose: onAiDecompose,
+                                onCommitDecomposedSteps: onCommitDecomposedSteps,
+                                onAppendChainContinuation: onAppendChainContinuation,
+                                onUnlinkChain: onUnlinkChain,
+                                onApplyServePreset: onApplyServePreset
                             )
                         }
                     }
@@ -291,6 +327,12 @@ private struct QuadrantCompactTaskRow: View {
     let onRescheduleTask: (TaskItem, Int) -> Void
     let onSaveEditTask: (TaskItem, String, String, Int, Int?) -> Void
     let onEraseDeleteTask: (TaskItem) -> Void
+    let chainMembersProvider: ((TaskItem) -> [TaskItem])?
+    let onAiDecompose: ((TaskItem, String, String) async -> [DecomposeStepItem])?
+    let onCommitDecomposedSteps: ((TaskItem, [DecomposeStepItem]) -> Void)?
+    let onAppendChainContinuation: ((TaskItem, String) -> Void)?
+    let onUnlinkChain: ((TaskItem) -> Void)?
+    let onApplyServePreset: ((TaskItem, TennisServePreset) -> Void)?
 
     @ViewState private var isHovered: Bool = false
     @ViewState private var showEditPopover: Bool = false
@@ -373,10 +415,13 @@ private struct QuadrantCompactTaskRow: View {
 
             if !subtasks.isEmpty {
                 let doneSub = subtasks.filter { $0.status == .done }.count
-                Text("\(doneSub)/\(subtasks.count)")
-                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(palette.fruitCat(.tanghulu))
-                    .padding(.top, 1)
+                MiniSubtaskSkewerBadge(
+                    done: doneSub,
+                    total: subtasks.count,
+                    fruit: task.fruitKind ?? .tanghulu,
+                    palette: palette
+                )
+                .padding(.top, 1)
             } else if showHM, let clock = hm {
                 Text(clock)
                     .font(.system(size: 9, weight: .medium, design: .monospaced))
@@ -387,7 +432,7 @@ private struct QuadrantCompactTaskRow: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 4.5)
         .gesture(
-            (!isDone && !task.isSyntheticCompletionRow && !task.virtualOccurrence)
+            (!isDone && !task.isSyntheticCompletionRow && !task.virtualOccurrence && task.recur == nil)
                 ? DragGesture(minimumDistance: 5, coordinateSpace: .named("StickerCardSpace"))
                     .onChanged { val in
                         dragSession.beginOrUpdateDrag(task: task, locationInCard: val.location)
@@ -413,9 +458,39 @@ private struct QuadrantCompactTaskRow: View {
                 task: task,
                 lists: lists,
                 palette: palette,
+                chainMembers: chainMembersProvider?(task) ?? [],
+                onAiDecompose: onAiDecompose.map { action in
+                    { nextTitle, nextNotes in
+                        await action(task, nextTitle, nextNotes)
+                    }
+                },
+                onCommitDecomposedSteps: onCommitDecomposedSteps.map { action in
+                    { steps in
+                        action(task, steps)
+                        showEditPopover = false
+                    }
+                },
                 onPinAsCountdown: { nextTitle, nextNotes, nextListID in
                     onPinAsCountdown(task, nextTitle, nextNotes, nextListID)
                     showEditPopover = false
+                },
+                onAppendChainContinuation: onAppendChainContinuation.map { action in
+                    { contTitle in
+                        action(task, contTitle)
+                        showEditPopover = false
+                    }
+                },
+                onUnlinkChain: onUnlinkChain.map { action in
+                    {
+                        action(task)
+                        showEditPopover = false
+                    }
+                },
+                onApplyServePreset: onApplyServePreset.map { action in
+                    { preset in
+                        action(task, preset)
+                        showEditPopover = false
+                    }
                 },
                 onSave: { nextTitle, nextNotes, nextPrio, nextListID in
                     onSaveEditTask(task, nextTitle, nextNotes, nextPrio, nextListID)

@@ -63,6 +63,38 @@ public enum RecurrenceEngine {
         return dates.filter { $0 >= from && $0 <= to }.map(TimeZoneHelper.formatISO)
     }
 
+    /// 计算给定日期窗口 `[fromYMD, toYMD]`（且不早于 `activeSinceYMD`）内按 `RecurRule` 应触发的全部日历日集合（供网球 14 日回球轨迹带与连续完成衰减判定使用，完整支持 `anchor`、`nthWeekday`、月末夹逼、法定节假日顺延与 `until`）。
+    public static func scheduledDayKeys(
+        rule: RecurRule,
+        seedISO: String,
+        fromYMD: String,
+        toYMD: String,
+        activeSinceYMD: String,
+        in tz: TimeZone
+    ) -> Set<String> {
+        guard let seedDate = TimeZoneHelper.parseISO(seedISO, defaultTimeZone: tz),
+              let fromDay = TimeZoneHelper.daysFromYMD(fromYMD),
+              let toDay = TimeZoneHelper.daysFromYMD(toYMD),
+              let sinceDay = TimeZoneHelper.daysFromYMD(activeSinceYMD) else {
+            return []
+        }
+        let effFrom = max(fromDay, sinceDay)
+        if effFrom > toDay { return [] }
+
+        if rule.mode == .completion {
+            let seedYMD = TimeZoneHelper.wallParts(of: seedDate, in: tz).ymd
+            if seedYMD >= TimeZoneHelper.ymdFromDays(effFrom) && seedYMD <= toYMD {
+                return [seedYMD]
+            }
+            return []
+        }
+
+        let shift = (rule.calendarPolicy == .skip_cn_holiday && rule.holidayShift == .next_workday)
+        let after = effFrom - 1 - (shift ? maxHolidayShift : 0)
+        let dates = occurrences(rule: rule, seed: seedDate, after: after, in: tz, window: (effFrom, toDay), limit: nil)
+        return Set(dates.map { TimeZoneHelper.wallParts(of: $0, in: tz).ymd })
+    }
+
     // MARK: - 内部整数天日历运算
 
     private static func dayNumber(of date: Date, in tz: TimeZone) -> Int {

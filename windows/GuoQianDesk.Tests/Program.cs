@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using System.Threading;
+using Microsoft.Data.Sqlite;
 using GuoQianDesk.Core.Engine;
 using GuoQianDesk.Core.Models;
 using GuoQianDesk.Core.Storage;
@@ -61,6 +62,7 @@ namespace GuoQianDesk.Tests
                 RunAuditHardeningV221Suite();
                 RunUiVisualMotionV222Suite();
                 RunFourFruitAteliersV23Suite();
+                RunAuditHardeningV231Suite();
 
                 Console.WriteLine($"==> GuoQianDesk.Tests Summary: {_passed} passed, {_failed} failed.");
                 return _failed == 0 ? 0 : 1;
@@ -1274,7 +1276,8 @@ namespace GuoQianDesk.Tests
                 Expect(sliceSub != null, "SliceLemonIcebreaker generates 5-minute starter slice subtask");
                 ExpectEqual(sliceSub?.DurationMin ?? 0, 5, "Icebreaker slice DurationMin == 5");
                 ExpectEqual(store.IsFocusLocked, true, "startFiveMinFocus locks 5-minute Pomodoro");
-                ExpectEqual(store.FocusDurationMinutes, 5, "Pomodoro duration set to 5 minutes");
+                ExpectEqual(store.ActiveFocusSessionMinutes, 5, "Active Pomodoro session uses 5-minute icebreaker override");
+                ExpectEqual(store.FocusDurationMinutes, 25, "User default FocusDurationMinutes (25m) preserved without overwrite");
                 store.ToggleFocusZipper(false);
 
                 store.ToggleComplete(sourTask);
@@ -1302,6 +1305,235 @@ namespace GuoQianDesk.Tests
                     Recur = new RecurRule { Freq = Freq.Daily, Interval = 1 }
                 })!;
                 ExpectEqual(store.EndowTaskIntoFruitPocket(recurGuardTask, FruitKind.Bread), false, "Recurring tasks reject drag-to-pocket endowment to protect anchor");
+            }
+            finally
+            {
+                try { if (Directory.Exists(wsDir)) Directory.Delete(wsDir, recursive: true); } catch { }
+            }
+        }
+
+        // =====================================================================
+        // Suite 13: v2.3.1 独立审计 20 项回归加固（旧库补列迁移、全字段撤销、Outbox prev_id 剥离、柠檬过滤与原子赋性撤销）
+        // =====================================================================
+        private static void RunAuditHardeningV231Suite()
+        {
+            Console.WriteLine("==> [13/13] Running v2.3.1 Independent Audit Hardening (Legacy DB Migration, Full-Snapshot Undo, Outbox prev_id Rescue & Atelier Guards) Suite...");
+            string wsDir = Path.Combine(Path.GetTempPath(), $"gq_v231_audit_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(wsDir);
+            try
+            {
+                // 1. P0-1: 模拟旧版（无 prev_id / 无 remind_offset_min）数据库升级至 Schema v4 零异常、零丢数
+                string legacyDbPath = Path.Combine(wsDir, "legacy_v22.sqlite");
+                using (var rawConn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = legacyDbPath }.ToString()))
+                {
+                    rawConn.Open();
+                    using var cmd = rawConn.CreateCommand();
+                    cmd.CommandText = @"
+                        CREATE TABLE lists (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            name TEXT NOT NULL,
+                            kind TEXT NOT NULL DEFAULT 'custom',
+                            color TEXT NOT NULL DEFAULT '#86632F',
+                            sort_order INTEGER NOT NULL DEFAULT 0,
+                            updated_at TEXT NOT NULL
+                        );
+                        CREATE TABLE tags (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            name TEXT NOT NULL UNIQUE,
+                            color TEXT NOT NULL DEFAULT '#86632F',
+                            updated_at TEXT NOT NULL
+                        );
+                        CREATE TABLE tasks (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            list_id INTEGER,
+                            parent_id INTEGER,
+                            title TEXT NOT NULL,
+                            notes TEXT NOT NULL DEFAULT '',
+                            priority INTEGER NOT NULL DEFAULT 0,
+                            due_at TEXT,
+                            plan_at TEXT,
+                            reminder_at TEXT,
+                            duration_min INTEGER,
+                            bucket TEXT NOT NULL DEFAULT 'active',
+                            recur_json TEXT,
+                            status TEXT NOT NULL DEFAULT 'pending',
+                            completed_at TEXT,
+                            sort_order INTEGER NOT NULL DEFAULT 0,
+                            streak INTEGER NOT NULL DEFAULT 0,
+                            deleted_at TEXT,
+                            updated_at TEXT NOT NULL
+                        );
+                        INSERT INTO tasks (title, status, bucket, updated_at) VALUES ('老版本遗留果签', 'pending', 'active', '2026-12-01T00:00:00.000Z');
+                    ";
+                    cmd.ExecuteNonQuery();
+                }
+
+                var tz = TimeZoneInfo.Local;
+                string todayYmd = TimeZoneHelper.TodayKey(tz);
+                using (var migratedRepo = new LocalTaskRepository(legacyDbPath, seedStarterDataIfEmpty: false))
+                {
+                    var migratedToday = migratedRepo.FetchTasksForDay(todayYmd, todayYmd, tz);
+                    Expect(migratedToday.Any(t => t.Title == "老版本遗留果签"), "Legacy DB upgraded smoothly to Schema v4 with existing task preserved");
+                    var postHead = migratedRepo.CreateTask(new TaskDraft { Title = "升级后首环", RemindOffsetMin = 15 }, tz);
+                    var postTail = migratedRepo.CreateTask(new TaskDraft { Title = "升级后次环", PrevId = postHead.Id }, tz);
+                    ExpectEqual(postTail.PrevId, postHead.Id, "Upgraded legacy DB supports prev_id continuation chain writes");
+                }
+
+                // 2. P0-5: RetryPermanentErrorsInInbox 同时剥离载荷与本地临时行的 prev_id
+                string rescueDbPath = Path.Combine(wsDir, "rescue_prev.sqlite");
+                using (var rescueRepo = new LocalTaskRepository(rescueDbPath, seedStarterDataIfEmpty: false))
+                {
+                    int rescueListId = rescueRepo.FetchLists(todayYmd, tz).First().Id;
+                    var rescuePrev = rescueRepo.CreateTask(new TaskDraft { Title = "远端已删前驱", ListId = rescueListId }, tz);
+                    const string tmpKey = "tmp_chain_perm_err";
+                    var localTempChainTask = rescueRepo.CreateTask(
+                        new TaskDraft { Title = "跨清单失败延续链环", ListId = rescueListId, PrevId = rescuePrev.Id },
+                        tz,
+                        useNegativeTempId: true,
+                        clientTempId: tmpKey);
+                    ExpectEqual(localTempChainTask.PrevId, rescuePrev.Id, "Offline task starts with local PrevId");
+                    rescueRepo.EnqueueMutation(new MutationItem
+                    {
+                        MutationId = "m_perm_prev",
+                        Op = MutationOp.TaskCreate,
+                        TempId = tmpKey,
+                        Payload = new JsonObject
+                        {
+                            ["title"] = "跨清单失败延续链环",
+                            ["list_id"] = rescueListId,
+                            ["prev_id"] = rescuePrev.Id
+                        }
+                    });
+                    rescueRepo.CompleteOutboxPush(
+                        new HashSet<string>(),
+                        new Dictionary<string, int>(),
+                        new Dictionary<string, (int Status, string Message)>
+                        {
+                            ["m_perm_prev"] = (400, "Invalid cross-list prev_id")
+                        });
+                    ExpectEqual(rescueRepo.LoadPermanentErrorOutbox().Count, 1, "400 marks outbox item as permanent error");
+                    rescueRepo.RetryPermanentErrorsInInbox();
+                    var rescuedOutbox = rescueRepo.LoadOutbox(includePermanentErrors: true);
+                    ExpectEqual(rescuedOutbox.Count, 1, "Rescued item returned to active outbox");
+                    Expect(rescuedOutbox[0].Item.Payload?["list_id"] == null, "RetryPermanentErrorsInInbox stripped list_id");
+                    Expect(rescuedOutbox[0].Item.Payload?["prev_id"] == null, "RetryPermanentErrorsInInbox stripped prev_id to break permanent error loop");
+                    var rescuedLocalRow = rescueRepo.FetchTaskById(localTempChainTask.Id);
+                    Expect(rescuedLocalRow?.ListId == null && rescuedLocalRow?.PrevId == null, "Local offline task row also cleared ListId and PrevId");
+                }
+
+                // 3. P0-2, P1-1, P1-2, P1-6, P1-9, P1-11: WorkspaceCoordinator 状态机回归
+                using var store = new WorkspaceCoordinator(Path.Combine(wsDir, "ws"), "2.3.1");
+                var storeTz = store.ActiveTimeZone;
+                string sToday = store.TodayYmd;
+                var (ty, tm, td) = TimeZoneHelper.ParseYmd(sToday)!.Value;
+                int hawId = store.Lists.First(l => l.Kind == ListKind.Tanghulu).Id;
+                int tennisId = store.Lists.First(l => l.Kind == ListKind.Tennis).Id;
+                int lemonId = store.Lists.First(l => l.Kind == ListKind.Lemon).Id;
+
+                var chA = store.CreateTask(new TaskDraft
+                {
+                    Title = "链首实验",
+                    ListId = hawId,
+                    PlanAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 10, 0, 0, storeTz))
+                })!;
+                var chB = store.AppendContinuationTask(chA, "链尾绘图")!;
+                ExpectEqual(chB.PrevId, chA.RealTaskId, "chB linked after chA");
+
+                store.ResizeTaskDuration(chB, 60);
+                store.PerformUndo(store.UndoStack[0]);
+                var chBAfterDurUndo = store.GetChainMembers(chA).Last();
+                ExpectEqual(chBAfterDurUndo.PrevId, chA.RealTaskId, "Undo ResizeTaskDuration preserves PrevId continuation link");
+
+                store.MoveTaskToQuadrant(chBAfterDurUndo, EisenhowerQuadrant.UrgentImportant);
+                store.PerformUndo(store.UndoStack[0]);
+                var chBAfterQuadUndo = store.GetChainMembers(chA).Last();
+                ExpectEqual(chBAfterQuadUndo.PrevId, chA.RealTaskId, "Undo MoveTaskToQuadrant preserves PrevId continuation link");
+
+                string origRecDue = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 9, 0, 0, storeTz));
+                var recQuadTask = store.CreateTask(new TaskDraft
+                {
+                    Title = "每日固定晨读",
+                    ListId = tennisId,
+                    DueAt = origRecDue,
+                    Priority = 0,
+                    Recur = new RecurRule { Freq = Freq.Daily, Interval = 1 }
+                })!;
+                store.MoveTaskToQuadrant(recQuadTask, EisenhowerQuadrant.NotUrgentImportant);
+                var movedRec = store.TodayTasks.First(t => t.RealTaskId == recQuadTask.RealTaskId);
+                ExpectEqual(movedRec.DueAt, origRecDue, "MoveTaskToQuadrant protects recurring task DueAt anchor from shifting to tomorrow");
+                ExpectEqual(movedRec.Priority, 1, "MoveTaskToQuadrant still updates recurring task Priority");
+                store.PerformUndo(store.UndoStack[0]);
+                var undoneRec = store.TodayTasks.First(t => t.RealTaskId == recQuadTask.RealTaskId);
+                Expect(undoneRec.Recur != null, "Undo MoveTaskToQuadrant preserves recurring rule");
+
+                // 软删链首直接撤销自动重连后继；拖链首入 [柠檬] 果袋单票原子撤销
+                var latestChA = store.GetChainMembers(chA).First();
+                store.DeleteTaskWithEraser(latestChA);
+                store.PerformUndo(store.UndoStack[0]);
+                Expect(store.GetChainMembers(chA).Select(x => x.RealTaskId).SequenceEqual(new[] { chA.RealTaskId, chB.RealTaskId }),
+                    "Immediate undo of soft-deleted predecessor re-attaches detached successor");
+
+                int undoCountBeforeLemon = store.UndoStack.Count;
+                var freshChA = store.GetChainMembers(chA).First();
+                ExpectEqual(store.EndowTaskIntoFruitPocket(freshChA, FruitKind.Lemon), true, "Endow chA into Lemon pocket");
+                ExpectEqual(store.UndoStack.Count, undoCountBeforeLemon + 1, "Dropping into Lemon pocket pushes exactly 1 atomic Undo ticket");
+                store.SubtasksByParent.TryGetValue(chA.RealTaskId, out var autoSlices);
+                ExpectEqual(autoSlices?.Count ?? 0, 1, "Lemon pocket endowment auto-created 1 5m icebreaker subtask");
+                ExpectEqual(autoSlices?[0].ListId, lemonId, "Auto-created 5m slice subtask inherits Lemon ListId");
+
+                store.PerformUndo(store.UndoStack[0]);
+                store.SubtasksByParent.TryGetValue(chA.RealTaskId, out var afterUndoSlices);
+                ExpectEqual(afterUndoSlices?.Count ?? 0, 0, "Single atomic Undo removes auto-created 5m slice subtask without orphan");
+                var restoredChain = store.GetChainMembers(chA);
+                ExpectEqual(restoredChain.First().ListId, hawId, "Atomic Undo restores chA back to Tanghulu list");
+                Expect(restoredChain.Select(x => x.RealTaskId).SequenceEqual(new[] { chA.RealTaskId, chB.RealTaskId }),
+                    "Atomic Undo re-attaches detached chain successor chB");
+
+                // 柠檬破冰台排除改期至未来的任务与 Someday 搁置任务
+                var lemonToday = store.CreateTask(new TaskDraft
+                {
+                    Title = "今日待榨柠檬签",
+                    ListId = lemonId,
+                    DueAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 11, 0, 0, storeTz))
+                })!;
+                Expect(store.LemonAciditySnapshot.SortedSourTasks.Any(t => t.RealTaskId == lemonToday.RealTaskId), "Today's Lemon task appears in icebreaker");
+                store.RescheduleTask(lemonToday, 1);
+                Expect(!store.LemonAciditySnapshot.SortedSourTasks.Any(t => t.RealTaskId == lemonToday.RealTaskId), "Deferring Lemon task to tomorrow immediately removes it from icebreaker");
+
+                string threeDaysAgo = TimeZoneHelper.ShiftYmd(sToday, -3);
+                var (oy3, om3, od3) = TimeZoneHelper.ParseYmd(threeDaysAgo)!.Value;
+                var lemonOverdue = store.CreateTask(new TaskDraft
+                {
+                    Title = "搁置暂缓陈酸签",
+                    ListId = lemonId,
+                    DueAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(oy3, om3, od3, 10, 0, 0, storeTz))
+                })!;
+                Expect(store.LemonAciditySnapshot.SortedSourTasks.Any(t => t.RealTaskId == lemonOverdue.RealTaskId), "Overdue task starts in icebreaker");
+                store.ApplyTriageDecision(lemonOverdue, OverdueTriageDecision.MoveToSomeday);
+                Expect(!store.LemonAciditySnapshot.SortedSourTasks.Any(t => t.RealTaskId == lemonOverdue.RealTaskId), "Moving overdue task to Someday removes it from LemonAciditySnapshot");
+
+                // ApplyTennisServePreset 拦截子任务，且周末创建的工作日发球自动对齐至下周一并平移提醒
+                var subGuardParent = store.CreateTask(new TaskDraft { Title = "网球父项", ListId = tennisId })!;
+                var subGuardChild = store.CreateTask(new TaskDraft { Title = "网球子果", ListId = tennisId, ParentId = subGuardParent.RealTaskId })!;
+                store.ApplyTennisServePreset(subGuardChild, TennisServePreset.Daily);
+                var fetchedChild = store.SubtasksByParent[subGuardParent.RealTaskId].FirstOrDefault(s => s.RealTaskId == subGuardChild.RealTaskId);
+                Expect(fetchedChild?.Recur == null, "ApplyTennisServePreset rejects subtasks to uphold top-level recurrence invariant");
+
+                string satDue = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(2026, 12, 26, 9, 0, 0, storeTz));
+                string satRem = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(2026, 12, 26, 8, 45, 0, storeTz));
+                var satServeTask = store.CreateTask(new TaskDraft
+                {
+                    Title = "周末建立的工作日晨练",
+                    ListId = tennisId,
+                    DueAt = satDue,
+                    ReminderAt = satRem,
+                    RemindOffsetMin = 15
+                })!;
+                store.ApplyTennisServePreset(satServeTask, TennisServePreset.WeekdayMonFri);
+                var alignedSnap = store.TennisCourtSnapshots.FirstOrDefault(s => s.Task.RealTaskId == satServeTask.RealTaskId);
+                ExpectEqual(TimeZoneHelper.Ymd(alignedSnap?.Task.DueAt, storeTz), "2026-12-28", "Saturday WeekdayMonFri serve seed aligned to Monday 2026-12-28");
+                ExpectEqual(TimeZoneHelper.Ymd(alignedSnap?.Task.ReminderAt, storeTz), "2026-12-28", "Reminder date shifted alongside aligned Monday seed");
+                ExpectEqual(TimeZoneHelper.Hm(alignedSnap?.Task.ReminderAt, storeTz), "08:45", "Reminder clock 08:45 preserved after seed alignment");
             }
             finally
             {

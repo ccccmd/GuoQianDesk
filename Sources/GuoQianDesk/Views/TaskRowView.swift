@@ -318,7 +318,7 @@ public struct TaskRowView: View {
                             Text("发球：")
                                 .font(.system(size: 9.2, weight: .semibold))
                                 .foregroundStyle(palette.fruitCat(.tennis))
-                            ForEach([TennisServePreset.daily, .weekdayMonFri, .weeklySameDay], id: \.rawValue) { preset in
+                            ForEach(TennisServePreset.allCases) { preset in
                                 Button(preset.label) {
                                     HapticsEngine.tick()
                                     applyServe(preset)
@@ -770,12 +770,15 @@ struct TaskEditPopoverView: View {
         title != task.title || notes != task.notes || priority != task.priority || selectedListID != task.list_id
     }
 
-    /// 快捷改期、拆解或设为倒数签前，若存在未保存的标题/备注/优先级/清单改动先自动落库（`AGENTS.md` `saveThen`）
-    private func saveDraftIfDirty() {
-        guard isDirty else { return }
+    /// 快捷改期、拆解、设发球、延续链或设为倒数签前，若存在未保存的标题/备注/优先级/清单改动先自动落库；若标题为空则中止留在原地（严守 `AGENTS.md` `saveThen`）
+    @discardableResult
+    private func saveDraftIfDirty() -> Bool {
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        onSave(clean, notes, priority, selectedListID)
+        guard !clean.isEmpty else { return false }
+        if isDirty {
+            onSave(clean, notes, priority, selectedListID)
+        }
+        return true
     }
 
     private func requestCloseWithGuard() {
@@ -921,14 +924,14 @@ struct TaskEditPopoverView: View {
                 Spacer()
                 if task.recur == nil {
                     Button("今天") {
-                        saveDraftIfDirty()
+                        guard saveDraftIfDirty() else { return }
                         onReschedule(0)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
 
                     Button("明天") {
-                        saveDraftIfDirty()
+                        guard saveDraftIfDirty() else { return }
                         onReschedule(1)
                     }
                     .buttonStyle(.bordered)
@@ -966,10 +969,9 @@ struct TaskEditPopoverView: View {
 
                     if let pinCD = onPinAsCountdown {
                         Button {
+                            guard saveDraftIfDirty() else { return }
                             let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let finalTitle = clean.isEmpty ? task.title : clean
-                            saveDraftIfDirty()
-                            pinCD(finalTitle, notes, selectedListID)
+                            pinCD(clean, notes, selectedListID)
                         } label: {
                             HStack(spacing: 3) {
                                 Image(systemName: "pin.fill")
@@ -1011,7 +1013,7 @@ struct TaskEditPopoverView: View {
                     HStack {
                         Spacer()
                         Button("添入子任务串（\(decomposedSteps.filter(\.selected).count)）") {
-                            saveDraftIfDirty()
+                            guard saveDraftIfDirty() else { return }
                             onCommitDecomposedSteps?(decomposedSteps)
                         }
                         .buttonStyle(.borderedProminent)
@@ -1035,7 +1037,7 @@ struct TaskEditPopoverView: View {
                         .foregroundStyle(palette.fruitCat(.tennis))
                     ForEach(TennisServePreset.allCases) { preset in
                         Button(preset.label) {
-                            saveDraftIfDirty()
+                            guard saveDraftIfDirty() else { return }
                             applyServe(preset)
                         }
                         .buttonStyle(.plain)
@@ -1059,7 +1061,7 @@ struct TaskEditPopoverView: View {
                         Spacer()
                         if task.chain != nil, let unlink = onUnlinkChain {
                             Button("断开链") {
-                                saveDraftIfDirty()
+                                guard saveDraftIfDirty() else { return }
                                 unlink()
                             }
                             .buttonStyle(.plain)
@@ -1077,7 +1079,7 @@ struct TaskEditPopoverView: View {
                         Button(isAtTail ? "添加后续" : "接到链尾") {
                             let cleanNext = chainAppendTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !cleanNext.isEmpty else { return }
-                            saveDraftIfDirty()
+                            guard saveDraftIfDirty() else { return }
                             chainAppendTitle = ""
                             appendChain(cleanNext)
                         }

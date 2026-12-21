@@ -2,6 +2,18 @@
 
 本项目遵循语义化版本规范（Semantic Versioning），在同一仓库同源维护 `GuoQianDesk` **macOS & Windows 双平台**各版本的共同演进。
 
+## [2.3.1] - 2026-12-22
+
+### 优化与修复（Enhanced & Fixed — 20 项双端独立全栈与视觉审计加固，Schema v4 平滑升级、延续链同步与四果微工坊精雕）
+- **旧版数据库平滑迁移、延续链云合并拓扑与离线恢复加固（Storage, Sync & Undo Integrity）**：
+  - **SQLite Schema `v4` 幂等迁移**：补齐老版本升级至 `v2.3.x` 时的 `prev_id`、`remind_offset_min`、`duration_min` 列与 `idx_tasks_prev` 索引幂等校验，确保任意历史版本数据库无缝加载零丢数；
+  - **全字段 `TaskMutationSnapshot` 撤销与跨清单/软删延续链重连**：修复四象限移动、时辰轴调时长、朝理辰光与夕拾顺延后点「撤销」清空 `recur` 或 `prev_id` 的缺陷；跨清单移动与软删延续链节点后点击撤销自动重连直接后继（离线主键转正时同步重映射 `prevPrevID` 与被解绑后继 ID）；
+  - **单机合并上云拓扑排序 & 收集箱救援剥离 `prev_id`**：`CloudMergeService` 新增按 `prev_id` 前驱优先的防环拓扑排序并完整序列化 `prev_id` 与 `remind_offset_min`；`retryPermanentErrorsInInbox` 同步剥离失效的 `prev_id`，根除跨清单永久错误死循环；联机子任务 `↑`/`↓` 重排补齐 `PATCH /api/v1/tasks/reorder`。
+- **四果微工坊精准语义与 `AGENTS.md` 铁律对齐（Four-Fruit Ateliers & Interaction Polish）**：
+  - **柠檬鲜榨破冰台 & 5m 微专注非破坏会话**：破冰台严格排除 `someday` 搁置项与明日及以后的未来任务；拖任务入 `[柠檬]` 果袋合并为单张原子可撤销票据且 `5m` 破冰子任务正确继承柠檬清单；开启 `5m 破冰微专注` 采用独立单次会话时长（`activeFocusSessionMinutes`），永不覆盖用户保存的默认 `25m` 番茄配置；
+  - **网球 14 日落点引擎 & 面包三炉未来实例门禁**：网球 14 日轨迹带改为复用 `RecurrenceEngine.scheduledDayKeys`（完整支持 `nthWeekday`、月末钳制、`holidayShift` 与 `until`），联机模式融合服务端 `streak` 连胜回推，单机模式在漏打后实时动态衰减显示 `streak = 0`；`applyTennisServePreset` 拦截子任务、自动将周末创建的「工作日/法定工作日」种子日对齐至首个工作日并联动平移 `reminder_at`，任务行内联发球条补齐 `[法定工作日]`；面包三炉烘焙坊禁用未来虚拟循环实例点击（防误跳中间轮次）且当日出炉计数严格锚定 `todayTasks`；
+  - **微工坊原位编辑、手势注销与 2x Retina 视觉精修**：点击四果微工坊内任意任务标题统一原位打开编辑弹窗（右键保留「在日签列表中定位」），macOS `saveThen` 标题为空时留在原地不误关弹窗；macOS `StickerDragSession` 按来源隔离并在视图消失时精确注销 `dayCellFrames` 与 `springTriggers`；`ZipperFocusCapsule` 锁定态青茶亚麻铺满整舱消除右侧浅色缺口，十二时辰光轴不再因已完成任务误标红色 `撞期`，科学四象限子任务进度统一画为竹签串山楂 `MiniSkewer`，串签坊陈列架 `≤ 2` 根签时放宽横杆单行完整展读标题与日期；双端自动化回归测试扩充至 **Suites 1–13（290+ 项断言）**。
+
 ## [2.3.0] - 2026-12-22
 
 ### 新增（Added — 「四果百戏 · 专属微工坊」：一主四坊差异化舞台、延续链、14日回球带、三炉七片与5m破冰，macOS & Windows 双端 1:1 同步）

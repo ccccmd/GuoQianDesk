@@ -55,8 +55,9 @@ public struct ZipperFocusCapsule: View {
             let w = max(150, geo.size.width)
             let h = geo.size.height
             let pullW: CGFloat = 28
-            let travel = max(1, w - pullW - 10)
+            let travel = max(1, w - pullW - 13)
             let zipperX = 5 + effectiveProgress * travel
+            let closedMaskW = effectiveProgress >= 0.98 ? w : min(w, zipperX + pullW * 0.5)
 
             ZStack(alignment: .leading) {
                 // 1. 底层温润茶麻内衬（杜绝未开启专注时高饱和红棕条抢走全屏视觉重心）
@@ -109,7 +110,7 @@ public struct ZipperFocusCapsule: View {
                     )
                     .mask(
                         HStack(spacing: 0) {
-                            Rectangle().frame(width: min(w, zipperX + pullW * 0.5))
+                            Rectangle().frame(width: closedMaskW)
                             Spacer(minLength: 0)
                         }
                     )
@@ -125,6 +126,11 @@ public struct ZipperFocusCapsule: View {
                     var idx = 0
                     while x < size.width - 12 {
                         let dist = x - sliderCenter
+                        if dist > 0 && effectiveProgress >= 0.98 {
+                            x += 3.6
+                            idx += 1
+                            continue
+                        }
                         let spread: CGFloat
                         if dist <= 0 {
                             spread = 0

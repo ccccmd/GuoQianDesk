@@ -272,7 +272,7 @@ public final class FloatingStickerPanel: NSPanel {
            (hitView is NSControl || hitView is NSTextView) {
             return false
         }
-        if store.isCommandPaletteOpen || store.isOverdueTriageOpen || store.isIncenseCurtainOpen {
+        if store.isCommandPaletteOpen || store.isOverdueTriageOpen || store.isIncenseCurtainOpen || store.activeSealCeremonyTitle != nil {
             // 焚香专注幕或弹层开启时，仅允许拖动顶部 44pt 空白边缘
             return locInWindow.y >= self.frame.height - 44
         }

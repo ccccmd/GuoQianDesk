@@ -91,19 +91,19 @@ public final class WorkspaceCoordinator: ObservableObject {
         public let prevListID: Int?
         public let prevDurationMin: Int?
         public let prevRecur: RecurRule?
-        public let prevPrevID: Int?
+        public var prevPrevID: Int?
 
         public init(
             taskID: Int,
             prevPlanAt: String?,
             prevDueAt: String?,
-            prevReminderAt: String? = nil,
+            prevReminderAt: String?,
             prevBucket: TaskBucket,
             prevPriority: Int,
             prevListID: Int?,
             prevDurationMin: Int?,
-            prevRecur: RecurRule? = nil,
-            prevPrevID: Int? = nil
+            prevRecur: RecurRule?,
+            prevPrevID: Int?
         ) {
             self.taskID = taskID
             self.prevPlanAt = prevPlanAt
@@ -158,31 +158,36 @@ public final class WorkspaceCoordinator: ObservableObject {
     public struct UndoTicket: Identifiable, Equatable, Sendable {
         public enum ActionKind: Equatable, Sendable {
             case completed(taskID: Int, prevDueAt: String?, completionRowID: Int?)
-            case softDeleted(taskIDs: [Int], deletedStamp: String, onlineTargets: [TargetRef])
+            case softDeleted(taskIDs: [Int], deletedStamp: String, onlineTargets: [TargetRef], detachedSuccessorID: Int? = nil)
             case foldedCompleted(dayYMD: String, previousKeys: Set<String>)
             case rescheduled(taskID: Int, prevPlanAt: String?, prevDueAt: String?, prevReminderAt: String?, prevBucket: TaskBucket)
             case batchCreated(taskIDs: [Int])
-            case batchMutated(snapshots: [TaskMutationSnapshot])
+            case batchMutated(snapshots: [TaskMutationSnapshot], createdTaskIDs: [Int] = [])
 
             public func remapped(with idMap: [Int: Int]) -> ActionKind {
                 switch self {
                 case .completed(let tid, let prevDue, let logID):
                     return .completed(taskID: idMap[tid] ?? tid, prevDueAt: prevDue, completionRowID: logID)
-                case .softDeleted(let tids, let stamp, let targets):
+                case .softDeleted(let tids, let stamp, let targets, let detSucc):
                     let mappedIDs = tids.map { idMap[$0] ?? $0 }
-                    return .softDeleted(taskIDs: mappedIDs, deletedStamp: stamp, onlineTargets: targets)
+                    let mappedSucc = detSucc.map { idMap[$0] ?? $0 }
+                    return .softDeleted(taskIDs: mappedIDs, deletedStamp: stamp, onlineTargets: targets, detachedSuccessorID: mappedSucc)
                 case .foldedCompleted:
                     return self
                 case .rescheduled(let tid, let prevPlan, let prevDue, let prevRem, let prevBucket):
                     return .rescheduled(taskID: idMap[tid] ?? tid, prevPlanAt: prevPlan, prevDueAt: prevDue, prevReminderAt: prevRem, prevBucket: prevBucket)
                 case .batchCreated(let tids):
                     return .batchCreated(taskIDs: tids.map { idMap[$0] ?? $0 })
-                case .batchMutated(let snaps):
-                    return .batchMutated(snapshots: snaps.map { s in
-                        var copy = s
-                        copy.taskID = idMap[s.taskID] ?? s.taskID
-                        return copy
-                    })
+                case .batchMutated(let snaps, let createdIDs):
+                    return .batchMutated(
+                        snapshots: snaps.map { s in
+                            var copy = s
+                            copy.taskID = idMap[s.taskID] ?? s.taskID
+                            copy.prevPrevID = s.prevPrevID.map { idMap[$0] ?? $0 }
+                            return copy
+                        },
+                        createdTaskIDs: createdIDs.map { idMap[$0] ?? $0 }
+                    )
                 }
             }
         }
@@ -384,7 +389,21 @@ public final class WorkspaceCoordinator: ObservableObject {
 
     @Published public var isFocusLocked: Bool = false
     @Published public var isIncenseCurtainOpen: Bool = false
-    @Published public var focusDurationMinutes: Int = 25
+    @Published public var focusDurationMinutes: Int = 25 {
+        didSet {
+            let clamped = min(180, max(1, focusDurationMinutes))
+            if focusDurationMinutes != clamped {
+                focusDurationMinutes = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Keys.focusDurationMinutes)
+            if !isFocusLocked {
+                activeFocusSessionMinutes = clamped
+                focusRemainingSeconds = clamped * 60
+            }
+        }
+    }
+    @Published public private(set) var activeFocusSessionMinutes: Int = 25
     @Published public private(set) var focusRemainingSeconds: Int = 25 * 60
     @Published public var focusBoundTaskTitle: String?
     @Published public var focusBoundTaskID: Int?
@@ -417,6 +436,7 @@ public final class WorkspaceCoordinator: ObservableObject {
         static let windowOriginX = "gq.desk.windowOriginX"
         static let windowOriginY = "gq.desk.windowOriginY"
         static let globalHotkeysEnabled = "gq.desk.globalHotkeysEnabled"
+        static let focusDurationMinutes = "gq.desk.focusDurationMinutes"
         static let ambientVisualIntensity = "gq.desk.ambientVisualIntensity"
         static let calendarDisplayMode = "gq.desk.calendarDisplayMode"
         static let taskListDisplayMode = "gq.desk.taskListDisplayMode"
@@ -426,7 +446,7 @@ public final class WorkspaceCoordinator: ObservableObject {
     public init(
         appSupportRoot: URL? = nil,
         defaults: UserDefaults = .standard,
-        appVersion: String = "2.3.0"
+        appVersion: String = "2.3.1"
     ) {
         self.defaults = defaults
         self.appVersion = appVersion
@@ -466,6 +486,10 @@ public final class WorkspaceCoordinator: ObservableObject {
         } else {
             self.globalHotkeysEnabled = defaults.bool(forKey: Keys.globalHotkeysEnabled)
         }
+        let savedFocusMins = (defaults.object(forKey: Keys.focusDurationMinutes) as? Int).map { min(180, max(1, $0)) } ?? 25
+        self.focusDurationMinutes = savedFocusMins
+        self.activeFocusSessionMinutes = savedFocusMins
+        self.focusRemainingSeconds = savedFocusMins * 60
 
         self.ambientVisualIntensity = defaults.string(forKey: Keys.ambientVisualIntensity)
             .flatMap(AmbientVisualIntensity.init(rawValue:)) ?? .full
@@ -1338,8 +1362,10 @@ public final class WorkspaceCoordinator: ObservableObject {
         (try? activeRepo.searchTasks(query: query, todayYMD: todayYMD, in: activeTimeZone, limit: limit)) ?? []
     }
 
-    public func rescheduleTask(_ task: TaskItem, dayOffsetFromToday: Int) {
-        if task.isSyntheticCompletionRow || task.recur != nil { return }
+    public func rescheduleTask(_ inputTask: TaskItem, dayOffsetFromToday: Int) {
+        if inputTask.isSyntheticCompletionRow { return }
+        let task = (try? activeRepo.fetchTask(byID: inputTask.realTaskID)) ?? inputTask
+        if task.recur != nil { return }
         let tz = activeTimeZone
         let targetYMD = TimeZoneHelper.shiftYMD(todayYMD, days: dayOffsetFromToday)
         guard let (y, m, d) = TimeZoneHelper.parseYMD(targetYMD) else { return }
@@ -1379,12 +1405,13 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         let repo = activeRepo
         let target = targetRef(for: task)
+        let detachedSuccID = (try? repo.fetchDirectActiveSuccessor(of: task.realTaskID))?.realTaskID
         guard let stamp = try? repo.softDeleteTask(id: task.realTaskID) else { return }
 
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
             message: "已抹去「\(task.title)」",
-            kind: .softDeleted(taskIDs: [task.realTaskID], deletedStamp: stamp, onlineTargets: [target]),
+            kind: .softDeleted(taskIDs: [task.realTaskID], deletedStamp: stamp, onlineTargets: [target], detachedSuccessorID: detachedSuccID),
             createdAt: Date()
         ))
 
@@ -1439,18 +1466,20 @@ public final class WorkspaceCoordinator: ObservableObject {
         case .completed(let taskID, let prevDueAt, let completionRowID):
             undoComplete(taskID: taskID, restoreDueAt: prevDueAt, completionRowID: completionRowID)
 
-        case .softDeleted(let taskIDs, let stamp, let onlineTargets):
+        case .softDeleted(let taskIDs, let stamp, let onlineTargets, let detachedSuccessorID):
             for tid in taskIDs {
                 try? repo.restoreSoftDeletedTask(id: tid, deletedStamp: stamp)
             }
-            reloadAllFromActiveRepo()
+            var canReattachSuccessorLocally = (storageMode == .standalone)
 
             if storageMode == .online, let session = authSession {
                 var serverIDsToRestore: [Int] = []
                 for (idx, tid) in taskIDs.enumerated() {
                     let target: TargetRef = idx < onlineTargets.count ? onlineTargets[idx] : .id(tid)
                     let cancelledLocal = (try? repo.cancelQueuedDeleteIfPresent(for: target)) ?? false
-                    if !cancelledLocal && tid > 0 {
+                    if cancelledLocal {
+                        canReattachSuccessorLocally = true
+                    } else if tid > 0 {
                         serverIDsToRestore.append(tid)
                     }
                 }
@@ -1463,6 +1492,16 @@ public final class WorkspaceCoordinator: ObservableObject {
                     }
                 }
             }
+
+            if canReattachSuccessorLocally,
+               let succID = detachedSuccessorID,
+               let restoredID = taskIDs.first,
+               let succTask = try? repo.fetchTask(byID: succID),
+               succTask.prev_id == nil,
+               (try? repo.fetchDirectActiveSuccessor(of: restoredID)) == nil {
+                _ = try? repo.updateTask(id: succID, patch: .init(prev_id: .some(restoredID)))
+            }
+            reloadAllFromActiveRepo()
 
         case .foldedCompleted(let dayYMD, let previousKeys):
             saveFoldedDoneKeys(previousKeys, for: dayYMD, repo: repo)
@@ -1495,7 +1534,16 @@ public final class WorkspaceCoordinator: ObservableObject {
             }
             reloadAllFromActiveRepo()
 
-        case .batchMutated(let snapshots):
+        case .batchMutated(let snapshots, let createdTaskIDs):
+            for cid in createdTaskIDs {
+                if let createdItem = try? repo.fetchTask(byID: cid) {
+                    let target = targetRef(for: createdItem)
+                    _ = try? repo.softDeleteTask(id: cid)
+                    if storageMode == .online && authSession != nil {
+                        try? repo.enqueueMutation(MutationItem(op: .taskDelete, target_id: target))
+                    }
+                }
+            }
             for snap in snapshots {
                 if let existing = try? repo.fetchTask(byID: snap.taskID) {
                     updateTask(
@@ -1511,6 +1559,12 @@ public final class WorkspaceCoordinator: ObservableObject {
                         recur: .some(snap.prevRecur)
                     )
                 }
+            }
+            if !createdTaskIDs.isEmpty {
+                if storageMode == .online && authSession != nil {
+                    Task { await flushOutboxAndPull() }
+                }
+                reloadAllFromActiveRepo()
             }
         }
     }
@@ -1672,7 +1726,12 @@ public final class WorkspaceCoordinator: ObservableObject {
 
     // MARK: - 拉链番茄专注封签舱（自然结束时自动同步 `focus.create`）
 
-    public func toggleFocusZipper(locked: Bool, taskTitle: String? = nil, taskID: Int? = nil) {
+    public func toggleFocusZipper(
+        locked: Bool,
+        taskTitle: String? = nil,
+        taskID: Int? = nil,
+        overrideDurationMinutes: Int? = nil
+    ) {
         isFocusLocked = locked
         focusTimer?.invalidate()
         focusTimer = nil
@@ -1684,13 +1743,17 @@ public final class WorkspaceCoordinator: ObservableObject {
             if let tid = taskID {
                 focusBoundTaskID = tid
             }
-            focusRemainingSeconds = max(60, focusDurationMinutes * 60)
+            let sessionMins = max(1, min(240, overrideDurationMinutes ?? focusDurationMinutes))
+            activeFocusSessionMinutes = sessionMins
+            focusRemainingSeconds = max(60, sessionMins * 60)
             focusTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.stepFocusSecond()
                 }
             }
         } else {
+            activeFocusSessionMinutes = focusDurationMinutes
+            focusRemainingSeconds = max(60, focusDurationMinutes * 60)
             isFocusZipperExpanded = false
             isIncenseCurtainOpen = false
             if desktopStage == .focusPill {
@@ -1720,7 +1783,9 @@ public final class WorkspaceCoordinator: ObservableObject {
         focusTimer = nil
 
         let completedDay = TimeZoneHelper.todayKey(in: activeTimeZone)
-        let durMin = max(1, min(240, focusDurationMinutes))
+        let durMin = max(1, min(240, activeFocusSessionMinutes))
+        activeFocusSessionMinutes = focusDurationMinutes
+        focusRemainingSeconds = max(60, focusDurationMinutes * 60)
         try? activeRepo.addFocusMinutes(dayYMD: completedDay, minutes: durMin)
         if storageMode == .online && authSession != nil {
             var payload: [String: JSONValue] = [
@@ -2197,7 +2262,8 @@ public final class WorkspaceCoordinator: ObservableObject {
     }
 
     @discardableResult
-    public func commitDecomposedSubtasks(for parent: TaskItem, steps: [DecomposeStepItem]) -> Int {
+    public func commitDecomposedSubtasks(for inputParent: TaskItem, steps: [DecomposeStepItem]) -> Int {
+        let parent = (try? activeRepo.fetchTask(byID: inputParent.realTaskID)) ?? inputParent
         var createdIDs: [Int] = []
         for step in steps where step.selected {
             let st = step.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2326,22 +2392,12 @@ public final class WorkspaceCoordinator: ObservableObject {
     // MARK: - 科学四象限跨宫格拖拽调级与时长拉伸
 
     @discardableResult
-    public func moveTaskToQuadrant(_ task: TaskItem, quadrant: EisenhowerQuadrant) -> Bool {
-        if task.isSyntheticCompletionRow { return false }
+    public func moveTaskToQuadrant(_ inputTask: TaskItem, quadrant: EisenhowerQuadrant) -> Bool {
+        if inputTask.isSyntheticCompletionRow { return false }
+        let task = (try? activeRepo.fetchTask(byID: inputTask.realTaskID)) ?? inputTask
         let tz = activeTimeZone
         let current = EisenhowerQuadrant.classify(task: task, todayYMD: todayYMD, in: tz)
         if current == quadrant { return false }
-
-        let snapshot = TaskMutationSnapshot(
-            taskID: task.realTaskID,
-            prevPlanAt: task.plan_at,
-            prevDueAt: task.due_at,
-            prevReminderAt: task.reminder_at,
-            prevBucket: task.bucket,
-            prevPriority: task.priority,
-            prevListID: task.list_id,
-            prevDurationMin: task.duration_min
-        )
 
         var hh = 9, mm = 0
         if let eff = task.effectiveISO, let dt = TimeZoneHelper.parseISO(eff, defaultTimeZone: tz) {
@@ -2409,6 +2465,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             ? computeShiftedReminderISO(for: task, nextEffectiveISO: nextEff, in: tz)
             : nil
 
+        let snapshots = makeMutationSnapshotsForListChange(task, nextListID: nextListID)
         updateTask(
             task,
             listID: .some(nextListID),
@@ -2421,26 +2478,18 @@ public final class WorkspaceCoordinator: ObservableObject {
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
             message: "已移入「\(quadrant.title)」· \(task.title)",
-            kind: .batchMutated(snapshots: [snapshot]),
+            kind: .batchMutated(snapshots: snapshots),
             createdAt: Date()
         ))
         return true
     }
 
-    public func resizeTaskDuration(_ task: TaskItem, minutes: Int) {
-        if task.isSyntheticCompletionRow { return }
+    public func resizeTaskDuration(_ inputTask: TaskItem, minutes: Int) {
+        if inputTask.isSyntheticCompletionRow { return }
+        let task = (try? activeRepo.fetchTask(byID: inputTask.realTaskID)) ?? inputTask
         let clamped = max(15, min(360, ((minutes + 7) / 15) * 15))
         if task.duration_min == clamped { return }
-        let snapshot = TaskMutationSnapshot(
-            taskID: task.realTaskID,
-            prevPlanAt: task.plan_at,
-            prevDueAt: task.due_at,
-            prevReminderAt: task.reminder_at,
-            prevBucket: task.bucket,
-            prevPriority: task.priority,
-            prevListID: task.list_id,
-            prevDurationMin: task.duration_min
-        )
+        let snapshot = makeMutationSnapshot(for: task)
         updateTask(task, durationMin: .some(clamped))
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
@@ -2633,16 +2682,7 @@ public final class WorkspaceCoordinator: ObservableObject {
                 if diff >= 15 && diff <= 360 { dur = diff }
             }
 
-            snapshots.append(TaskMutationSnapshot(
-                taskID: task.realTaskID,
-                prevPlanAt: task.plan_at,
-                prevDueAt: task.due_at,
-                prevReminderAt: task.reminder_at,
-                prevBucket: task.bucket,
-                prevPriority: task.priority,
-                prevListID: task.list_id,
-                prevDurationMin: task.duration_min
-            ))
+            snapshots.append(makeMutationSnapshot(for: task))
 
             let nextISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: sh, minute: sm, in: tz))
             let shiftedRem = computeShiftedReminderISO(for: task, nextEffectiveISO: nextISO, in: tz)
@@ -2680,16 +2720,7 @@ public final class WorkspaceCoordinator: ObservableObject {
                 $0.status == .pending && $0.parent_id == nil && !$0.isSyntheticCompletionRow && $0.recur == nil
             }
             for task in candidates {
-                snapshots.append(TaskMutationSnapshot(
-                    taskID: task.realTaskID,
-                    prevPlanAt: task.plan_at,
-                    prevDueAt: task.due_at,
-                    prevReminderAt: task.reminder_at,
-                    prevBucket: task.bucket,
-                    prevPriority: task.priority,
-                    prevListID: task.list_id,
-                    prevDurationMin: task.duration_min
-                ))
+                snapshots.append(makeMutationSnapshot(for: task))
                 var hh = 9, mm = 0
                 if let eff = task.effectiveISO, let dt = TimeZoneHelper.parseISO(eff, defaultTimeZone: tz) {
                     let wp = TimeZoneHelper.wallParts(of: dt, in: tz)
@@ -2717,7 +2748,7 @@ public final class WorkspaceCoordinator: ObservableObject {
         let doneCount = selectedDayTasks.filter { $0.status == .done }.count
         let savedFocus = (try? activeRepo.fetchDailyReview(for: dayYMD))?.focus_minutes ?? 0
         let activeElapsed = (dayYMD == todayYMD && isFocusLocked)
-            ? max(0, focusDurationMinutes - focusRemainingSeconds / 60)
+            ? max(0, activeFocusSessionMinutes - focusRemainingSeconds / 60)
             : 0
         _ = try? activeRepo.saveDailyReview(
             dayYMD: dayYMD,
@@ -2741,7 +2772,8 @@ public final class WorkspaceCoordinator: ObservableObject {
         sealedSkewers = (try? repo.fetchSealedSkewers(limit: 12, in: tz)) ?? []
         let allChains = (try? repo.fetchAllChainGroups(forFruit: .tanghulu)) ?? []
         tanghuluChainGroups = allChains.filter { group in
-            group.contains { $0.status == .pending } || group.contains { TimeZoneHelper.ymd(of: $0.completed_at, in: tz) == selectedDayYMD }
+            group.contains { $0.status == .pending && $0.bucket == .active } ||
+            group.contains { TimeZoneHelper.ymd(of: $0.completed_at, in: tz) == selectedDayYMD }
         }
         let chainedIDs = Set(tanghuluChainGroups.flatMap { $0.map(\.id) })
         let allHawActive = (try? repo.fetchActiveTasksInFruitList(.tanghulu, todayYMD: todayYMD, in: tz)) ?? []
@@ -2757,8 +2789,9 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         // 2. 网球 · 14 日对打回合球场与待定拍发球舱
         let windowStartYMD = TimeZoneHelper.shiftYMD(todayYMD, days: -13)
+        let streakLookbackYMD = TimeZoneHelper.shiftYMD(todayYMD, days: -60)
         let dayYMDs14 = (0..<14).map { TimeZoneHelper.shiftYMD(todayYMD, days: $0 - 13) }
-        let completionDaysMap = (try? repo.fetchRecentCompletionDaysByTask(sinceYMD: windowStartYMD, in: tz)) ?? [:]
+        let recentCompletionMap = (try? repo.fetchRecentCompletionDaysByTask(sinceYMD: streakLookbackYMD, in: tz)) ?? [:]
         let allTennisActive = (try? repo.fetchActiveTasksInFruitList(.tennis, todayYMD: todayYMD, in: tz)) ?? []
 
         unruledTennisTasks = allTennisActive.filter { $0.status == .pending && $0.recur == nil }
@@ -2774,31 +2807,57 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         for task in recurringTennis {
             guard let rule = task.recur else { continue }
-            let doneSet = completionDaysMap[task.id] ?? []
-            let returnedToday = doneSet.contains(todayYMD)
+            let rawDoneSet = recentCompletionMap[task.id] ?? []
+            let returnedToday = rawDoneSet.contains(todayYMD)
             let dueYMD = TimeZoneHelper.ymd(of: task.due_at ?? task.plan_at, in: tz)
             let isDueTodayOrEarlier = (task.status == .pending && dueYMD != nil && dueYMD! <= todayYMD)
 
             if returnedToday { returnedTodayBalls += 1 }
             if isDueTodayOrEarlier && !returnedToday { pendingTodayBalls += 1 }
 
-            let candidateStarts = [
+            var candidateStarts = [
                 TimeZoneHelper.ymd(of: rule.anchor, in: tz),
                 dueYMD,
-                doneSet.min()
+                rawDoneSet.min()
             ].compactMap { $0 }
-            let earliestStartYMD = candidateStarts.min() ?? todayYMD
+            if storageMode == .online, (task.streak ?? 0) > 0 {
+                candidateStarts.append(windowStartYMD)
+            }
+            let activeSinceYMD = candidateStarts.min() ?? todayYMD
+            let seedISO = task.due_at ?? task.plan_at ?? TimeZoneHelper.formatISO(Date())
+            let scheduledSet = RecurrenceEngine.scheduledDayKeys(
+                rule: rule,
+                seedISO: seedISO,
+                fromYMD: windowStartYMD,
+                toYMD: todayYMD,
+                activeSinceYMD: activeSinceYMD,
+                in: tz
+            )
+
+            var effectiveDoneSet = rawDoneSet
+            if storageMode == .online, let onlineStreak = task.streak, onlineStreak > 0 {
+                var remainingInferred = onlineStreak - (effectiveDoneSet.contains(todayYMD) ? 1 : 0)
+                for pastDay in dayYMDs14.dropLast().reversed() {
+                    if remainingInferred <= 0 { break }
+                    if effectiveDoneSet.contains(pastDay) {
+                        remainingInferred -= 1
+                    } else if scheduledSet.contains(pastDay) {
+                        effectiveDoneSet.insert(pastDay)
+                        remainingInferred -= 1
+                    }
+                }
+            }
 
             var cells: [VolleyCellState] = []
             for dYMD in dayYMDs14 {
-                if doneSet.contains(dYMD) {
+                if effectiveDoneSet.contains(dYMD) {
                     cells.append(.returned)
                 } else if dYMD == todayYMD {
                     cells.append(isDueTodayOrEarlier ? .pendingToday : .rest)
-                } else if dYMD < earliestStartYMD {
+                } else if dYMD < activeSinceYMD {
                     cells.append(.rest)
                 } else {
-                    cells.append(Self.isRuleScheduledOnDay(rule: rule, dayYMD: dYMD, baseYMD: earliestStartYMD) ? .missed : .rest)
+                    cells.append(scheduledSet.contains(dYMD) ? .missed : .rest)
                 }
             }
 
@@ -2812,7 +2871,8 @@ public final class WorkspaceCoordinator: ObservableObject {
                     break
                 }
             }
-            let rally = max(task.streak ?? 0, trailingReturns)
+            let liveStreak = effectiveLiveStreak(for: task, recentCompletionMap: recentCompletionMap, todayYMD: todayYMD, in: tz)
+            let rally = max(liveStreak, trailingReturns)
             bestRally = max(bestRally, rally)
 
             let nextServeText: String
@@ -2825,8 +2885,10 @@ public final class WorkspaceCoordinator: ObservableObject {
                 nextServeText = Self.formatServeMomentLabel(iso: task.due_at ?? task.plan_at, todayYMD: todayYMD, in: tz, prefix: "下次发球：")
             }
 
+            var displayTask = task
+            displayTask.streak = rally > 0 ? rally : nil
             courtItems.append(TennisCourtItemSnapshot(
-                task: task,
+                task: displayTask,
                 cells14Days: cells,
                 dayYMDs14: dayYMDs14,
                 nextServeLabel: nextServeText,
@@ -2841,9 +2903,17 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         // 3. 面包 · 早/午/晚三炉烘焙托盘与七片金黄整炉
         let allBreadActive = (try? repo.fetchActiveTasksInFruitList(.bread, todayYMD: todayYMD, in: tz)) ?? []
-        let dayBreadTasks = selectedDayTasks.filter { $0.list?.kind == .bread }
-        let bakedTodayCount = dayBreadTasks.filter { $0.status == .done }.count
-        let rawMaxStreak = allBreadActive.compactMap(\.streak).max() ?? 0
+        let dayBreadTasks = selectedDayTasks.filter { $0.list?.kind == .bread }.map { item -> TaskItem in
+            var copy = item
+            let live = effectiveLiveStreak(for: item, recentCompletionMap: recentCompletionMap, todayYMD: todayYMD, in: tz)
+            copy.streak = live > 0 ? live : nil
+            return copy
+        }
+        let bakedTodayCount = todayTasks.filter { $0.list?.kind == .bread && $0.status == .done }.count
+        let liveBreadStreaks = allBreadActive.map {
+            effectiveLiveStreak(for: $0, recentCompletionMap: recentCompletionMap, todayYMD: todayYMD, in: tz)
+        }
+        let rawMaxStreak = liveBreadStreaks.max() ?? 0
         let maxStreak = max(rawMaxStreak, bakedTodayCount > 0 ? 1 : 0)
         let sliceLit: Int
         if maxStreak <= 0 {
@@ -2874,9 +2944,15 @@ public final class WorkspaceCoordinator: ObservableObject {
             eveningTasks: evening
         )
 
-        // 4. 柠檬 · 全局酸度计与鲜榨破冰队列
+        // 4. 柠檬 · 全局酸度计与鲜榨破冰队列（排除 `someday` 搁置项与已改期至明日及以后的非酸任务）
         let explicitLemonPending = ((try? repo.fetchActiveTasksInFruitList(.lemon, todayYMD: todayYMD, in: tz)) ?? [])
-            .filter { $0.status == .pending }
+            .filter { item in
+                guard item.status == .pending && item.bucket == .active else { return false }
+                if let effYMD = TimeZoneHelper.ymd(of: item.effectiveISO, in: tz), effYMD > todayYMD {
+                    return false
+                }
+                return true
+            }
         var seenSourIDs = Set<Int>()
         var mergedSour: [TaskItem] = []
         for item in (overdueTriageQueue + explicitLemonPending) {
@@ -2952,36 +3028,59 @@ public final class WorkspaceCoordinator: ObservableObject {
         return String(format: "%@%02d/%02d%@", prefix, wp.month, wp.day, hmSuffix)
     }
 
-    private static func isRuleScheduledOnDay(rule: RecurRule, dayYMD: String, baseYMD: String) -> Bool {
-        if let pol = rule.calendarPolicy, pol != .all, !CnHolidayCalendar.isWorkday(dayYMD) {
-            return false
+    private func effectiveLiveStreak(
+        for task: TaskItem,
+        recentCompletionMap: [Int: Set<String>],
+        todayYMD: String,
+        in tz: TimeZone
+    ) -> Int {
+        guard let stored = task.streak, stored > 0 else { return 0 }
+        guard let rule = task.recur, storageMode == .standalone else { return stored }
+        let doneDays = recentCompletionMap[task.realTaskID] ?? []
+        if doneDays.isEmpty { return 0 }
+        if doneDays.contains(todayYMD) { return stored }
+
+        let yesterdayYMD = TimeZoneHelper.shiftYMD(todayYMD, days: -1)
+        let lookbackYMD = TimeZoneHelper.shiftYMD(todayYMD, days: -60)
+        guard let seedISO = task.due_at ?? task.plan_at else { return stored }
+        let activeSince = [
+            TimeZoneHelper.ymd(of: rule.anchor, in: tz),
+            doneDays.min()
+        ].compactMap { $0 }.min() ?? lookbackYMD
+        let pastRequired = RecurrenceEngine.scheduledDayKeys(
+            rule: rule,
+            seedISO: seedISO,
+            fromYMD: lookbackYMD,
+            toYMD: yesterdayYMD,
+            activeSinceYMD: activeSince,
+            in: tz
+        )
+        if let lastRequired = pastRequired.max(), !doneDays.contains(lastRequired) {
+            return 0
         }
-        let step = max(1, rule.interval)
-        switch rule.freq {
-        case .daily:
-            let diff = TimeZoneHelper.diffDays(from: baseYMD, to: dayYMD)
-            return diff >= 0 && diff % step == 0
-        case .weekly:
-            guard let dNum = TimeZoneHelper.daysFromYMD(dayYMD),
-                  let bNum = TimeZoneHelper.daysFromYMD(baseYMD) else { return false }
-            let dow = TimeZoneHelper.weekday0Sun(forDays: dNum)
-            let wanted = (rule.byWeekday?.isEmpty == false) ? rule.byWeekday! : [TimeZoneHelper.weekday0Sun(forDays: bNum)]
-            guard wanted.contains(dow) else { return false }
-            let dMon = dNum - ((dow + 6) % 7)
-            let bMon = bNum - ((TimeZoneHelper.weekday0Sun(forDays: bNum) + 6) % 7)
-            let weekDiff = (dMon - bMon) / 7
-            return weekDiff >= 0 && weekDiff % step == 0
-        case .monthly:
-            guard let (_, _, dom) = TimeZoneHelper.parseYMD(dayYMD),
-                  let (_, _, bDom) = TimeZoneHelper.parseYMD(baseYMD) else { return false }
-            if let mds = rule.byMonthday, !mds.isEmpty {
-                return mds.contains(dom)
+        return stored
+    }
+
+    private static func alignSeedDayToPreset(_ rawYMD: String, preset: TennisServePreset) -> String {
+        var cur = rawYMD
+        switch preset {
+        case .daily, .weeklySameDay:
+            return cur
+        case .weekdayMonFri:
+            for _ in 0..<7 {
+                if let d = TimeZoneHelper.daysFromYMD(cur) {
+                    let dow = TimeZoneHelper.weekday0Sun(forDays: d)
+                    if dow >= 1 && dow <= 5 { return cur }
+                }
+                cur = TimeZoneHelper.shiftYMD(cur, days: 1)
             }
-            return dom == bDom
-        case .yearly:
-            guard let (_, m, d) = TimeZoneHelper.parseYMD(dayYMD),
-                  let (_, bm, bd) = TimeZoneHelper.parseYMD(baseYMD) else { return false }
-            return m == bm && d == bd
+            return cur
+        case .cnWorkday:
+            for _ in 0..<30 {
+                if CnHolidayCalendar.isWorkday(cur) { return cur }
+                cur = TimeZoneHelper.shiftYMD(cur, days: 1)
+            }
+            return cur
         }
     }
 
@@ -3002,9 +3101,11 @@ public final class WorkspaceCoordinator: ObservableObject {
 
     /// 在指定任务所在延续链的**链尾**追加一颗后续任务（严守 `AGENTS.md`：新任务永远接在链的最后一颗后面）
     @discardableResult
-    public func appendContinuationTask(after sourceTask: TaskItem, title rawTitle: String) -> TaskItem? {
+    public func appendContinuationTask(after inputSource: TaskItem, title rawTitle: String) -> TaskItem? {
         let clean = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, !sourceTask.isSyntheticCompletionRow, sourceTask.parent_id == nil else { return nil }
+        guard !clean.isEmpty, !inputSource.isSyntheticCompletionRow else { return nil }
+        let sourceTask = (try? activeRepo.fetchTask(byID: inputSource.realTaskID)) ?? inputSource
+        guard sourceTask.parent_id == nil else { return nil }
         let tailID = (try? activeRepo.resolveChainTailID(startingFrom: sourceTask.realTaskID)) ?? sourceTask.realTaskID
         let tailTask = (try? activeRepo.fetchTask(byID: tailID)) ?? sourceTask
 
@@ -3039,9 +3140,10 @@ public final class WorkspaceCoordinator: ObservableObject {
     }
 
     /// 将当前任务从延续链中断开（若其后还挂着后继，一并安全解开直接后继或独立成篇，支持 Undo）
-    public func unlinkTaskFromChain(_ task: TaskItem) {
-        guard !task.isSyntheticCompletionRow, task.chain != nil else { return }
-        let members = chainMembers(for: task)
+    public func unlinkTaskFromChain(_ inputTask: TaskItem) {
+        guard !inputTask.isSyntheticCompletionRow else { return }
+        let members = chainMembers(for: inputTask)
+        guard let task = members.first(where: { $0.id == inputTask.realTaskID }), task.chain != nil else { return }
         var snapshots: [TaskMutationSnapshot] = []
 
         if task.prev_id != nil {
@@ -3066,10 +3168,18 @@ public final class WorkspaceCoordinator: ObservableObject {
         }
     }
 
-    /// 子果上下移动或拖拽重排（更新 `sort_order` 并刷新 `subtasksByParent`）
+    /// 子果上下移动或拖拽重排（更新本地 `sort_order` 并在联机模式下同步调用 `PATCH /api/v1/tasks/reorder`）
     public func reorderSubtasks(parentID: Int, orderedSubtaskIDs: [Int]) {
         try? activeRepo.reorderSubtasks(parentID: parentID, orderedSubtaskIDs: orderedSubtaskIDs)
         reloadAllFromActiveRepo()
+        if storageMode == .online, let session = authSession {
+            let serverIDs = orderedSubtaskIDs.filter { $0 > 0 }
+            if !serverIDs.isEmpty {
+                Task {
+                    try? await self.apiClient.reorderTasks(session: session, ids: serverIDs)
+                }
+            }
+        }
     }
 
     /// 糖葫芦「拔签盖『收』印」仪式：完结满串项目，播放 1.4s 竹签抽起 + 朱砂方印落下，并挂入顶部「收签陈列架」
@@ -3093,14 +3203,17 @@ public final class WorkspaceCoordinator: ObservableObject {
         activeSealCeremonyTitle = nil
     }
 
-    /// 网球「一键发球定拍器」：为无循环任务赋予每天/工作日/法定工作日/每周循环并对齐锚点（全程可一键撤销）
-    public func applyTennisServePreset(_ task: TaskItem, preset: TennisServePreset) {
-        guard !task.isSyntheticCompletionRow else { return }
+    /// 网球「一键发球定拍器」：为无循环顶层任务赋予每天/工作日/法定工作日/每周循环并对齐首个有效工作日锚点（全程可一键撤销）
+    public func applyTennisServePreset(_ inputTask: TaskItem, preset: TennisServePreset) {
+        guard !inputTask.isSyntheticCompletionRow else { return }
+        let task = (try? activeRepo.fetchTask(byID: inputTask.realTaskID)) ?? inputTask
+        guard task.parent_id == nil else { return }
         let tz = activeTimeZone
-        let snap = makeMutationSnapshot(for: task)
         let tennisListID = lists.first(where: { $0.kind == .tennis })?.id ?? task.list_id
+        let snapshots = makeMutationSnapshotsForListChange(task, nextListID: tennisListID)
 
-        let anchorDayYMD = max(todayYMD, TimeZoneHelper.ymd(of: task.effectiveISO, in: tz) ?? selectedDayYMD)
+        let rawAnchorYMD = max(todayYMD, TimeZoneHelper.ymd(of: task.effectiveISO, in: tz) ?? selectedDayYMD)
+        let anchorDayYMD = Self.alignSeedDayToPreset(rawAnchorYMD, preset: preset)
         var hh = 9, mm = 0
         if let eff = task.effectiveISO, let dt = TimeZoneHelper.parseISO(eff, defaultTimeZone: tz) {
             let wp = TimeZoneHelper.wallParts(of: dt, in: tz)
@@ -3117,6 +3230,7 @@ public final class WorkspaceCoordinator: ObservableObject {
         }
 
         let rule = preset.makeRule(referenceYMD: anchorDayYMD)
+        let shiftedRem = computeShiftedReminderISO(for: task, nextEffectiveISO: seedDueISO, in: tz)
         if pendingServeRuleTaskID == task.realTaskID {
             pendingServeRuleTaskID = nil
         }
@@ -3126,13 +3240,14 @@ public final class WorkspaceCoordinator: ObservableObject {
             listID: .some(tennisListID),
             planAt: .some(seedDueISO),
             dueAt: .some(seedDueISO),
+            reminderAt: shiftedRem,
             bucket: .active,
             recur: .some(rule)
         )
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
             message: "已发球定拍「\(preset.label)」· \(task.title)",
-            kind: .batchMutated(snapshots: [snap]),
+            kind: .batchMutated(snapshots: snapshots),
             createdAt: Date()
         ))
     }
@@ -3170,10 +3285,16 @@ public final class WorkspaceCoordinator: ObservableObject {
         return created
     }
 
-    /// 柠檬破冰台「切一刀 · 5 分钟破冰」：自动拆出零压力 5m 起步子任务（已有未完子果则直接复用首颗），可选同步开启 5 分钟破冰微专注
+    /// 柠檬破冰台「切一刀 · 5 分钟破冰」：自动拆出零压力 5m 起步子任务（已有未完子果则直接复用首颗），可选同步开启 5 分钟破冰微专注（不覆盖用户默认番茄时长偏好）
     @discardableResult
-    public func sliceLemonIcebreaker(_ task: TaskItem, startFiveMinFocus: Bool = false) -> TaskItem? {
-        guard !task.isSyntheticCompletionRow, task.parent_id == nil else { return nil }
+    public func sliceLemonIcebreaker(
+        _ inputTask: TaskItem,
+        startFiveMinFocus: Bool = false,
+        recordUndo: Bool = true
+    ) -> TaskItem? {
+        guard !inputTask.isSyntheticCompletionRow else { return nil }
+        let task = (try? activeRepo.fetchTask(byID: inputTask.realTaskID)) ?? inputTask
+        guard task.parent_id == nil else { return nil }
         let existingSubs = (try? activeRepo.fetchSubtasks(parentID: task.realTaskID)) ?? []
         var sliceSub = existingSubs.first(where: { $0.status == .pending })
 
@@ -3187,20 +3308,27 @@ public final class WorkspaceCoordinator: ObservableObject {
                 bucket: .active
             )) {
                 sliceSub = created
-                pushUndoTicket(UndoTicket(
-                    id: UUID().uuidString,
-                    message: "已切出 5 分钟破冰首步 · \(task.title)",
-                    kind: .batchCreated(taskIDs: [created.realTaskID]),
-                    createdAt: Date()
-                ))
+                if recordUndo {
+                    pushUndoTicket(UndoTicket(
+                        id: UUID().uuidString,
+                        message: "已切出 5 分钟破冰首步 · \(task.title)",
+                        kind: .batchCreated(taskIDs: [created.realTaskID]),
+                        createdAt: Date()
+                    ))
+                }
             }
         }
 
         expandedSubtaskParentIDs.insert(task.realTaskID)
         if startFiveMinFocus, let targetSlice = sliceSub {
-            focusDurationMinutes = 5
             isFocusZipperExpanded = true
-            toggleFocusZipper(locked: true, taskTitle: targetSlice.title, taskID: task.realTaskID)
+            toggleFocusZipper(
+                locked: true,
+                taskTitle: targetSlice.title,
+                taskID: task.realTaskID,
+                overrideDurationMinutes: 5
+            )
+            reloadAllFromActiveRepo()
         } else {
             reloadAllFromActiveRepo()
         }
@@ -3220,17 +3348,21 @@ public final class WorkspaceCoordinator: ObservableObject {
         return "5m 破冰：先打开并写下「\(short)」第一小段"
     }
 
-    /// 跨区物理「拖入果袋即赋性」：将待办非循环任务拖入任一磨砂果袋，归入清单并赋予该果子的招牌能力（全程可一键撤销）
+    /// 跨区物理「拖入果袋即赋性」：将待办非循环任务拖入任一磨砂果袋，归入清单并赋予该果子的招牌能力（全程单票据原子一键撤销）
     @discardableResult
-    public func endowTaskIntoFruitPocket(_ task: TaskItem, targetFruit: FruitKind) -> Bool {
-        if task.isSyntheticCompletionRow || task.virtualOccurrence || task.status != .pending || task.recur != nil {
+    public func endowTaskIntoFruitPocket(_ inputTask: TaskItem, targetFruit: FruitKind) -> Bool {
+        if inputTask.isSyntheticCompletionRow || inputTask.virtualOccurrence {
+            return false
+        }
+        let task = (try? activeRepo.fetchTask(byID: inputTask.realTaskID)) ?? inputTask
+        if task.status != .pending || task.recur != nil || task.parent_id != nil {
             return false
         }
         guard let targetListID = lists.first(where: { $0.kind.fruit == targetFruit })?.id else {
             return false
         }
         let tz = activeTimeZone
-        let snap = makeMutationSnapshot(for: task)
+        let snapshots = makeMutationSnapshotsForListChange(task, nextListID: targetListID)
 
         switch targetFruit {
         case .tanghulu:
@@ -3240,7 +3372,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             pushUndoTicket(UndoTicket(
                 id: UUID().uuidString,
                 message: "已入糖葫芦串签 · \(task.title)",
-                kind: .batchMutated(snapshots: [snap]),
+                kind: .batchMutated(snapshots: snapshots),
                 createdAt: Date()
             ))
 
@@ -3250,7 +3382,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             pushUndoTicket(UndoTicket(
                 id: UUID().uuidString,
                 message: "已入网球场 · 请选择发球节奏 · \(task.title)",
-                kind: .batchMutated(snapshots: [snap]),
+                kind: .batchMutated(snapshots: snapshots),
                 createdAt: Date()
             ))
 
@@ -3279,14 +3411,19 @@ public final class WorkspaceCoordinator: ObservableObject {
             pushUndoTicket(UndoTicket(
                 id: UUID().uuidString,
                 message: "已入面包三炉托盘 · \(task.title)",
-                kind: .batchMutated(snapshots: [snap]),
+                kind: .batchMutated(snapshots: snapshots),
                 createdAt: Date()
             ))
 
         case .lemon:
             updateTask(task, listID: .some(targetListID), bucket: .active)
+            var autoCreatedIDs: [Int] = []
             if task.subtasks.total == 0 {
-                _ = sliceLemonIcebreaker(task, startFiveMinFocus: false)
+                let existingIds = Set(((try? activeRepo.fetchSubtasks(parentID: task.realTaskID)) ?? []).map(\.realTaskID))
+                if let createdSlice = sliceLemonIcebreaker(task, startFiveMinFocus: false, recordUndo: false),
+                   !existingIds.contains(createdSlice.realTaskID) {
+                    autoCreatedIDs.append(createdSlice.realTaskID)
+                }
             } else {
                 expandedSubtaskParentIDs.insert(task.realTaskID)
                 reloadAllFromActiveRepo()
@@ -3294,13 +3431,22 @@ public final class WorkspaceCoordinator: ObservableObject {
             pushUndoTicket(UndoTicket(
                 id: UUID().uuidString,
                 message: "已入鲜榨破冰台 · \(task.title)",
-                kind: .batchMutated(snapshots: [snap]),
+                kind: .batchMutated(snapshots: snapshots, createdTaskIDs: autoCreatedIDs),
                 createdAt: Date()
             ))
         }
 
         triggerInkBloom(normX: 0.5, normY: 0.48, colorHex: targetFruit.defaultColorHex)
         return true
+    }
+
+    private func makeMutationSnapshotsForListChange(_ task: TaskItem, nextListID: Int?) -> [TaskMutationSnapshot] {
+        var snaps = [makeMutationSnapshot(for: task)]
+        if nextListID != task.list_id,
+           let succ = try? activeRepo.fetchDirectActiveSuccessor(of: task.realTaskID) {
+            snaps.append(makeMutationSnapshot(for: succ))
+        }
+        return snaps
     }
 
     private func makeMutationSnapshot(for task: TaskItem) -> TaskMutationSnapshot {

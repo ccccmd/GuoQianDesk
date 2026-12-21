@@ -310,13 +310,7 @@ namespace GuoQianDesk.Windows.Views
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 3, 0)
                 });
-                TennisServePreset[] quickServePresets =
-                {
-                    TennisServePreset.Daily,
-                    TennisServePreset.WeekdayMonFri,
-                    TennisServePreset.WeeklySameDay
-                };
-                foreach (var preset in quickServePresets)
+                foreach (var preset in TennisServePresetExtensions.All)
                 {
                     var capturedPreset = preset;
                     var spPill = new Border
@@ -1553,7 +1547,7 @@ namespace GuoQianDesk.Windows.Views
                     onClick: () =>
                     {
                         if (selSteps <= 0) return;
-                        SaveIfDirty();
+                        if (!SaveIfDirty()) return;
                         _onCommitDecomposedSteps(_decomposedSteps);
                         Close();
                     });
@@ -1574,7 +1568,7 @@ namespace GuoQianDesk.Windows.Views
             // 单条软胶橡皮擦抹去滑轨（之前插入网球发球定拍与延续链管理区）
             bool isTennisSelected = _lists.FirstOrDefault(l => l.Id == _selectedListId)?.Kind == ListKind.Tennis ||
                                     (!_selectedListId.HasValue && _task.FruitKind == FruitKind.Tennis);
-            if (_onApplyServePreset != null && !_task.VirtualOccurrence && isTennisSelected)
+            if (_onApplyServePreset != null && _task.Recur == null && !_task.VirtualOccurrence && isTennisSelected)
             {
                 var serveBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
                 serveBar.Children.Add(new TextBlock

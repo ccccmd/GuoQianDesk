@@ -298,6 +298,13 @@ namespace GuoQianDesk.Core.Sync
             return env.Task;
         }
 
+        public async Task ReorderTasksAsync(AuthSession session, IReadOnlyList<int> ids, CancellationToken ct = default)
+        {
+            var positiveIds = ids.Where(x => x > 0).ToList();
+            if (positiveIds.Count == 0) return;
+            await RequestAsync<JsonObject>(session.Origin, "/tasks/reorder", HttpMethod.Patch, new { ids = positiveIds }, session.Token, session.User.Id, ct);
+        }
+
         public Task<SyncPullResponse> SyncPullAsync(AuthSession session, int? epoch, int? sinceSeq, CancellationToken ct = default)
         {
             var qs = (epoch.HasValue && sinceSeq.HasValue) ? $"?epoch={epoch.Value}&since_seq={sinceSeq.Value}" : "";

@@ -78,7 +78,7 @@ public struct StickerRootView: View {
             case .focusPill:
                 FocusIncensePillStageView(
                     remainingSeconds: store.focusRemainingSeconds,
-                    durationMinutes: store.focusDurationMinutes,
+                    durationMinutes: store.isFocusLocked ? store.activeFocusSessionMinutes : store.focusDurationMinutes,
                     boundTaskTitle: store.focusBoundTaskTitle,
                     palette: palette,
                     themeStyle: store.themeStyle,
@@ -382,7 +382,7 @@ public struct StickerRootView: View {
                         ZipperFocusCapsule(
                             isLocked: store.isFocusLocked,
                             remainingSeconds: store.focusRemainingSeconds,
-                            durationMinutes: store.focusDurationMinutes,
+                            durationMinutes: store.isFocusLocked ? store.activeFocusSessionMinutes : store.focusDurationMinutes,
                             palette: palette,
                             onToggleLock: { locked in
                                 store.toggleFocusZipper(locked: locked)
@@ -556,6 +556,34 @@ public struct StickerRootView: View {
                             },
                             onEraseDeleteTask: { item in
                                 store.deleteTaskWithEraser(item)
+                            },
+                            chainMembersProvider: { item in
+                                store.chainMembers(for: item)
+                            },
+                            onAiDecompose: { item, nextTitle, nextNotes in
+                                let onlineSess: AuthSession? = (store.storageMode == .online) ? store.authSession : nil
+                                let remoteTaskID: Int? = (store.storageMode == .online && item.realTaskID > 0) ? item.realTaskID : nil
+                                let res = await store.aiClient.decomposeTaskGoal(
+                                    taskID: remoteTaskID,
+                                    title: nextTitle,
+                                    notes: nextNotes,
+                                    onlineSession: onlineSess,
+                                    directConfig: store.aiConfig,
+                                    directApiKey: store.loadSavedAiApiKey()
+                                )
+                                return res.steps
+                            },
+                            onCommitDecomposedSteps: { item, steps in
+                                _ = store.commitDecomposedSubtasks(for: item, steps: steps)
+                            },
+                            onAppendChainContinuation: { item, contTitle in
+                                _ = store.appendContinuationTask(after: item, title: contTitle)
+                            },
+                            onUnlinkChain: { item in
+                                store.unlinkTaskFromChain(item)
+                            },
+                            onApplyServePreset: { item, preset in
+                                store.applyTennisServePreset(item, preset: preset)
                             }
                         )
                     } else if isExpanded, case .fruit(let activeFruit) = store.basketFilter, store.isFruitAtelierActive {
@@ -635,7 +663,7 @@ public struct StickerRootView: View {
                 if store.isFocusLocked && store.isIncenseCurtainOpen {
                     IncenseZenCurtainView(
                         remainingSeconds: store.focusRemainingSeconds,
-                        durationMinutes: store.focusDurationMinutes,
+                        durationMinutes: store.isFocusLocked ? store.activeFocusSessionMinutes : store.focusDurationMinutes,
                         boundTaskTitle: store.focusBoundTaskTitle,
                         palette: palette,
                         onCollapseCurtain: {
@@ -780,10 +808,12 @@ public struct StickerRootView: View {
                     .keyboardShortcut(",", modifiers: .command)
                     .opacity(0)
 
-                    if store.isCommandPaletteOpen || store.isOverdueTriageOpen || store.isIncenseCurtainOpen {
+                    if store.activeSealCeremonyTitle != nil || store.isCommandPaletteOpen || store.isOverdueTriageOpen || store.isIncenseCurtainOpen {
                         Button("") {
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                                if store.isCommandPaletteOpen {
+                                if store.activeSealCeremonyTitle != nil {
+                                    store.dismissSealCeremony()
+                                } else if store.isCommandPaletteOpen {
                                     store.isCommandPaletteOpen = false
                                 } else if store.isOverdueTriageOpen {
                                     store.isOverdueTriageOpen = false
@@ -917,6 +947,9 @@ public struct StickerRootView: View {
                                             }
                                         }
                                     }
+                                }
+                                .onDisappear {
+                                    dragSession.unregisterSpringTrigger(id: "listmode-\(mode.rawValue)")
                                 }
                         }
                     )

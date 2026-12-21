@@ -229,10 +229,15 @@ namespace GuoQianDesk.Core.Storage
                 CREATE INDEX IF NOT EXISTS idx_completions_task ON completions(task_id);
             ");
 
-            // 兼容旧版库补列与 Schema v3 扩展表
+            // 兼容旧版库（v1.0 ~ v2.2.x）幂等补列与 Schema v4 扩展表/索引
+            EnsureColumnExists("tasks", "client_temp_id", "TEXT");
+            EnsureColumnExists("tasks", "remind_offset_min", "INTEGER");
+            EnsureColumnExists("tasks", "duration_min", "INTEGER");
+            EnsureColumnExists("tasks", "prev_id", "INTEGER");
             EnsureColumnExists("completions", "previous_due_at", "TEXT");
             EnsureColumnExists("outbox_mutations", "is_permanent_error", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumnExists("merged_fingerprints", "remote_entity_id", "INTEGER");
+            ExecNonQuery("CREATE INDEX IF NOT EXISTS idx_tasks_prev ON tasks(prev_id);");
 
             ExecNonQuery(@"
                 CREATE TABLE IF NOT EXISTS countdowns (
@@ -1626,7 +1631,19 @@ namespace GuoQianDesk.Core.Storage
                     {
                         payload.Remove("list_id");
                         payload.Remove("parent_id");
+                        payload.Remove("prev_id");
                         payload["bucket"] = "active";
+                        if (!string.IsNullOrEmpty(row.Item.TempId))
+                        {
+                            using var rst = _conn.CreateCommand();
+                            rst.Transaction = tx;
+                            rst.CommandText = @"
+                                UPDATE tasks
+                                SET list_id = NULL, parent_id = NULL, prev_id = NULL, bucket = 'active'
+                                WHERE client_temp_id = $tmp;";
+                            rst.Parameters.AddWithValue("$tmp", row.Item.TempId);
+                            rst.ExecuteNonQuery();
+                        }
                     }
 
                     using var upd = _conn.CreateCommand();
@@ -3138,10 +3155,19 @@ namespace GuoQianDesk.Core.Storage
             lock (_lock)
             {
                 var top = FetchAllActiveTasksRawInLock()
-                    .Where(t => !t.ParentId.HasValue && t.List?.Kind.ToFruit() == fruit)
+                    .Where(t => !t.ParentId.HasValue && t.Bucket == TaskBucket.Active && t.List?.Kind.ToFruit() == fruit)
                     .ToList();
                 top.Sort((a, b) => CompareTasksForDisplay(a, b, todayYmd, tz));
                 return top;
+            }
+        }
+
+        public TaskItem? FetchDirectActiveSuccessor(int taskId)
+        {
+            lock (_lock)
+            {
+                return FetchAllActiveTasksRawInLock()
+                    .FirstOrDefault(t => !t.ParentId.HasValue && t.PrevId == taskId);
             }
         }
 

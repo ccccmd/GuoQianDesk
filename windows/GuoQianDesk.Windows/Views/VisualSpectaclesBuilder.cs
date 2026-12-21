@@ -955,12 +955,21 @@ namespace GuoQianDesk.Windows.Views
                     .Select(e => new IcsAndTimelineLayoutEngine.TimelineInputBlock(e.StartMin, e.EndMin))
                     .ToList();
                 var layout = IcsAndTimelineLayoutEngine.LayoutColumnBlocks(inputBlocks, _expandAllLanes ? 4 : 2);
-                int conflictCount = 0;
-                for (int ci = 0; ci < entries.Count && ci < layout.Placements.Count; ci++)
+
+                // 仅在未完成待办与外部有效 ICS 日程之间判定真实撞期（已完成任务不触发虚假红色「撞期」警报）
+                var activeIndices = Enumerable.Range(0, entries.Count)
+                    .Where(i => entries[i].Task?.Status != TaskStatus.Done)
+                    .ToList();
+                var activeLayout = IcsAndTimelineLayoutEngine.LayoutColumnBlocks(
+                    activeIndices.Select(i => inputBlocks[i]).ToList(),
+                    _expandAllLanes ? 4 : 2);
+                var activeConflictIndices = new HashSet<int>();
+                for (int ai = 0; ai < activeIndices.Count && ai < activeLayout.Placements.Count; ai++)
                 {
-                    if (layout.Placements[ci].HasConflict && entries[ci].Task?.Status != TaskStatus.Done)
-                        conflictCount++;
+                    if (activeLayout.Placements[ai].HasConflict)
+                        activeConflictIndices.Add(activeIndices[ai]);
                 }
+                int conflictCount = activeConflictIndices.Count;
                 if (conflictCount > 0 && !_previewDurationByTaskId.Any())
                 {
                     _hintTb.Text = $"撞期 {conflictCount} 项 · 已双车道并排";
@@ -982,10 +991,11 @@ namespace GuoQianDesk.Windows.Views
                     double blockY = (entry.StartMin - _startHour * 60.0) / 60.0 * _hourHeight;
                     double rawH = (entry.EndMin - entry.StartMin) / 60.0 * _hourHeight;
                     double blockH = Math.Max(21.0, rawH - 2.0); // 首尾相接留 2px 呼吸缝
+                    bool hasActiveConflict = activeConflictIndices.Contains(idx);
 
                     var blockEl = entry.Task != null
-                        ? BuildTaskTimeBlock(entry.Task, entry.TimeLabel, placement, blockW, blockH)
-                        : BuildIcsTimeBlock(entry.IcsEvent!, entry.TimeLabel, placement, blockW, blockH);
+                        ? BuildTaskTimeBlock(entry.Task, entry.TimeLabel, hasActiveConflict, blockW, blockH)
+                        : BuildIcsTimeBlock(entry.IcsEvent!, entry.TimeLabel, hasActiveConflict, blockW, blockH);
 
                     SetLeft(blockEl, blockX);
                     SetTop(blockEl, blockY);
@@ -1034,7 +1044,7 @@ namespace GuoQianDesk.Windows.Views
             private FrameworkElement BuildTaskTimeBlock(
                 TaskItem task,
                 string timeLabel,
-                IcsAndTimelineLayoutEngine.TimelineBlockPlacement placement,
+                bool hasActiveConflict,
                 double width,
                 double height)
             {
@@ -1069,7 +1079,7 @@ namespace GuoQianDesk.Windows.Views
                 Grid.SetColumn(titleTb, 1);
                 head.Children.Add(titleTb);
 
-                if (placement.HasConflict && !isDone)
+                if (hasActiveConflict && !isDone)
                 {
                     var conflictBadge = new Border
                     {
@@ -1130,10 +1140,10 @@ namespace GuoQianDesk.Windows.Views
                     Background = isDone
                         ? OrchardTheme.Brush(_palette.TrayBg, 0.85)
                         : OrchardTheme.Brush(tone, _palette.IsDark ? 0.88 : 0.92),
-                    BorderBrush = placement.HasConflict && !isDone
+                    BorderBrush = hasActiveConflict && !isDone
                         ? OrchardTheme.Brush(_palette.Brand)
                         : OrchardTheme.Brush(accent, isDone ? 0.32 : 0.62),
-                    BorderThickness = new Thickness(placement.HasConflict && !isDone ? 1.2 : 0.9),
+                    BorderThickness = new Thickness(hasActiveConflict && !isDone ? 1.2 : 0.9),
                     Child = hostGrid
                 };
 
@@ -1209,7 +1219,7 @@ namespace GuoQianDesk.Windows.Views
             private FrameworkElement BuildIcsTimeBlock(
                 SubscribedCalendarEvent ev,
                 string timeLabel,
-                IcsAndTimelineLayoutEngine.TimelineBlockPlacement placement,
+                bool hasActiveConflict,
                 double width,
                 double height)
             {
@@ -1243,7 +1253,7 @@ namespace GuoQianDesk.Windows.Views
                 Grid.SetColumn(titleTb, 0);
                 head.Children.Add(titleTb);
 
-                if (placement.HasConflict)
+                if (hasActiveConflict)
                 {
                     var cb = new Border
                     {

@@ -76,9 +76,24 @@ namespace GuoQianDesk.Core.Sync
                 remoteTopSigToId.TryAdd(sig, r.Id);
             }
 
-            var orderedLocal = localTasks
-                .OrderBy(t => t.ParentId.HasValue ? 1 : 0)
-                .ThenBy(t => t.Id)
+            var topById = localTasks.Where(t => !t.ParentId.HasValue).ToDictionary(t => t.Id, t => t);
+            var orderedTop = new List<TaskItem>();
+            var emittedTop = new HashSet<int>();
+            var visitingTop = new HashSet<int>();
+            void EmitTopTask(TaskItem t)
+            {
+                if (emittedTop.Contains(t.Id) || visitingTop.Contains(t.Id)) return;
+                visitingTop.Add(t.Id);
+                if (t.PrevId is int prev && topById.TryGetValue(prev, out var pred))
+                    EmitTopTask(pred);
+                visitingTop.Remove(t.Id);
+                emittedTop.Add(t.Id);
+                orderedTop.Add(t);
+            }
+            foreach (var topTask in localTasks.Where(t => !t.ParentId.HasValue).OrderBy(t => t.Id))
+                EmitTopTask(topTask);
+            var orderedLocal = orderedTop
+                .Concat(localTasks.Where(t => t.ParentId.HasValue).OrderBy(t => t.Id))
                 .ToList();
 
             var mutations = new List<MutationItem>();
@@ -141,10 +156,18 @@ namespace GuoQianDesk.Core.Sync
                     else if (localParentToRemoteId.TryGetValue(pid, out int remotePid))
                         payload["parent_id"] = remotePid;
                 }
+                if (!task.ParentId.HasValue && task.PrevId is int prevId)
+                {
+                    if (localParentToRemoteId.TryGetValue(prevId, out int remotePrev))
+                        payload["prev_id"] = remotePrev;
+                    else if (localIdToTempId.TryGetValue(prevId, out var prevTemp))
+                        payload["prev_id"] = prevTemp;
+                }
 
                 if (task.DueAt != null) payload["due_at"] = task.DueAt;
                 if (task.PlanAt != null) payload["plan_at"] = task.PlanAt;
                 if (task.ReminderAt != null) payload["reminder_at"] = task.ReminderAt;
+                if (task.RemindOffsetMin.HasValue) payload["remind_offset_min"] = task.RemindOffsetMin.Value;
                 if (task.DurationMin.HasValue) payload["duration_min"] = task.DurationMin.Value;
 
                 if (task.Recur != null)
