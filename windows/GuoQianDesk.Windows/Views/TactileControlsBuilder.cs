@@ -1445,7 +1445,7 @@ namespace GuoQianDesk.Windows.Views
             string[] cnMonths = { "一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月" };
             string[] cnWeeks = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
             int dow = TimeZoneHelper.Weekday0Sun(dayYmd);
-            string monthWeekText = $"{cnMonths[Math.Clamp(monthIdx - 1, 0, 11)]} · {cnWeeks[Math.Clamp(dow, 0, 6)]}";
+            string monthWeekText = $"{cnMonths[Math.Clamp(monthIdx - 1, 0, 11)]}·{cnWeeks[Math.Clamp(dow, 0, 6)]}";
 
             var rootRow = new Grid
             {
@@ -1454,10 +1454,10 @@ namespace GuoQianDesk.Windows.Views
             rootRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             rootRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            // 左侧 40x35 双孔手撕台历牌
+            // 左侧 38x34 双孔手撕台历牌
             var calPageStack = new StackPanel { Orientation = Orientation.Vertical };
 
-            var topBarGrid = new Grid { Width = 40, Height = 9 };
+            var topBarGrid = new Grid { Width = 38, Height = 9 };
             topBarGrid.Children.Add(new Border
             {
                 CornerRadius = new CornerRadius(6.5, 6.5, 0, 0),
@@ -1469,22 +1469,22 @@ namespace GuoQianDesk.Windows.Views
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            holesRow.Children.Add(new Ellipse { Width = 3, Height = 3, Fill = OrchardTheme.Brush(palette.Bg), Margin = new Thickness(0, 0, 7, 0) });
-            holesRow.Children.Add(new Ellipse { Width = 3, Height = 3, Fill = OrchardTheme.Brush(palette.Bg), Margin = new Thickness(7, 0, 0, 0) });
+            holesRow.Children.Add(new Ellipse { Width = 3, Height = 3, Fill = OrchardTheme.Brush(palette.Bg), Margin = new Thickness(0, 0, 6.5, 0) });
+            holesRow.Children.Add(new Ellipse { Width = 3, Height = 3, Fill = OrchardTheme.Brush(palette.Bg), Margin = new Thickness(6.5, 0, 0, 0) });
             topBarGrid.Children.Add(holesRow);
             calPageStack.Children.Add(topBarGrid);
 
             calPageStack.Children.Add(new Border
             {
-                Width = 40,
-                Height = 26,
+                Width = 38,
+                Height = 25,
                 CornerRadius = new CornerRadius(0, 0, 6.5, 6.5),
                 Background = OrchardTheme.Brush(palette.CardRaised),
                 Child = new TextBlock
                 {
                     Text = dayNum.ToString(CultureInfo.InvariantCulture),
                     FontFamily = OrchardTheme.PrimaryFont,
-                    FontSize = 18,
+                    FontSize = 17.5,
                     FontWeight = FontWeights.Bold,
                     Foreground = OrchardTheme.Brush(palette.Ink),
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -1494,8 +1494,8 @@ namespace GuoQianDesk.Windows.Views
 
             var calCard = new Border
             {
-                Width = 40,
-                Height = 35,
+                Width = 38,
+                Height = 34,
                 CornerRadius = new CornerRadius(7),
                 BorderBrush = OrchardTheme.Brush(isToday ? palette.Brand : palette.LineStrong, isToday ? 0.65 : 1.0),
                 BorderThickness = new Thickness(1),
@@ -1522,7 +1522,7 @@ namespace GuoQianDesk.Windows.Views
             {
                 Orientation = Orientation.Vertical,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(8.5, 0, 4, 0)
+                Margin = new Thickness(6.5, 0, 3, 0)
             };
 
             var topLine = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -1530,7 +1530,7 @@ namespace GuoQianDesk.Windows.Views
             {
                 Text = monthWeekText,
                 FontFamily = OrchardTheme.PrimaryFont,
-                FontSize = 12,
+                FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = OrchardTheme.Brush(palette.Ink),
                 VerticalAlignment = VerticalAlignment.Center
@@ -1543,7 +1543,7 @@ namespace GuoQianDesk.Windows.Views
                     CornerRadius = new CornerRadius(7),
                     Background = OrchardTheme.Brush(palette.BrandSoft),
                     Padding = new Thickness(5, 1, 5, 1),
-                    Margin = new Thickness(5, 0, 0, 0),
+                    Margin = new Thickness(4, 0, 0, 0),
                     Child = new TextBlock
                     {
                         Text = "回今天",
@@ -1576,12 +1576,12 @@ namespace GuoQianDesk.Windows.Views
                     Background = OrchardTheme.Brush(almanac.IsExactTermDay ? palette.Brand : palette.BrandSoft),
                     BorderBrush = OrchardTheme.Brush(palette.Brand, 0.32),
                     BorderThickness = new Thickness(0.8),
-                    Padding = new Thickness(5, 1.0, 5, 1.0),
+                    Padding = new Thickness(4.2, 1.0, 4.2, 1.0),
                     Child = new TextBlock
                     {
                         Text = sealLabel,
                         FontFamily = OrchardTheme.SerifFont,
-                        FontSize = 9.5,
+                        FontSize = 9.2,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = OrchardTheme.Brush(almanac.IsExactTermDay ? palette.OnBrand : palette.Brand)
                     }

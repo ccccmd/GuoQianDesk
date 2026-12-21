@@ -1589,13 +1589,13 @@ namespace GuoQianDesk.Windows
                 });
                 var triagePill = new Border
                 {
-                    Height = 22,
+                    Height = isExpanded ? 22 : 21,
                     CornerRadius = new CornerRadius(11),
                     Background = OrchardTheme.Brush(palette.FruitTone(FruitKind.Lemon)),
                     BorderBrush = OrchardTheme.Brush(palette.FruitCat(FruitKind.Lemon), 0.55),
                     BorderThickness = new Thickness(0.9),
-                    Padding = new Thickness(6, 0, 6, 0),
-                    Margin = new Thickness(0, 0, 4, 0),
+                    Padding = new Thickness(isExpanded ? 6 : 4.8, 0, isExpanded ? 6 : 4.8, 0),
+                    Margin = new Thickness(0, 0, isExpanded ? 4 : 2.5, 0),
                     Child = lemonRow
                 };
                 tools.Children.Add(OrchardMotionHelpers.AttachMagneticPull(
@@ -1614,17 +1614,17 @@ namespace GuoQianDesk.Windows
             var modeInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             modeInner.Children.Add(new Ellipse
             {
-                Width = 6,
-                Height = 6,
+                Width = 5.5,
+                Height = 5.5,
                 Fill = OrchardTheme.Brush(dotCol),
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 4, 0)
+                Margin = new Thickness(0, 0, isExpanded ? 3.8 : 2.8, 0)
             });
             modeInner.Children.Add(new TextBlock
             {
                 Text = _store.StorageMode == StorageMode.Online ? (_store.IsSyncing ? "同步…" : "联机") : "单机",
                 FontFamily = OrchardTheme.PrimaryFont,
-                FontSize = 10,
+                FontSize = isExpanded ? 10 : 9.6,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = OrchardTheme.Brush(palette.InkSoft),
                 VerticalAlignment = VerticalAlignment.Center
@@ -1638,7 +1638,7 @@ namespace GuoQianDesk.Windows
                     FontSize = 9,
                     FontWeight = FontWeights.Bold,
                     Foreground = OrchardTheme.Brush(palette.Brand),
-                    Margin = new Thickness(3, 0, 0, 0),
+                    Margin = new Thickness(2.5, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center
                 });
             }
@@ -1651,20 +1651,20 @@ namespace GuoQianDesk.Windows
                     FontSize = 9,
                     FontWeight = FontWeights.Bold,
                     Foreground = OrchardTheme.Brush(palette.Brand),
-                    Margin = new Thickness(3, 0, 0, 0),
+                    Margin = new Thickness(2.5, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center
                 });
             }
 
             var modePill = new Border
             {
-                Height = 22,
+                Height = isExpanded ? 22 : 21,
                 CornerRadius = new CornerRadius(11),
                 Background = OrchardTheme.Brush(palette.Card, 0.84),
                 BorderBrush = OrchardTheme.Brush(palette.Line),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(7, 0, 7, 0),
-                Margin = new Thickness(0, 0, 4, 0),
+                Padding = new Thickness(isExpanded ? 6.5 : 5.0, 0, isExpanded ? 6.5 : 5.0, 0),
+                Margin = new Thickness(0, 0, isExpanded ? 4 : 2.5, 0),
                 Child = modeInner
             };
             string modeTip = _store.SyncErrorBanner
@@ -1682,7 +1682,8 @@ namespace GuoQianDesk.Windows
                 palette,
                 () => _store.SetPinMode(isTop
                     ? WorkspaceCoordinator.WindowPinMode.DesktopWallpaper
-                    : WorkspaceCoordinator.WindowPinMode.FloatingTop)));
+                    : WorkspaceCoordinator.WindowPinMode.FloatingTop),
+                compact: !isExpanded));
 
             // 磁吸贴边收合钮
             tools.Children.Add(CreateToolbarSquareButton(
@@ -1690,7 +1691,17 @@ namespace GuoQianDesk.Windows
                 palette.InkSoft,
                 "磁吸贴边收合为 26pt 竹签呼吸条",
                 palette,
-                DockToNearestEdgeRibbon));
+                DockToNearestEdgeRibbon,
+                compact: !isExpanded));
+
+            // 隐藏桌面贴纸至系统托盘钮（保留原驻留层级，与 macOS 按钮顺序一致）
+            tools.Children.Add(CreateToolbarSquareButton(
+                VectorIconKind.EyeSlash,
+                palette.InkSoft,
+                "隐藏桌面贴纸至系统托盘（Ctrl+H / Ctrl+Alt+G 随时唤回）",
+                palette,
+                HideStickerToTray,
+                compact: !isExpanded));
 
             // 展卷 / 折回月历钮
             tools.Children.Add(CreateToolbarSquareButton(
@@ -1698,15 +1709,8 @@ namespace GuoQianDesk.Windows
                 palette.InkSoft,
                 isExpanded ? "折回紧凑日签贴纸（Ctrl+E）" : "展卷完整节气月历与四果果袋（Ctrl+E）",
                 palette,
-                ToggleCompactExpandedStage));
-
-            // 隐藏桌面贴纸至系统托盘钮（保留原驻留层级）
-            tools.Children.Add(CreateToolbarSquareButton(
-                VectorIconKind.EyeSlash,
-                palette.InkSoft,
-                "隐藏桌面贴纸至系统托盘（Ctrl+H / Ctrl+Alt+G 随时唤回）",
-                palette,
-                HideStickerToTray));
+                ToggleCompactExpandedStage,
+                compact: !isExpanded));
 
             // 存储与外观设置钮
             tools.Children.Add(CreateToolbarSquareButton(
@@ -1715,7 +1719,8 @@ namespace GuoQianDesk.Windows
                 "存储模式、外观氛围与版本设置（Ctrl+,）",
                 palette,
                 OpenSettingsDialog,
-                isLast: true));
+                isLast: true,
+                compact: !isExpanded));
 
             Grid.SetColumn(tools, 1);
             bar.Children.Add(tools);
@@ -1728,18 +1733,21 @@ namespace GuoQianDesk.Windows
             string tooltip,
             OrchardPalette palette,
             Action onClick,
-            bool isLast = false)
+            bool isLast = false,
+            bool compact = false)
         {
+            double side = compact ? 20.0 : 21.5;
+            double gap = compact ? 2.4 : 3.5;
             var box = new Border
             {
-                Width = 21.5,
-                Height = 21.5,
-                CornerRadius = new CornerRadius(6),
+                Width = side,
+                Height = side,
+                CornerRadius = new CornerRadius(5.5),
                 Background = OrchardTheme.Brush(palette.Card, 0.78),
                 BorderBrush = OrchardTheme.Brush(palette.Line),
                 BorderThickness = new Thickness(1),
-                Margin = new Thickness(0, 0, isLast ? 0 : 3.5, 0),
-                Child = OrchardTheme.CreateVectorIcon(icon, 10.8, iconColor)
+                Margin = new Thickness(0, 0, isLast ? 0 : gap, 0),
+                Child = OrchardTheme.CreateVectorIcon(icon, compact ? 10.0 : 10.8, iconColor)
             };
             return OrchardMotionHelpers.AttachMagneticPull(
                 OrchardTheme.CreateBareButton(box, tooltip, onClick: onClick),
