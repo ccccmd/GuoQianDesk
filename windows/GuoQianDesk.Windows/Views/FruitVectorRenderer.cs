@@ -632,12 +632,12 @@ namespace GuoQianDesk.Windows.Views
                 {
                     var captured = item;
                     var orbVisual = CreateSkewerOrbVisual(captured, isDone: false, orbSize, palette);
-                    string tip = captured.FruitKind is FruitKind pFk
+                    string pTip = captured.FruitKind is FruitKind pFk
                         ? $"待办：{captured.Title}（左键定位 · 右键进入「{pFk.Label()}」微工坊）"
                         : $"待办：{captured.Title}（点击定位）";
                     var btn = OrchardTheme.CreateBareButton(
                         orbVisual,
-                        tip,
+                        pTip,
                         onClick: () => onSelectTask?.Invoke(captured));
                     AttachSkewerOrbContextMenu(btn, captured, onSelectTask, onOpenFruitAtelier);
                     btn.Margin = new Thickness(0, 0, 3, 0);
