@@ -1509,7 +1509,7 @@ namespace GuoQianDesk.Tests
                     DueAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(oy3, om3, od3, 10, 0, 0, storeTz))
                 })!;
                 Expect(store.LemonAciditySnapshot.SortedSourTasks.Any(t => t.RealTaskId == lemonOverdue.RealTaskId), "Overdue task starts in icebreaker");
-                store.ApplyTriageDecision(lemonOverdue, OverdueTriageDecision.MoveToSomeday);
+                store.ApplyTriageDecision(lemonOverdue, WorkspaceCoordinator.TriageDecision.MoveToSomeday);
                 Expect(!store.LemonAciditySnapshot.SortedSourTasks.Any(t => t.RealTaskId == lemonOverdue.RealTaskId), "Moving overdue task to Someday removes it from LemonAciditySnapshot");
 
                 // ApplyTennisServePreset 拦截子任务，且周末创建的工作日发球自动对齐至下周一并平移提醒
