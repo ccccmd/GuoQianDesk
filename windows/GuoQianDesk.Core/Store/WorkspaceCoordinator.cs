@@ -541,6 +541,14 @@ namespace GuoQianDesk.Core.Store
             _ = ClearHighlightLaterAsync(task.RealTaskId);
         }
 
+        public void ClearHighlightedTask(int taskId)
+        {
+            if (HighlightedTaskId == taskId)
+            {
+                HighlightedTaskId = null;
+            }
+        }
+
         private async Task ClearHighlightLaterAsync(int taskId)
         {
             await Task.Delay(2200);
