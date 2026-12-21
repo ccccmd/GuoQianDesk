@@ -40,7 +40,7 @@ namespace GuoQianDesk.Windows.Views
             TimeZoneInfo timeZone,
             IReadOnlyList<TaskList> lists,
             OrchardPalette palette,
-            Action<TaskItem> onToggleComplete,
+            Action<TaskItem, double, double> onToggleComplete,
             Action onToggleExpandSubtasks,
             Action<string> onAddSubtask,
             Action<int> onReschedule,
@@ -51,7 +51,6 @@ namespace GuoQianDesk.Windows.Views
             bool isSubtasksRecentlyCleared = false,
             StickerDragSessionWpf? dragSession = null,
             FrameworkElement? dragCardRoot = null,
-            Action? onInkBloom = null,
             Action? onPinAsCountdown = null)
         {
             bool isDone = task.Status == TaskStatus.Done;
@@ -86,6 +85,23 @@ namespace GuoQianDesk.Windows.Views
 
             checkVisual.Opacity = task.VirtualOccurrence ? 0.48 : 1.0;
 
+            static (double Nx, double Ny) ComputeCheckboxNormOrigin(FrameworkElement sourceEl, FrameworkElement? root)
+            {
+                if (root != null && sourceEl.IsLoaded && root.ActualWidth > 20 && root.ActualHeight > 20)
+                {
+                    try
+                    {
+                        var pt = sourceEl.TranslatePoint(new Point(sourceEl.ActualWidth * 0.5, sourceEl.ActualHeight * 0.5), root);
+                        return (
+                            Math.Clamp(pt.X / root.ActualWidth, 0.05, 0.95),
+                            Math.Clamp(pt.Y / root.ActualHeight, 0.08, 0.95));
+                    }
+                    catch { }
+                }
+                return (0.10, 0.64);
+            }
+
+            Button? checkBtnRef = null;
             var checkBtn = OrchardTheme.CreateBareButton(
                 checkVisual,
                 task.VirtualOccurrence
@@ -94,22 +110,24 @@ namespace GuoQianDesk.Windows.Views
                 onClick: async () =>
                 {
                     if (task.VirtualOccurrence || completeLocked) return;
-                    onInkBloom?.Invoke();
+                    var (nx, ny) = checkBtnRef != null ? ComputeCheckboxNormOrigin(checkBtnRef, dragCardRoot) : (0.10, 0.64);
 
                     if (isDone || OrchardTheme.ReduceMotion)
                     {
-                        onToggleComplete(task);
+                        onToggleComplete(task, nx, ny);
                         return;
                     }
 
+                    // 三拍单主线叙事：第 1 拍（0–115ms）原地果子微粒 + 飞白墨线；第 2 拍（115–455ms）精准飞入顶部竹签空槽
                     completeLocked = true;
                     bgLayers.Children.Add(FruitVectorRenderer.CreateCalligraphicAndFruitBurstOverlay(
                         task.FruitKind,
                         overdueDays > 0,
                         palette));
-                    await Task.Delay(320);
-                    onToggleComplete(task);
+                    await Task.Delay(115);
+                    onToggleComplete(task, nx, ny);
                 });
+            checkBtnRef = checkBtn;
             checkBtn.IsEnabled = !task.VirtualOccurrence;
             checkBtn.VerticalAlignment = VerticalAlignment.Center;
             checkBtn.Margin = new Thickness(0, 0, 8, 0);
@@ -242,9 +260,10 @@ namespace GuoQianDesk.Windows.Views
                 centerCol.Children.Add(subRow);
             }
 
+            bool rowDragMoved = false;
             centerCol.MouseLeftButtonUp += (_, e) =>
             {
-                if (!isSyntheticLog && e.OriginalSource is not Button)
+                if (!rowDragMoved && !isSyntheticLog && e.OriginalSource is not Button)
                 {
                     onOpenEditor();
                 }
@@ -252,8 +271,41 @@ namespace GuoQianDesk.Windows.Views
             Grid.SetColumn(centerCol, 1);
             mainRow.Children.Add(centerCol);
 
-            // 3. 行尾：优先级朱印 + 逾期柠檬标 / 悬停快捷动作钮
-            var rightHost = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            // 3. 行尾：优先级朱印 + 逾期柠檬标常驻（悬停绝不隐藏时间/优先级元信息！仅在左侧优雅补出紧凑子任务/编辑轻钮）
+            var rightHost = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+
+            var hoverTools = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed,
+                Margin = new Thickness(0, 0, 4, 0)
+            };
+            if (!isSyntheticLog)
+            {
+                if (task.Subtasks.Total == 0)
+                {
+                    hoverTools.Children.Add(CreateRowQuickToolButton(
+                        VectorIconKind.SubtaskIndent,
+                        "添加子任务竹签串",
+                        palette,
+                        onToggleExpandSubtasks));
+                }
+                var editToolBtn = CreateRowQuickToolButton(
+                    VectorIconKind.SlidersEdit,
+                    "编辑或用软胶橡皮擦抹去",
+                    palette,
+                    onOpenEditor);
+                if (task.Subtasks.Total == 0)
+                    editToolBtn.Margin = new Thickness(3, 0, 0, 0);
+                hoverTools.Children.Add(editToolBtn);
+            }
+            rightHost.Children.Add(hoverTools);
 
             var statusGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             if (task.Priority >= 2 && !isDone)
@@ -328,68 +380,6 @@ namespace GuoQianDesk.Windows.Views
             }
             rightHost.Children.Add(statusGroup);
 
-            var hoverTools = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center,
-                Visibility = Visibility.Collapsed
-            };
-            if (!isDone && !isSyntheticLog && task.Recur == null && !task.VirtualOccurrence &&
-                dragSession != null && dragCardRoot != null)
-            {
-                var dragHandle = new Border
-                {
-                    Width = 20,
-                    Height = 20,
-                    CornerRadius = new CornerRadius(5),
-                    Background = OrchardTheme.Brush(palette.BrandSoft),
-                    Margin = new Thickness(0, 0, 3, 0),
-                    Cursor = Cursors.SizeAll,
-                    ToolTip = "按住拖入上方日历格或十二时辰光轴排期",
-                    Child = OrchardTheme.CreateVectorIcon(VectorIconKind.DragArrows, 10, palette.Brand)
-                };
-                dragHandle.MouseLeftButtonDown += (_, e) =>
-                {
-                    e.Handled = true;
-                    dragHandle.CaptureMouse();
-                    dragSession.BeginDrag(task, dragCardRoot, e.GetPosition(dragCardRoot), palette);
-                };
-                dragHandle.MouseMove += (_, e) =>
-                {
-                    if (dragHandle.IsMouseCaptured)
-                    {
-                        e.Handled = true;
-                        dragSession.UpdateDrag(dragCardRoot, e.GetPosition(dragCardRoot), palette);
-                    }
-                };
-                dragHandle.MouseLeftButtonUp += (_, e) =>
-                {
-                    if (dragHandle.IsMouseCaptured)
-                    {
-                        e.Handled = true;
-                        dragHandle.ReleaseMouseCapture();
-                        dragSession.EndDrag(
-                            (dragCardRoot.Tag as WorkspaceCoordinator)!,
-                            dragCardRoot,
-                            e.GetPosition(dragCardRoot));
-                    }
-                };
-                hoverTools.Children.Add(dragHandle);
-            }
-            hoverTools.Children.Add(CreateRowQuickToolButton(
-                VectorIconKind.SubtaskIndent,
-                "展开/添加子任务竹签串",
-                palette,
-                onToggleExpandSubtasks));
-            var editToolBtn = CreateRowQuickToolButton(
-                VectorIconKind.SlidersEdit,
-                "编辑或用软胶橡皮擦抹去",
-                palette,
-                onOpenEditor);
-            editToolBtn.Margin = new Thickness(3, 0, 0, 0);
-            hoverTools.Children.Add(editToolBtn);
-            rightHost.Children.Add(hoverTools);
-
             Grid.SetColumn(rightHost, 2);
             mainRow.Children.Add(rightHost);
             outerCol.Children.Add(mainRow);
@@ -431,10 +421,16 @@ namespace GuoQianDesk.Windows.Views
                         : FruitVectorRenderer.CreatePlainRingOrStamp(
                             14, subDone, capturedSub.List?.Color ?? task.List?.Color, palette);
 
+                    Button? subBtnRef = null;
                     var subCheckBtn = OrchardTheme.CreateBareButton(
                         subIcon,
                         subDone ? "撤回子任务完成" : "完成子任务",
-                        onClick: () => onToggleComplete(capturedSub));
+                        onClick: () =>
+                        {
+                            var (snx, sny) = subBtnRef != null ? ComputeCheckboxNormOrigin(subBtnRef, dragCardRoot) : (0.12, 0.66);
+                            onToggleComplete(capturedSub, snx, sny);
+                        });
+                    subBtnRef = subCheckBtn;
                     subCheckBtn.Margin = new Thickness(0, 0, 7, 0);
                     subRow.Children.Add(subCheckBtn);
 
@@ -548,18 +544,62 @@ namespace GuoQianDesk.Windows.Views
 
             var rowCard = new Border
             {
+                Tag = "GQ_InteractiveRow",
                 CornerRadius = new CornerRadius(OrchardRadius.S),
                 BorderBrush = isHighlighted
                     ? OrchardTheme.Brush(palette.Brand)
                     : OrchardTheme.Brush(palette.Line, isDone ? 0.48 : 0.88),
                 BorderThickness = new Thickness(isHighlighted ? 1.3 : 1.0),
                 Margin = new Thickness(0, 0, 0, 4.5),
-                RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = (overdueDays >= 7 && !isDone && !OrchardTheme.ReduceMotion)
-                    ? new RotateTransform(-0.55)
-                    : Transform.Identity,
                 Child = bgLayers
             };
+
+            // 整行 >= 5px 位移直接起拖钟摆排期（严守 AGENTS.md：已完成任务与循环任务不可拖）
+            if (!isDone && !isSyntheticLog && task.Recur == null && !task.VirtualOccurrence &&
+                dragSession != null && dragCardRoot != null)
+            {
+                Point? rowPressPt = null;
+                rowCard.PreviewMouseLeftButtonDown += (_, e) =>
+                {
+                    if (e.ClickCount > 1) return;
+                    if (IsInsideNestedButtonOrInput(e.OriginalSource as DependencyObject, rowCard)) return;
+                    rowPressPt = e.GetPosition(dragCardRoot);
+                    rowDragMoved = false;
+                };
+                rowCard.PreviewMouseMove += (_, e) =>
+                {
+                    if (!rowPressPt.HasValue || e.LeftButton != MouseButtonState.Pressed) return;
+                    Point cur = e.GetPosition(dragCardRoot);
+                    if (!rowDragMoved)
+                    {
+                        if ((cur - rowPressPt.Value).Length < 5.0) return;
+                        rowDragMoved = true;
+                        rowCard.CaptureMouse();
+                        dragSession.BeginDrag(task, dragCardRoot, cur, palette);
+                    }
+                    else
+                    {
+                        e.Handled = true;
+                        dragSession.UpdateDrag(dragCardRoot, cur, palette);
+                    }
+                };
+                rowCard.PreviewMouseLeftButtonUp += (_, e) =>
+                {
+                    if (!rowPressPt.HasValue) return;
+                    rowPressPt = null;
+                    if (rowDragMoved)
+                    {
+                        e.Handled = true;
+                        if (rowCard.IsMouseCaptured)
+                            rowCard.ReleaseMouseCapture();
+                        dragSession.EndDrag(
+                            (dragCardRoot.Tag as WorkspaceCoordinator)!,
+                            dragCardRoot,
+                            e.GetPosition(dragCardRoot));
+                        rowCard.Dispatcher.BeginInvoke(new Action(() => rowDragMoved = false), DispatcherPriority.Input);
+                    }
+                };
+            }
 
             rowCard.MouseEnter += (_, _) =>
             {
@@ -570,7 +610,6 @@ namespace GuoQianDesk.Windows.Views
                 }
                 if (!isDone && !isSyntheticLog)
                 {
-                    statusGroup.Visibility = Visibility.Collapsed;
                     hoverTools.Visibility = Visibility.Visible;
                 }
             };
@@ -582,7 +621,6 @@ namespace GuoQianDesk.Windows.Views
                     rowCard.BorderBrush = OrchardTheme.Brush(palette.Line, isDone ? 0.48 : 0.88);
                 }
                 hoverTools.Visibility = Visibility.Collapsed;
-                statusGroup.Visibility = Visibility.Visible;
             };
 
             // 右键快捷菜单
@@ -590,7 +628,7 @@ namespace GuoQianDesk.Windows.Views
             if (isSyntheticLog)
             {
                 var undoItem = new MenuItem { Header = "撤回此次完成打卡" };
-                undoItem.Click += (_, _) => onToggleComplete(task);
+                undoItem.Click += (_, _) => onToggleComplete(task, 0.12, 0.64);
                 ctxMenu.Items.Add(undoItem);
             }
             else
@@ -655,6 +693,18 @@ namespace GuoQianDesk.Windows.Views
             return rowCard;
         }
 
+        private static bool IsInsideNestedButtonOrInput(DependencyObject? src, DependencyObject stopAt)
+        {
+            var cur = src;
+            while (cur != null && !ReferenceEquals(cur, stopAt))
+            {
+                if (cur is ButtonBase or TextBoxBase or PasswordBox or ScrollBar or Thumb)
+                    return true;
+                cur = OrchardTheme.GetSafeParent(cur);
+            }
+            return false;
+        }
+
         private static FrameworkElement CreateRowQuickToolButton(
             VectorIconKind icon,
             string tooltip,
@@ -663,11 +713,11 @@ namespace GuoQianDesk.Windows.Views
         {
             var box = new Border
             {
-                Width = 20,
-                Height = 20,
+                Width = 19,
+                Height = 19,
                 CornerRadius = new CornerRadius(5),
                 Background = OrchardTheme.Brush(palette.TrayBg),
-                Child = OrchardTheme.CreateVectorIcon(icon, 10.5, palette.InkSoft)
+                Child = OrchardTheme.CreateVectorIcon(icon, 10, palette.InkSoft)
             };
             return OrchardTheme.CreateBareButton(box, tooltip, onClick: onClick);
         }

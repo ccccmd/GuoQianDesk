@@ -621,9 +621,10 @@ namespace GuoQianDesk.Windows.Views
             OrchardPalette palette,
             Action<bool> onToggleLock,
             Action? onOpenIncenseCurtain = null,
-            Action? onShrinkToPill = null)
+            Action? onShrinkToPill = null,
+            Action? onCollapseIdleBar = null)
         {
-            return new ZipperFocusControl(isLocked, remainingSeconds, durationMinutes, palette, onToggleLock, onOpenIncenseCurtain, onShrinkToPill);
+            return new ZipperFocusControl(isLocked, remainingSeconds, durationMinutes, palette, onToggleLock, onOpenIncenseCurtain, onShrinkToPill, onCollapseIdleBar);
         }
 
         private sealed class ZipperFocusControl : Grid, IFocusTickUpdatable
@@ -652,7 +653,8 @@ namespace GuoQianDesk.Windows.Views
                 OrchardPalette palette,
                 Action<bool> onToggleLock,
                 Action? onOpenIncenseCurtain = null,
-                Action? onShrinkToPill = null)
+                Action? onShrinkToPill = null,
+                Action? onCollapseIdleBar = null)
             {
                 Height = CapsuleHeight;
                 _isLocked = isLocked;
@@ -667,25 +669,25 @@ namespace GuoQianDesk.Windows.Views
                         ? $"番茄专注封签中，剩余 {countdown}，点击结束"
                         : $"拉上黄铜封签，开启 {durationMinutes} 分钟番茄专注");
 
-                // 1. 底层焦糖朱砂内衬
+                // 1. 底层温润竹麻内衬（克制大面积朱砂底，专注封签合拢后转为青茶亚麻）
                 Children.Add(new Border
                 {
                     CornerRadius = new CornerRadius(CapsuleHeight * 0.5),
                     Background = new LinearGradientBrush(
-                        OrchardTheme.Hex("#B54834"),
-                        OrchardTheme.Hex("#8D3323"),
+                        OrchardTheme.Hex(palette.IsDark ? "#2D2721" : "#EAE1D1"),
+                        OrchardTheme.Hex(palette.IsDark ? "#221D19" : "#DCD0BC"),
                         new Point(0, 0),
                         new Point(0, 1)),
                     Child = new TextBlock
                     {
                         Text = $"拉上黄铜封签 · 开启 {durationMinutes}m 专注",
                         FontFamily = OrchardTheme.PrimaryFont,
-                        FontSize = 11,
-                        FontWeight = FontWeights.Medium,
-                        Foreground = OrchardTheme.HexBrush("#FFF5EB", 0.92),
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = OrchardTheme.Brush(palette.InkSoft),
                         HorizontalAlignment = HorizontalAlignment.Center,
                         VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(24, 0, 8, 0)
+                        Margin = new Thickness(26, 0, onCollapseIdleBar != null && !isLocked ? 24 : 10, 0)
                     }
                 });
 
@@ -828,6 +830,27 @@ namespace GuoQianDesk.Windows.Views
                 _pullKnob.MouseMove += OnPullMove;
                 _pullKnob.MouseLeftButtonUp += OnPullUp;
                 Children.Add(_pullKnob);
+
+                if (!isLocked && onCollapseIdleBar != null)
+                {
+                    var foldBtn = OrchardTheme.CreateBareButton(
+                        new Border
+                        {
+                            Width = 19,
+                            Height = 19,
+                            CornerRadius = new CornerRadius(9.5),
+                            Background = OrchardTheme.Brush(palette.Card, 0.78),
+                            BorderBrush = OrchardTheme.Brush(palette.Line),
+                            BorderThickness = new Thickness(0.8),
+                            Child = OrchardTheme.CreateVectorIcon(VectorIconKind.CloseX, 8.2, palette.InkFaint, 1.8)
+                        },
+                        "收起专注拉链舱（可随时从下方工具栏「专注」重新唤出）",
+                        onClick: onCollapseIdleBar);
+                    foldBtn.HorizontalAlignment = HorizontalAlignment.Right;
+                    foldBtn.VerticalAlignment = VerticalAlignment.Center;
+                    foldBtn.Margin = new Thickness(0, 0, 6, 0);
+                    Children.Add(foldBtn);
+                }
             }
 
             public void UpdateFocusTick(int remainingSeconds, int durationMinutes, string? boundTaskTitle)
@@ -998,12 +1021,30 @@ namespace GuoQianDesk.Windows.Views
             WorkspaceCoordinator.BasketFilter activeFilter,
             OrchardPalette palette,
             Func<FruitKind, List<TaskItem>> previewProvider,
-            Action<WorkspaceCoordinator.BasketFilter> onSelectFilter)
+            Action<WorkspaceCoordinator.BasketFilter> onSelectFilter,
+            FrameworkElement? cardRootForCoord = null,
+            Action<WorkspaceCoordinator.BasketFilter, double, double>? onSelectFilterWithOrigin = null)
         {
             var barGrid = new Grid { Height = 28 };
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             for (int i = 0; i < 4; i++)
                 barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            static (double Nx, double Ny) ComputeElementNormCenter(FrameworkElement el, FrameworkElement? root, double fallbackX)
+            {
+                if (root != null && el.IsLoaded && root.ActualWidth > 20 && root.ActualHeight > 20)
+                {
+                    try
+                    {
+                        var pt = el.TranslatePoint(new Point(el.ActualWidth * 0.5, el.ActualHeight * 0.5), root);
+                        return (
+                            Math.Clamp(pt.X / root.ActualWidth, 0.06, 0.94),
+                            Math.Clamp(pt.Y / root.ActualHeight, 0.08, 0.92));
+                    }
+                    catch { }
+                }
+                return (fallbackX, 0.48);
+            }
 
             // Column 0: 「全部」总签卡
             bool allSelected = activeFilter.IsAll;
@@ -1046,12 +1087,17 @@ namespace GuoQianDesk.Windows.Views
                 Margin = new Thickness(0, 0, 4, 0),
                 Child = allRow
             };
-            var allBtn = OrchardMotionHelpers.AttachMagneticPull(
-                OrchardTheme.CreateBareButton(
-                    allCard,
-                    $"全部果篮，待办 {totalTaskCount} 项",
-                    onClick: () => onSelectFilter(WorkspaceCoordinator.BasketFilter.All)),
-                0.18, 2.2);
+            var allBtn = OrchardTheme.CreateBareButton(
+                allCard,
+                $"全部果篮，待办 {totalTaskCount} 项",
+                onClick: () =>
+                {
+                    var (nx, ny) = ComputeElementNormCenter(allCard, cardRootForCoord, 0.12);
+                    if (onSelectFilterWithOrigin != null)
+                        onSelectFilterWithOrigin(WorkspaceCoordinator.BasketFilter.All, nx, ny);
+                    else
+                        onSelectFilter(WorkspaceCoordinator.BasketFilter.All);
+                });
             Grid.SetColumn(allBtn, 0);
             barGrid.Children.Add(allBtn);
 
@@ -1059,6 +1105,7 @@ namespace GuoQianDesk.Windows.Views
             for (int idx = 0; idx < FruitKindExtensions.All.Length; idx++)
             {
                 var fruit = FruitKindExtensions.All[idx];
+                int capturedIdx = idx;
                 int count = countsByFruit.TryGetValue(fruit, out int c) ? c : 0;
                 bool isSelected = !activeFilter.IsAll && activeFilter.Fruit == fruit;
                 var previews = previewProvider(fruit);
@@ -1070,10 +1117,17 @@ namespace GuoQianDesk.Windows.Views
                     palette,
                     previews,
                     isLastColumn: idx == 3,
-                    onClick: () => onSelectFilter(
-                        isSelected
+                    onClickWithElement: el =>
+                    {
+                        var nextFilter = isSelected
                             ? WorkspaceCoordinator.BasketFilter.All
-                            : WorkspaceCoordinator.BasketFilter.FromFruit(fruit)));
+                            : WorkspaceCoordinator.BasketFilter.FromFruit(fruit);
+                        var (nx, ny) = ComputeElementNormCenter(el, cardRootForCoord, 0.28 + capturedIdx * 0.20);
+                        if (onSelectFilterWithOrigin != null)
+                            onSelectFilterWithOrigin(nextFilter, nx, ny);
+                        else
+                            onSelectFilter(nextFilter);
+                    });
 
                 Grid.SetColumn(pocket, idx + 1);
                 barGrid.Children.Add(pocket);
@@ -1089,7 +1143,7 @@ namespace GuoQianDesk.Windows.Views
             OrchardPalette palette,
             List<TaskItem> previewTasks,
             bool isLastColumn,
-            Action onClick)
+            Action<FrameworkElement> onClickWithElement)
         {
             var pocketInner = new Grid();
 
@@ -1198,16 +1252,14 @@ namespace GuoQianDesk.Windows.Views
                 if (fanPopup != null) fanPopup.IsOpen = false;
             };
 
-            return OrchardMotionHelpers.AttachMagneticPull(
-                OrchardTheme.CreateBareButton(
-                    pocketBorder,
-                    $"{fruit.Label()}果篮，待办 {count} 项",
-                    onClick: () =>
-                    {
-                        if (fanPopup != null) fanPopup.IsOpen = false;
-                        onClick();
-                    }),
-                0.22, 2.6);
+            return OrchardTheme.CreateBareButton(
+                pocketBorder,
+                $"{fruit.Label()}果篮，待办 {count} 项",
+                onClick: () =>
+                {
+                    if (fanPopup != null) fanPopup.IsOpen = false;
+                    onClickWithElement(pocketBorder);
+                });
         }
 
         private static FrameworkElement BuildFanOutCardsVisual(
@@ -1433,7 +1485,8 @@ namespace GuoQianDesk.Windows.Views
             OrchardPalette palette,
             Action onTapToday,
             int unlockedSealCount = 0,
-            Action? onTapSolarTerm = null)
+            Action? onTapSolarTerm = null,
+            bool showPhenology = true)
         {
             int dayNum = 17;
             int monthIdx = 12;
@@ -1570,51 +1623,87 @@ namespace GuoQianDesk.Windows.Views
                     ? $"{almanac.CurrentTerm}·{almanac.PentadOrder} 印{unlockedSealCount}"
                     : $"{almanac.CurrentTerm}·{almanac.PentadOrder}";
 
-                var sealChip = new Border
+                Color sealFg = almanac.IsExactTermDay ? palette.OnBrand : palette.Brand;
+                var sealInner = new StackPanel
                 {
-                    CornerRadius = new CornerRadius(3.5),
-                    Background = OrchardTheme.Brush(almanac.IsExactTermDay ? palette.Brand : palette.BrandSoft),
-                    BorderBrush = OrchardTheme.Brush(palette.Brand, 0.32),
-                    BorderThickness = new Thickness(0.8),
-                    Padding = new Thickness(4.2, 1.0, 4.2, 1.0),
-                    Child = new TextBlock
-                    {
-                        Text = sealLabel,
-                        FontFamily = OrchardTheme.SerifFont,
-                        FontSize = 9.2,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = OrchardTheme.Brush(almanac.IsExactTermDay ? palette.OnBrand : palette.Brand)
-                    }
+                    Orientation = Orientation.Horizontal,
+                    VerticalAlignment = VerticalAlignment.Center
                 };
-
+                sealInner.Children.Add(new TextBlock
+                {
+                    Text = sealLabel,
+                    FontFamily = OrchardTheme.SerifFont,
+                    FontSize = 9.4,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(sealFg),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
                 if (onTapSolarTerm != null)
                 {
+                    var chev = OrchardTheme.CreateVectorIcon(VectorIconKind.ChevronRight, 7.5, sealFg, 2.0);
+                    chev.Margin = new Thickness(2.5, 0, 0, 0);
+                    sealInner.Children.Add(chev);
+                }
+
+                var sealChip = new Border
+                {
+                    CornerRadius = new CornerRadius(4),
+                    Background = OrchardTheme.Brush(almanac.IsExactTermDay ? palette.Brand : palette.BrandSoft),
+                    BorderBrush = OrchardTheme.Brush(palette.Brand, 0.36),
+                    BorderThickness = new Thickness(0.85),
+                    Padding = new Thickness(4.5, 1.2, 4.2, 1.2),
+                    Child = sealInner
+                };
+
+                FrameworkElement sealHost;
+                if (onTapSolarTerm != null)
+                {
+                    sealChip.MouseEnter += (_, _) =>
+                    {
+                        sealChip.BorderBrush = OrchardTheme.Brush(palette.Brand, 0.85);
+                    };
+                    sealChip.MouseLeave += (_, _) =>
+                    {
+                        sealChip.BorderBrush = OrchardTheme.Brush(palette.Brand, 0.36);
+                    };
                     var termBtn = OrchardTheme.CreateBareButton(
                         sealChip,
                         $"掀开「四时印谱 · 二十四节气藏印匣」（已解锁 {unlockedSealCount}/24 枚）",
                         onClick: onTapSolarTerm);
                     Grid.SetColumn(termBtn, 0);
                     almRow.Children.Add(termBtn);
+                    sealHost = termBtn;
                 }
                 else
                 {
                     Grid.SetColumn(sealChip, 0);
                     almRow.Children.Add(sealChip);
+                    sealHost = sealChip;
                 }
 
-                var phenoTb = new TextBlock
+                if (showPhenology && !string.IsNullOrWhiteSpace(almanac.Phenology))
                 {
-                    Text = almanac.Phenology,
-                    FontFamily = OrchardTheme.PrimaryFont,
-                    FontSize = 10,
-                    FontWeight = FontWeights.Medium,
-                    Foreground = OrchardTheme.Brush(palette.InkFaint),
-                    Margin = new Thickness(4.5, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                };
-                Grid.SetColumn(phenoTb, 1);
-                almRow.Children.Add(phenoTb);
+                    var phenoTb = new TextBlock
+                    {
+                        Text = almanac.Phenology,
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = OrchardTheme.Brush(palette.InkFaint),
+                        Margin = new Thickness(5, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        TextTrimming = TextTrimming.None
+                    };
+                    Grid.SetColumn(phenoTb, 1);
+                    almRow.Children.Add(phenoTb);
+
+                    // 像素级防残字：当右侧工具栏挤占导致物候区不足以完整容纳三字物候（< 44px）时整体优雅隐去，绝不留下 "荔." / ".." 残斑
+                    almRow.SizeChanged += (_, _) =>
+                    {
+                        double remaining = almRow.ActualWidth - sealHost.ActualWidth;
+                        phenoTb.Visibility = remaining >= 44.0 ? Visibility.Visible : Visibility.Collapsed;
+                    };
+                }
                 infoCol.Children.Add(almRow);
             }
 

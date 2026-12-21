@@ -59,6 +59,7 @@ namespace GuoQianDesk.Tests
                 RunVisualImpactV21Suite();
                 RunShiGuangXuParityV22Suite();
                 RunAuditHardeningV221Suite();
+                RunUiVisualMotionV222Suite();
 
                 Console.WriteLine($"==> GuoQianDesk.Tests Summary: {_passed} passed, {_failed} failed.");
                 return _failed == 0 ? 0 : 1;
@@ -1057,6 +1058,76 @@ namespace GuoQianDesk.Tests
                 ExpectEqual(TimeZoneHelper.Hm(enriched[0].PlanIso, storeTz), "09:30", "Enriched date-only server draft with local 09:30 clock");
                 ExpectEqual(enriched[0].RemindOffsetMin, 15, "Enriched date-only server draft with local 15m reminder offset");
                 ExpectEqual(TimeZoneHelper.Hm(enriched[0].ReminderIso, storeTz), "09:15", "Enriched date-only server draft computed 09:15 ReminderIso");
+            }
+            finally
+            {
+                try { if (Directory.Exists(wsDir)) Directory.Delete(wsDir, recursive: true); } catch { }
+            }
+        }
+
+        // =====================================================================
+        // Suite 11: v2.2.2 UI交互/视觉层级/三拍空间动效回归测试（真实起落坐标飞果入签、子任务免幽灵飞果、渐进式折叠空间与一键昼夜圆幕换肤）
+        // =====================================================================
+        private static void RunUiVisualMotionV222Suite()
+        {
+            Console.WriteLine("==> [11/11] Running v2.2.2 UI Interaction, Progressive Stage & Spatial Flight Suite...");
+            string wsDir = Path.Combine(Path.GetTempPath(), $"guoqian_v222_test_{Guid.NewGuid():N}");
+            try
+            {
+                using var store = new WorkspaceCoordinator(wsDir, "2.2.2");
+                var storeTz = store.ActiveTimeZone;
+                var (ty, tm, td) = TimeZoneHelper.ParseYmd(store.TodayYmd)!.Value;
+                string todayNoon = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 12, 0, 0, storeTz));
+
+                // 1. 渐进式展卷纵向空间折叠（静息收起番茄拉链条、一键折叠月历为单行周历带）
+                ExpectEqual(store.IsFocusZipperExpanded, false, "Idle focus zipper starts collapsed by default to save 38px in Expanded stage");
+                ExpectEqual(store.IsExpandedCalendarCollapsed, false, "Expanded month calendar starts open by default");
+                store.SetFocusZipperExpanded(true);
+                ExpectEqual(store.IsFocusZipperExpanded, true, "User can expand idle focus zipper from smart toolbar");
+                store.ToggleFocusZipper(locked: true, taskTitle: "空间减负专注测试");
+                store.ToggleFocusZipper(locked: false);
+                ExpectEqual(store.IsFocusZipperExpanded, false, "Unlocking focus zipper cleanly tucks idle bar back");
+                store.SetExpandedCalendarCollapsed(true);
+                ExpectEqual(store.IsExpandedCalendarCollapsed, true, "Expanded calendar folds to single-row week ribbon on demand");
+
+                // 2. 一键昼夜圆形帷幕换肤循环（宣纸昼光 -> 炉火夜读 -> 晴窗琉璃 -> 宣纸昼光）
+                store.SetTheme(WorkspaceCoordinator.ThemeStyle.SolarPaper);
+                store.CycleThemeWithCurtain(0.93, 0.44);
+                ExpectEqual(store.CurrentTheme, WorkspaceCoordinator.ThemeStyle.EmberNight, "CycleThemeWithCurtain transitions SolarPaper -> EmberNight");
+                ExpectEqual(store.ActiveThemeReveal?.PreviousTheme, WorkspaceCoordinator.ThemeStyle.SolarPaper, "ActiveThemeReveal records previous theme style");
+                Expect(Math.Abs((store.ActiveThemeReveal?.OriginNormX ?? 0) - 0.93) <= 0.01, "ActiveThemeReveal records exact button OriginNormX");
+                store.CycleThemeWithCurtain(0.93, 0.44);
+                ExpectEqual(store.CurrentTheme, WorkspaceCoordinator.ThemeStyle.MorningGlass, "CycleThemeWithCurtain transitions EmberNight -> MorningGlass");
+                store.CycleThemeWithCurtain(0.93, 0.44);
+                ExpectEqual(store.CurrentTheme, WorkspaceCoordinator.ThemeStyle.SolarPaper, "CycleThemeWithCurtain wraps MorningGlass -> SolarPaper");
+
+                // 3. 三拍真实空间坐标抛物线飞果入签（从被点勾选钮真实坐标飞向竹签空槽；子任务勾选不产生幽灵顶签飞果）
+                store.UpdateNextSkewerTailSlotNorm(0.71, 0.12);
+                Expect(Math.Abs(store.NextSkewerTailSlotNormX - 0.71) <= 0.005, "ProgressSkewer tail slot X coordinate recorded");
+                Expect(Math.Abs(store.NextSkewerTailSlotNormY - 0.12) <= 0.005, "ProgressSkewer tail slot Y coordinate recorded");
+
+                var parentTask = store.CreateTask(new TaskDraft
+                {
+                    Title = "四象限右下格测试果签",
+                    PlanAt = todayNoon,
+                    Priority = 0
+                })!;
+                var childTask = store.CreateTask(new TaskDraft
+                {
+                    Title = "竹签子步骤不触发顶栏幽灵飞果",
+                    ParentId = parentTask.RealTaskId
+                })!;
+                store.ClearActiveFlight();
+                store.ToggleComplete(childTask, 0.22, 0.74);
+                Expect(store.ActiveFlight == null, "Completing a subtask does not launch phantom flight to top ProgressSkewer");
+
+                var latestParent = store.TodayTasks.First(t => t.RealTaskId == parentTask.RealTaskId);
+                store.ToggleComplete(latestParent, 0.56, 0.81);
+                Expect(store.ActiveFlight != null, "Completing top-level task launches spatial FlyingFruitEvent");
+                Expect(Math.Abs((store.ActiveFlight?.StartNormX ?? 0) - 0.56) <= 0.005, "Flight launches from exact quadrant checkbox X (0.56)");
+                Expect(Math.Abs((store.ActiveFlight?.StartNormY ?? 0) - 0.81) <= 0.005, "Flight launches from exact quadrant checkbox Y (0.81)");
+                Expect(Math.Abs((store.ActiveFlight?.EndNormX ?? 0) - 0.71) <= 0.005, "Flight lands at exact reported skewer tail slot X (0.71)");
+                Expect(Math.Abs((store.ActiveFlight?.EndNormY ?? 0) - 0.12) <= 0.005, "Flight lands at exact reported skewer tail slot Y (0.12)");
             }
             finally
             {

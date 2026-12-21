@@ -39,7 +39,8 @@ namespace GuoQianDesk.Windows.Views
             Action<string> onSelectDay,
             Action onExpandMonth,
             StickerDragSessionWpf? dragSession = null,
-            Action? onSwitchToTimeline = null)
+            Action? onSwitchToTimeline = null,
+            bool isFoldedMonthBanner = false)
         {
             var outerCol = new StackPanel { Orientation = Orientation.Vertical };
 
@@ -82,7 +83,7 @@ namespace GuoQianDesk.Windows.Views
                     {
                         Text = badge.Value.BadgeText(),
                         FontFamily = OrchardTheme.PrimaryFont,
-                        FontSize = 8,
+                        FontSize = 8.8,
                         FontWeight = FontWeights.Bold,
                         Foreground = OrchardTheme.Brush(
                             badge.Value == CnHolidayCalendar.DayBadge.Rest ? palette.Brand : palette.InkSoft),
@@ -107,12 +108,12 @@ namespace GuoQianDesk.Windows.Views
                 {
                     Orientation = Orientation.Horizontal,
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    Height = 9
+                    Height = 10
                 };
                 var dots = summary?.Dots.Take(3).ToList() ?? new List<LocalTaskRepository.CalendarCellDot>();
                 foreach (var dot in dots)
                 {
-                    var dEl = FruitVectorRenderer.CreateCalendarFruitDot(dot.ListKind, dot.ColorHex, dot.IsDone, 8.5, palette);
+                    var dEl = FruitVectorRenderer.CreateCalendarFruitDot(dot.ListKind, dot.ColorHex, dot.IsDone, 9.5, palette);
                     dEl.Margin = new Thickness(0.75, 0, 0.75, 0);
                     dotsRow.Children.Add(dEl);
                 }
@@ -138,9 +139,9 @@ namespace GuoQianDesk.Windows.Views
                     cellBorder.RenderTransform = scale;
                     cellBorder.Loaded += (_, _) =>
                     {
-                        var elastic = new ElasticEase { Oscillations = 1, Springiness = 5, EasingMode = EasingMode.EaseOut };
-                        scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.14, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = elastic });
-                        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.88, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = elastic });
+                        var cubic = new CubicEase { EasingMode = EasingMode.EaseOut };
+                        scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.05, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = cubic });
+                        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.96, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = cubic });
                     };
                 }
 
@@ -165,16 +166,18 @@ namespace GuoQianDesk.Windows.Views
                     Width = 24,
                     Height = 19,
                     CornerRadius = new CornerRadius(6),
-                    Background = OrchardTheme.Brush(palette.BrandSoft, 0.78),
-                    BorderBrush = OrchardTheme.Brush(palette.Brand, 0.38),
-                    BorderThickness = new Thickness(0.9),
+                    Background = OrchardTheme.Brush(palette.Card, 0.80),
+                    BorderBrush = OrchardTheme.Brush(palette.Line),
+                    BorderThickness = new Thickness(1),
                     Margin = new Thickness(0, 0, 0, 3),
-                    Child = OrchardTheme.CreateVectorIcon(VectorIconKind.Sundial, 10.5, palette.Brand)
+                    Child = OrchardTheme.CreateVectorIcon(VectorIconKind.Sundial, 10.5, palette.InkSoft)
                 };
-                rightActionCol.Children.Add(OrchardTheme.CreateBareButton(
+                var sundialBtn = OrchardTheme.CreateBareButton(
                     sundialCard,
-                    "切换至 08:00–22:00 十二时辰刻度光轴",
-                    onClick: onSwitchToTimeline));
+                    "切换至 08:00–22:00 十二时辰刻度光轴（拖拽任务悬停 380ms 自动展开）",
+                    onClick: onSwitchToTimeline);
+                dragSession?.RegisterSpringTrigger("week-to-timeline", sundialCard, onSwitchToTimeline);
+                rightActionCol.Children.Add(sundialBtn);
             }
 
             var expandCard = new Border
@@ -182,15 +185,17 @@ namespace GuoQianDesk.Windows.Views
                 Width = 24,
                 Height = onSwitchToTimeline != null ? 20 : 42,
                 CornerRadius = new CornerRadius(6),
-                Background = OrchardTheme.Brush(palette.Card, 0.65),
+                Background = OrchardTheme.Brush(palette.Card, 0.80),
                 BorderBrush = OrchardTheme.Brush(palette.Line),
                 BorderThickness = new Thickness(1),
                 Child = OrchardTheme.CreateVectorIcon(VectorIconKind.CalendarGrid, 10.5, palette.InkSoft)
             };
-            rightActionCol.Children.Add(OrchardTheme.CreateBareButton(
+            var expandBtn = OrchardTheme.CreateBareButton(
                 expandCard,
-                "展卷完整 6×7 节气月历（Ctrl+E）",
-                onClick: onExpandMonth));
+                isFoldedMonthBanner ? "展开 6×7 节气月历" : "展卷完整 6×7 节气月历（Ctrl+E）",
+                onClick: onExpandMonth);
+            dragSession?.RegisterSpringTrigger("week-to-month", expandCard, onExpandMonth);
+            rightActionCol.Children.Add(expandBtn);
 
             Grid.SetColumn(rightActionCol, 7);
             topGrid.Children.Add(rightActionCol);
@@ -261,7 +266,8 @@ namespace GuoQianDesk.Windows.Views
             StickerDragSessionWpf? dragSession = null,
             Action? onSwitchToTimeline = null,
             bool playDominoFlip = false,
-            IReadOnlyDictionary<string, List<SubscribedCalendarEvent>>? icsEventsByDay = null)
+            IReadOnlyDictionary<string, List<SubscribedCalendarEvent>>? icsEventsByDay = null,
+            Action? onFoldMonthToWeek = null)
         {
             var folioStack = new StackPanel { Orientation = Orientation.Vertical };
 
@@ -275,13 +281,13 @@ namespace GuoQianDesk.Windows.Views
             navLeft.Children.Add(CreateMiniHeaderIconButton(VectorIconKind.ChevronLeft, "上个月", palette, () => onShiftMonth(-1)));
             navLeft.Children.Add(new TextBlock
             {
-                Text = $"{year:D4} 年 {month} 月",
+                Text = $"{year:D4}年{month}月",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = OrchardTheme.Brush(palette.Ink),
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(6, 0, 6, 0)
+                Margin = new Thickness(5, 0, 5, 0)
             });
             navLeft.Children.Add(CreateMiniHeaderIconButton(VectorIconKind.ChevronRight, "下个月", palette, () => onShiftMonth(1)));
 
@@ -304,22 +310,30 @@ namespace GuoQianDesk.Windows.Views
 
             if (onSwitchToTimeline != null)
             {
+                var tlInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var tlIc = OrchardTheme.CreateVectorIcon(VectorIconKind.Sundial, 9.5, palette.InkSoft);
+                tlIc.Margin = new Thickness(0, 0, 3, 0);
+                tlInner.Children.Add(tlIc);
+                tlInner.Children.Add(new TextBlock
+                {
+                    Text = "辰光",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(palette.InkSoft)
+                });
                 var tlChip = new Border
                 {
                     CornerRadius = new CornerRadius(5),
-                    Background = OrchardTheme.Brush(palette.TrayBg),
+                    Background = OrchardTheme.Brush(palette.Card, 0.85),
+                    BorderBrush = OrchardTheme.Brush(palette.Line),
+                    BorderThickness = new Thickness(0.9),
                     Padding = new Thickness(6, 2, 6, 2),
                     Margin = new Thickness(5, 0, 0, 0),
-                    Child = new TextBlock
-                    {
-                        Text = "辰光",
-                        FontFamily = OrchardTheme.PrimaryFont,
-                        FontSize = 10,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = OrchardTheme.Brush(palette.InkSoft)
-                    }
+                    Child = tlInner
                 };
-                navLeft.Children.Add(OrchardTheme.CreateBareButton(tlChip, "切换至十二时辰刻度光轴", onClick: onSwitchToTimeline));
+                dragSession?.RegisterSpringTrigger("month-to-timeline", tlChip, onSwitchToTimeline);
+                navLeft.Children.Add(OrchardTheme.CreateBareButton(tlChip, "切换至十二时辰刻度光轴（拖拽任务悬停 380ms 自动展开）", onClick: onSwitchToTimeline));
             }
 
             Grid.SetColumn(navLeft, 0);
@@ -328,19 +342,50 @@ namespace GuoQianDesk.Windows.Views
             var rightGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             rightGroup.Children.Add(new TextBlock
             {
-                Text = "淡果未做 · 亮果已成",
+                Text = "淡未做 · 亮已成",
                 FontFamily = OrchardTheme.PrimaryFont,
-                FontSize = 9.5,
+                FontSize = 9.2,
                 FontWeight = FontWeights.Medium,
                 Foreground = OrchardTheme.Brush(palette.InkFaint),
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 6, 0)
+                Margin = new Thickness(0, 0, 5, 0)
             });
-            rightGroup.Children.Add(CreateMiniHeaderIconButton(
-                VectorIconKind.ChevronUp,
-                "折回紧凑周历贴纸（Ctrl+E）",
-                palette,
-                onCollapse));
+            if (onFoldMonthToWeek != null)
+            {
+                var foldInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var fIc = OrchardTheme.CreateVectorIcon(VectorIconKind.ChevronUp, 9, palette.InkSoft, 1.8);
+                fIc.Margin = new Thickness(0, 0, 2.5, 0);
+                foldInner.Children.Add(fIc);
+                foldInner.Children.Add(new TextBlock
+                {
+                    Text = "收历",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(palette.InkSoft)
+                });
+                var foldChip = new Border
+                {
+                    CornerRadius = new CornerRadius(5),
+                    Background = OrchardTheme.Brush(palette.Card, 0.85),
+                    BorderBrush = OrchardTheme.Brush(palette.Line),
+                    BorderThickness = new Thickness(0.9),
+                    Padding = new Thickness(5.5, 2, 5.5, 2),
+                    Child = foldInner
+                };
+                rightGroup.Children.Add(OrchardTheme.CreateBareButton(
+                    foldChip,
+                    "收起 6×7 月历为单行周历带，为下方任务流或四象限腾出纵深空间",
+                    onClick: onFoldMonthToWeek));
+            }
+            else
+            {
+                rightGroup.Children.Add(CreateMiniHeaderIconButton(
+                    VectorIconKind.ChevronUp,
+                    "折回紧凑周历贴纸（Ctrl+E）",
+                    palette,
+                    onCollapse));
+            }
             Grid.SetColumn(rightGroup, 2);
             headerGrid.Children.Add(rightGroup);
 
@@ -405,7 +450,7 @@ namespace GuoQianDesk.Windows.Views
                     {
                         Text = $"✓{doneCount}",
                         FontFamily = OrchardTheme.MonoFont,
-                        FontSize = 8.5,
+                        FontSize = 9.0,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = OrchardTheme.Brush(palette.InkFaint),
                         VerticalAlignment = VerticalAlignment.Center
@@ -419,7 +464,7 @@ namespace GuoQianDesk.Windows.Views
                     {
                         Text = hb.Value.BadgeText(),
                         FontFamily = OrchardTheme.PrimaryFont,
-                        FontSize = 8,
+                        FontSize = 8.8,
                         FontWeight = FontWeights.Bold,
                         Foreground = OrchardTheme.Brush(
                             hb.Value == CnHolidayCalendar.DayBadge.Rest ? palette.Brand : palette.InkSoft),
@@ -435,7 +480,7 @@ namespace GuoQianDesk.Windows.Views
                 {
                     Text = sub.Text,
                     FontFamily = OrchardTheme.PrimaryFont,
-                    FontSize = 8.5,
+                    FontSize = 9.2,
                     FontWeight = sub.IsSolarTermOrFestival ? FontWeights.SemiBold : FontWeights.Medium,
                     Foreground = OrchardTheme.Brush(sub.IsSolarTermOrFestival ? palette.Brand : palette.InkFaint),
                     TextTrimming = TextTrimming.CharacterEllipsis,
@@ -443,15 +488,15 @@ namespace GuoQianDesk.Windows.Views
                 });
 
                 // 第三行：最多 5 颗果子小点（满不透明度）+ 外部 ICS 订阅日历微横标
-                var dotsRow = new Grid { Height = 9 };
+                var dotsRow = new Grid { Height = 10.5 };
                 dotsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 dotsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 var dotsLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 foreach (var dot in dots)
                 {
-                    var dEl = FruitVectorRenderer.CreateCalendarFruitDot(dot.ListKind, dot.ColorHex, dot.IsDone, 8.0, palette);
-                    dEl.Margin = new Thickness(0, 0, 1.2, 0);
+                    var dEl = FruitVectorRenderer.CreateCalendarFruitDot(dot.ListKind, dot.ColorHex, dot.IsDone, 9.4, palette);
+                    dEl.Margin = new Thickness(0, 0, 1.4, 0);
                     dotsLeft.Children.Add(dEl);
                 }
                 Grid.SetColumn(dotsLeft, 0);
@@ -633,7 +678,7 @@ namespace GuoQianDesk.Windows.Views
             var textHostGrid = new Grid { VerticalAlignment = VerticalAlignment.Center };
             var placeholderTb = new TextBlock
             {
-                Text = "一句话记签：明早9点组会 提前15分钟提醒 @糖葫芦 !!",
+                Text = "记一笔：明早9点组会 @糖葫芦 !!",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 11.5,
                 Foreground = OrchardTheme.Brush(palette.InkFaint),
@@ -665,7 +710,7 @@ namespace GuoQianDesk.Windows.Views
             if (onOpenAiComposer != null)
             {
                 var aiInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                var aiIc = OrchardTheme.CreateVectorIcon(VectorIconKind.SparkleGlass, 9, palette.Brand);
+                var aiIc = OrchardTheme.CreateVectorIcon(VectorIconKind.SparkleGlass, 9, palette.InkSoft);
                 aiIc.Margin = new Thickness(0, 0, 2.5, 0);
                 aiInner.Children.Add(aiIc);
                 var aiLabelTb = new TextBlock
@@ -673,20 +718,32 @@ namespace GuoQianDesk.Windows.Views
                     Text = "灵犀",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.5,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = OrchardTheme.Brush(palette.Brand)
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(palette.InkSoft)
                 };
                 aiInner.Children.Add(aiLabelTb);
 
                 var aiChip = new Border
                 {
                     CornerRadius = new CornerRadius(5),
-                    Background = OrchardTheme.Brush(palette.BrandSoft, 0.85),
-                    BorderBrush = OrchardTheme.Brush(palette.Brand, 0.35),
-                    BorderThickness = new Thickness(0.8),
+                    Background = OrchardTheme.Brush(palette.Card, 0.88),
+                    BorderBrush = OrchardTheme.Brush(palette.Line),
+                    BorderThickness = new Thickness(0.9),
                     Padding = new Thickness(6, 2, 6, 2),
                     Margin = new Thickness(5, 0, 0, 0),
                     Child = aiInner
+                };
+                aiChip.MouseEnter += (_, _) =>
+                {
+                    aiChip.Background = OrchardTheme.Brush(palette.BrandSoft, 0.85);
+                    aiChip.BorderBrush = OrchardTheme.Brush(palette.Brand, 0.55);
+                    aiLabelTb.Foreground = OrchardTheme.Brush(palette.Brand);
+                };
+                aiChip.MouseLeave += (_, _) =>
+                {
+                    aiChip.Background = OrchardTheme.Brush(palette.Card, 0.88);
+                    aiChip.BorderBrush = OrchardTheme.Brush(palette.Line);
+                    aiLabelTb.Foreground = OrchardTheme.Brush(palette.InkSoft);
                 };
                 rightActionHost.Children.Add(OrchardTheme.CreateBareButton(
                     aiChip,

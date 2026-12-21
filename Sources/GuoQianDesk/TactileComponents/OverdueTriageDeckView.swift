@@ -11,10 +11,12 @@ public struct OverdueTriageDeckView: View {
     public let todayYMD: String
     public let timeZone: TimeZone
     public let palette: OrchardPalette
+    public var isCompactStage: Bool = false
     public let onDecide: (TaskItem, WorkspaceCoordinator.TriageDecision) -> Void
     public let onClose: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var deckFocused: Bool
     @ViewState private var dragOffset: CGSize = .zero
     @ViewState private var isFlyingOut: Bool = false
 
@@ -23,6 +25,7 @@ public struct OverdueTriageDeckView: View {
         todayYMD: String,
         timeZone: TimeZone,
         palette: OrchardPalette,
+        isCompactStage: Bool = false,
         onDecide: @escaping (TaskItem, WorkspaceCoordinator.TriageDecision) -> Void,
         onClose: @escaping () -> Void
     ) {
@@ -30,6 +33,7 @@ public struct OverdueTriageDeckView: View {
         self.todayYMD = todayYMD
         self.timeZone = timeZone
         self.palette = palette
+        self.isCompactStage = isCompactStage
         self.onDecide = onDecide
         self.onClose = onClose
     }
@@ -54,7 +58,7 @@ public struct OverdueTriageDeckView: View {
             try? await Task.sleep(nanoseconds: 175_000_000)
             dragOffset = .zero
             isFlyingOut = false
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.68)) {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                 onDecide(task, decision)
             }
         }
@@ -123,7 +127,7 @@ public struct OverdueTriageDeckView: View {
                                         } else if g.translation.width < -56 {
                                             commitWithFling(task: item, decision: .deferTomorrow, flyX: -300)
                                         } else {
-                                            withAnimation(.spring(response: 0.30, dampingFraction: 0.62)) {
+                                            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
                                                 dragOffset = .zero
                                             }
                                         }
@@ -131,10 +135,10 @@ public struct OverdueTriageDeckView: View {
                             )
                     }
                 }
-                .frame(height: 122)
-                .padding(.bottom, 4)
+                .frame(height: isCompactStage ? 102 : 122)
+                .padding(.bottom, isCompactStage ? 2 : 4)
 
-                Text("← 左甩顺延明日  ·  右甩今日立办 →")
+                Text("← 左键/左甩顺延明日  ·  右键/右甩今日立办 →  (Esc 收起)")
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(palette.inkFaint)
 
@@ -178,13 +182,38 @@ public struct OverdueTriageDeckView: View {
                 }
             }
         }
-        .padding(12)
+        .padding(isCompactStage ? 10 : 12)
         .background(palette.cardRaised.opacity(0.97), in: RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
                 .strokeBorder(palette.fruitCat(.lemon).opacity(0.55), lineWidth: 1.2)
         )
         .shadow(color: Color.black.opacity(palette.isDark ? 0.48 : 0.16), radius: 14, y: 6)
+        .focusable()
+        .focused($deckFocused)
+        .onAppear { deckFocused = true }
+        .onKeyPress(.escape) {
+            onClose()
+            return .handled
+        }
+        .onKeyPress(.leftArrow) {
+            if let top = queue.first {
+                commitWithFling(task: top, decision: .deferTomorrow, flyX: -280)
+            }
+            return .handled
+        }
+        .onKeyPress(.rightArrow) {
+            if let top = queue.first {
+                commitWithFling(task: top, decision: .doToday, flyX: 280)
+            }
+            return .handled
+        }
+        .onKeyPress(.return) {
+            if let top = queue.first {
+                commitWithFling(task: top, decision: .completeNow, flyX: 240)
+            }
+            return .handled
+        }
     }
 
     private func triageCardBody(task: TaskItem, isTop: Bool, dragX: CGFloat) -> some View {

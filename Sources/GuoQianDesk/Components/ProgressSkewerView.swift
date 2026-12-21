@@ -11,10 +11,14 @@ public struct ProgressSkewerView: View {
     public let palette: OrchardPalette
     public var maxVisible: Int = 8
     public var orbSize: CGFloat = 24
+    public var cardSize: CGSize = CGSize(width: 368, height: 364)
     public var onSelectTask: ((TaskItem) -> Void)?
     public var onTapSummaryCounter: (() -> Void)?
+    public var onReportNextTailSlotNorm: ((Double, Double) -> Void)?
+    public var onInteractiveHoverChanged: ((Bool) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var isPosterHovered: Bool = false
 
     public init(
         tasks: [TaskItem],
@@ -22,16 +26,22 @@ public struct ProgressSkewerView: View {
         palette: OrchardPalette,
         maxVisible: Int = 8,
         orbSize: CGFloat = 24,
+        cardSize: CGSize = CGSize(width: 368, height: 364),
         onSelectTask: ((TaskItem) -> Void)? = nil,
-        onTapSummaryCounter: (() -> Void)? = nil
+        onTapSummaryCounter: (() -> Void)? = nil,
+        onReportNextTailSlotNorm: ((Double, Double) -> Void)? = nil,
+        onInteractiveHoverChanged: ((Bool) -> Void)? = nil
     ) {
         self.tasks = tasks
         self.arrivingKeys = arrivingKeys
         self.palette = palette
         self.maxVisible = maxVisible
         self.orbSize = orbSize
+        self.cardSize = cardSize
         self.onSelectTask = onSelectTask
         self.onTapSummaryCounter = onTapSummaryCounter
+        self.onReportNextTailSlotNorm = onReportNextTailSlotNorm
+        self.onInteractiveHoverChanged = onInteractiveHoverChanged
     }
 
     private let tailSlotCount = 4
@@ -72,6 +82,8 @@ public struct ProgressSkewerView: View {
         let tailSlots: [TaskItem?] = (0..<tailSlotCount).map { idx in
             idx < doneShown.count ? doneShown[idx] : nil
         }
+
+        let targetTailSlotIndex = min(tailSlotCount - 1, doneShown.count)
 
         HStack(spacing: 6) {
             ZStack(alignment: .leading) {
@@ -142,26 +154,53 @@ public struct ProgressSkewerView: View {
                                 .padding(.horizontal, 2)
                         }
 
-                        ForEach(Array(tailSlots.enumerated()), id: \.offset) { _, slotTask in
-                            if let item = slotTask {
-                                let arriving = arrivingKeys.contains("t-\(item.realTaskID)")
-                                Button {
-                                    onSelectTask?(item)
-                                } label: {
-                                    SkewerOrbNode(
-                                        task: item,
-                                        isDone: !arriving,
-                                        orbSize: orbSize,
-                                        palette: palette
-                                    )
+                        ForEach(Array(tailSlots.enumerated()), id: \.offset) { slotIdx, slotTask in
+                            Group {
+                                if let item = slotTask {
+                                    let arriving = arrivingKeys.contains("t-\(item.realTaskID)")
+                                    Button {
+                                        onSelectTask?(item)
+                                    } label: {
+                                        SkewerOrbNode(
+                                            task: item,
+                                            isDone: !arriving,
+                                            orbSize: orbSize,
+                                            palette: palette
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .onHover { onInteractiveHoverChanged?($0) }
+                                    .help("已完成：\(item.title)（点击定位）")
+                                } else {
+                                    // 签尾未亮槽位画成竹签上的立体竹节（绝不画空心圆）
+                                    BambooNodeTick(palette: palette)
+                                        .frame(width: 10, height: orbSize)
                                 }
-                                .buttonStyle(.plain)
-                                .help("已完成：\(item.title)（点击定位）")
-                            } else {
-                                // 签尾未亮槽位画成竹签上的立体竹节（绝不画空心圆）
-                                BambooNodeTick(palette: palette)
-                                    .frame(width: 10, height: orbSize)
                             }
+                            .background(
+                                GeometryReader { slotGeo in
+                                    Color.clear
+                                        .onAppear {
+                                            if slotIdx == targetTailSlotIndex {
+                                                let f = slotGeo.frame(in: .named("StickerCardSpace"))
+                                                if f.width > 0 && cardSize.width > 0 && cardSize.height > 0 {
+                                                    onReportNextTailSlotNorm?(
+                                                        Double(f.midX / cardSize.width),
+                                                        Double(f.midY / cardSize.height)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        .onChange(of: slotGeo.frame(in: .named("StickerCardSpace"))) { _, f in
+                                            if slotIdx == targetTailSlotIndex && f.width > 0 && cardSize.width > 0 && cardSize.height > 0 {
+                                                onReportNextTailSlotNorm?(
+                                                    Double(f.midX / cardSize.width),
+                                                    Double(f.midY / cardSize.height)
+                                                )
+                                            }
+                                        }
+                                }
+                            )
                         }
                     }
                     .padding(.leading, 6)
@@ -175,31 +214,45 @@ public struct ProgressSkewerView: View {
                     .foregroundStyle(palette.brand)
             }
 
-            // 里程表滚轮数字计数（点击可一键生成 2x 杂志感宣纸日课微海报）
+            // 里程表滚轮数字计数 + 日课海报微标（提升可点击发现性）
             if let tapCounter = onTapSummaryCounter {
                 Button {
                     HapticsEngine.tick()
                     tapCounter()
                 } label: {
-                    HStack(spacing: 1.5) {
-                        Text("\(settledDoneCount)")
-                            .font(.system(size: 12.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(settledDoneCount > 0 ? palette.brand : palette.inkSoft)
-                            .contentTransition(reduceMotion ? .identity : .numericText(value: Double(settledDoneCount)))
-                            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.8), value: settledDoneCount)
-                        Text("/")
-                            .font(.system(size: 11, weight: .regular, design: .monospaced))
-                            .foregroundStyle(palette.inkFaint)
-                        Text("\(tasks.count)")
-                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(palette.inkFaint)
+                    HStack(spacing: 3) {
+                        Image(systemName: "doc.richtext")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(isPosterHovered ? palette.brand : palette.inkFaint)
+                        HStack(spacing: 1.5) {
+                            Text("\(settledDoneCount)")
+                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                .foregroundStyle(settledDoneCount > 0 ? palette.brand : palette.inkSoft)
+                                .contentTransition(reduceMotion ? .identity : .numericText(value: Double(settledDoneCount)))
+                                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84), value: settledDoneCount)
+                            Text("/")
+                                .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                                .foregroundStyle(palette.inkFaint)
+                            Text("\(tasks.count)")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundStyle(palette.inkFaint)
+                        }
                     }
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 2)
-                    .background(palette.card.opacity(0.76), in: Capsule())
-                    .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.8))
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(palette.card.opacity(isPosterHovered ? 0.96 : 0.80), in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(
+                            isPosterHovered ? palette.brand.opacity(0.55) : palette.lineStrong.opacity(0.75),
+                            lineWidth: 0.9
+                        )
+                    )
                 }
                 .buttonStyle(.plain)
+                .onHover { h in
+                    isPosterHovered = h
+                    onInteractiveHoverChanged?(h)
+                }
                 .help("点击生成「今日宣纸日课 2x 海报」")
                 .accessibilityLabel("今日进度：已完成 \(settledDoneCount) 项，共 \(tasks.count) 项，点击生成日课海报")
             } else {

@@ -9,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using GuoQianDesk.Core.Models;
@@ -387,6 +388,7 @@ namespace GuoQianDesk.Windows
 
         public void SwitchStage(WorkspaceCoordinator.CardStage nextStage, Rect? overrideWorkArea = null)
         {
+            var prevStage = _lastAppliedStage;
             _suppressRebuild = true;
             _store.SetDesktopStage(nextStage);
             _lastAppliedStage = nextStage;
@@ -395,6 +397,19 @@ namespace GuoQianDesk.Windows
             Rect wa = overrideWorkArea ?? GetCurrentMonitorWorkArea();
             ApplyStageGeometry(nextStage, wa, initialPlacement: false);
             RebuildCardSurface(includeDropShadow: !_headlessMode);
+
+            if (!_headlessMode && !OrchardTheme.ReduceMotion && prevStage != nextStage)
+            {
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                var slide = new TranslateTransform(0, nextStage == WorkspaceCoordinator.CardStage.Expanded ? -6.0 : 5.0);
+                CardMountContainer.RenderTransform = slide;
+                CardMountContainer.BeginAnimation(
+                    UIElement.OpacityProperty,
+                    new DoubleAnimation(0.76, 1.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+                slide.BeginAnimation(
+                    TranslateTransform.YProperty,
+                    new DoubleAnimation(slide.Y, 0.0, TimeSpan.FromMilliseconds(175)) { EasingFunction = ease });
+            }
         }
 
         public void ApplyStageGeometry(WorkspaceCoordinator.CardStage stage, Rect workArea, bool initialPlacement)
@@ -927,8 +942,8 @@ namespace GuoQianDesk.Windows
             }
             else
             {
-                // 顶栏日牌/竹签区（Y <= 92）或卡片四周留白支持拖拽移动，内部日历/四象限/拉链/橡皮擦手势 100% 零劫持
-                allowDragZone = ptInCard.Y <= 92 || ptInCard.X <= 12 || ptInCard.X >= cardW - 12 || ptInCard.Y >= cardH - 10;
+                // 仅顶栏留白（Y <= 50）与卡片四周外沿留白支持拖拽移动，内部竹签/日历/四象限/拉链/橡皮擦手势 100% 零劫持
+                allowDragZone = ptInCard.Y <= 50 || ptInCard.X <= 12 || ptInCard.X >= cardW - 12 || ptInCard.Y >= cardH - 10;
             }
 
             if (allowDragZone)
@@ -1198,7 +1213,9 @@ namespace GuoQianDesk.Windows
                 maxVisible: isExpanded ? 9 : 7,
                 orbSize: isExpanded ? 23 : 21,
                 onSelectTask: FocusAndHighlightTask,
-                onTapSummaryCounter: OpenDaySummaryPosterDialog);
+                onTapSummaryCounter: OpenDaySummaryPosterDialog,
+                cardRootForCoord: overlayRoot,
+                onReportNextTailSlotNorm: (nx, ny) => _store.UpdateNextSkewerTailSlotNorm(nx, ny));
             topStatusCol.Children.Add(skewer);
 
             if (_store.ActiveReminderAlerts.Count > 0)
@@ -1229,8 +1246,8 @@ namespace GuoQianDesk.Windows
             Grid.SetRow(topStatusCol, 1);
             bodyGrid.Children.Add(topStatusCol);
 
-            // Row 2: 黄铜细齿拉链番茄专注舱（含「守炉」焚香幕与「浮囊」迷你胶囊入口）
-            if (isExpanded || _store.IsFocusLocked)
+            // Row 2: 黄铜细齿拉链番茄专注舱（静息默认折入智能工具带「专注」胶囊以释放展卷纵向空间；封签中或显式展开时展示）
+            if (_store.IsFocusLocked || (isExpanded && _store.IsFocusZipperExpanded))
             {
                 var zipper = TactileControlsBuilder.CreateZipperFocusCapsule(
                     _store.IsFocusLocked,
@@ -1243,7 +1260,8 @@ namespace GuoQianDesk.Windows
                     {
                         _store.EnterFocusPill();
                         SwitchStage(WorkspaceCoordinator.CardStage.FocusPill);
-                    });
+                    },
+                    onCollapseIdleBar: !_store.IsFocusLocked ? () => _store.SetFocusZipperExpanded(false) : null);
                 _activeZipperVisual = zipper as IFocusTickUpdatable;
                 zipper.Margin = new Thickness(0, 0, 0, gap);
                 Grid.SetRow(zipper, 2);
@@ -1271,7 +1289,7 @@ namespace GuoQianDesk.Windows
                     onOpenSmartPlan: OpenDailySmartPlanDialog,
                     onResizeTaskDuration: (t, mins) => _store.ResizeTaskDuration(t, mins));
             }
-            else if (isExpanded)
+            else if (isExpanded && !_store.IsExpandedCalendarCollapsed)
             {
                 calendarSection = CalendarAndCaptureBuilder.CreateMonthCalendarFolio(
                     _store.ViewingYear,
@@ -1292,7 +1310,8 @@ namespace GuoQianDesk.Windows
                     dragSession: _dragSession,
                     onSwitchToTimeline: () => _store.SetCalendarDisplayMode(WorkspaceCoordinator.CalendarDisplayMode.DaylightTimeline),
                     playDominoFlip: playFlip,
-                    icsEventsByDay: _store.MonthIcsEventsByDay);
+                    icsEventsByDay: _store.MonthIcsEventsByDay,
+                    onFoldMonthToWeek: () => _store.SetExpandedCalendarCollapsed(true));
             }
             else
             {
@@ -1304,9 +1323,12 @@ namespace GuoQianDesk.Windows
                     _store.MonthSummaries,
                     palette,
                     ymd => _store.SelectDay(ymd),
-                    () => SwitchStage(WorkspaceCoordinator.CardStage.Expanded),
+                    onExpandMonth: isExpanded
+                        ? () => _store.SetExpandedCalendarCollapsed(false)
+                        : () => SwitchStage(WorkspaceCoordinator.CardStage.Expanded),
                     dragSession: _dragSession,
-                    onSwitchToTimeline: () => _store.SetCalendarDisplayMode(WorkspaceCoordinator.CalendarDisplayMode.DaylightTimeline));
+                    onSwitchToTimeline: () => _store.SetCalendarDisplayMode(WorkspaceCoordinator.CalendarDisplayMode.DaylightTimeline),
+                    isFoldedMonthBanner: isExpanded);
             }
             calendarSection.Margin = new Thickness(0, 0, 0, gap);
             Grid.SetRow(calendarSection, 3);
@@ -1322,11 +1344,13 @@ namespace GuoQianDesk.Windows
                     _store.ActiveFilter,
                     palette,
                     fk => _store.PreviewTasks(fk, 3),
-                    filter =>
+                    filter => _store.SetBasketFilter(filter),
+                    cardRootForCoord: overlayRoot,
+                    onSelectFilterWithOrigin: (filter, nx, ny) =>
                     {
                         _store.SetBasketFilter(filter);
                         string hex = filter.Fruit?.DefaultColorHex() ?? "#C23A2E";
-                        _store.TriggerInkBloom(0.5, 0.48, hex);
+                        _store.TriggerInkBloom(nx, ny, hex);
                     });
                 filterStack.Children.Add(pockets);
 
@@ -1337,7 +1361,13 @@ namespace GuoQianDesk.Windows
                     nextMode => _store.SetTaskListDisplayMode(nextMode),
                     onOpenCountdowns: OpenCountdownCabinetDialog,
                     onOpenDailyPlan: OpenDailySmartPlanDialog,
-                    onOpenEveningReview: OpenEveningReviewDialog);
+                    onOpenEveningReview: OpenEveningReviewDialog,
+                    showDailyPlanButton: _store.ActiveCalendarMode != WorkspaceCoordinator.CalendarDisplayMode.DaylightTimeline,
+                    showFocusTrigger: !_store.IsFocusLocked && !_store.IsFocusZipperExpanded,
+                    onExpandFocusZipper: () => _store.SetFocusZipperExpanded(true),
+                    currentTheme: _store.CurrentTheme,
+                    onCycleTheme: () => _store.CycleThemeWithCurtain(0.93, 0.44),
+                    dragSession: _dragSession);
                 smartToolbar.Margin = new Thickness(0, 5.5, 0, 0);
                 filterStack.Children.Add(smartToolbar);
 
@@ -1359,12 +1389,7 @@ namespace GuoQianDesk.Windows
                     _dragSession,
                     overlayRoot,
                     _store,
-                    onToggleComplete: t => _store.ToggleComplete(t),
-                    onInkBloom: t =>
-                    {
-                        string hex = t.FruitKind?.DefaultColorHex() ?? t.List?.Color ?? "#1E1B17";
-                        _store.TriggerInkBloom(0.48, 0.62, hex);
-                    },
+                    onToggleComplete: (t, nx, ny) => _store.ToggleComplete(t, nx, ny),
                     onMoveToQuadrant: (t, q) => _store.MoveTaskToQuadrant(t, q),
                     onPinAsCountdown: t => _store.PinTaskAsCountdown(t),
                     onFocusTask: t =>
@@ -1391,7 +1416,7 @@ namespace GuoQianDesk.Windows
                     $"滑动橡皮擦 · 收纳本页 {visibleDoneCount} 项已完成",
                     "已收纳折叠",
                     palette,
-                    30,
+                    26,
                     () => _store.SweepCompletedTodayWithEraser());
                 eraser.Margin = new Thickness(0, 0, 0, gap);
                 Grid.SetRow(eraser, 6);
@@ -1426,6 +1451,14 @@ namespace GuoQianDesk.Windows
 
             overlayRoot.Children.Add(bodyGrid);
             overlayRoot.Children.Add(ghostDragCanvas);
+
+            if (_store.ActiveFlight != null)
+            {
+                overlayRoot.Children.Add(FruitVectorRenderer.CreateFlyingFruitOverlay(
+                    _store.ActiveFlight,
+                    palette,
+                    key => _store.SettleArrivingKey(key)));
+            }
 
             if (_store.CelebrationSealVisible)
             {
@@ -1464,7 +1497,8 @@ namespace GuoQianDesk.Windows
                         _store.ApplyTriageDecision(task, decision);
                         _store.TriggerInkBloom(0.5, 0.52, FruitKind.Lemon.DefaultColorHex());
                     },
-                    onClose: () => _store.SetOverdueTriageOpen(false)));
+                    onClose: () => _store.SetOverdueTriageOpen(false),
+                    isCompactStage: !isExpanded));
             }
 
             if (_isCommandPaletteOpen)
@@ -1561,7 +1595,8 @@ namespace GuoQianDesk.Windows
                 palette,
                 () => _store.JumpToToday(),
                 unlockedSealCount: _store.UnlockedSealCount,
-                onTapSolarTerm: OpenSealCabinetDialog);
+                onTapSolarTerm: OpenSealCabinetDialog,
+                showPhenology: isExpanded);
             Grid.SetColumn(dayBadge, 0);
             bar.Children.Add(dayBadge);
 
@@ -1598,15 +1633,13 @@ namespace GuoQianDesk.Windows
                     Margin = new Thickness(0, 0, isExpanded ? 4 : 2.5, 0),
                     Child = lemonRow
                 };
-                tools.Children.Add(OrchardMotionHelpers.AttachMagneticPull(
-                    OrchardTheme.CreateBareButton(
-                        triagePill,
-                        $"掀开 3D 景深扑克「清酸台」，极速分拣 {_store.OverdueTriageQueue.Count} 颗逾期柠檬",
-                        onClick: () => _store.SetOverdueTriageOpen(!_store.IsOverdueTriageOpen)),
-                    0.20, 2.2));
+                tools.Children.Add(OrchardTheme.CreateBareButton(
+                    triagePill,
+                    $"掀开 3D 景深扑克「清酸台」，极速分拣 {_store.OverdueTriageQueue.Count} 颗逾期柠檬",
+                    onClick: () => _store.SetOverdueTriageOpen(!_store.IsOverdueTriageOpen)));
             }
 
-            // 单机 / 联机同步状态呼吸灵动豆
+            // 单机 / 联机同步状态与设置合一胶囊（合并原重复齿轮方钮，释放顶栏呼吸空间并扩大方钮触控热区）
             Color dotCol = (!string.IsNullOrEmpty(_store.SyncErrorBanner) || _store.FailedOutboxCount > 0)
                 ? palette.FruitFill(FruitKind.Lemon)
                 : (_store.StorageMode == StorageMode.Online ? OrchardTheme.Hex("#36B37E") : palette.StickCore);
@@ -1618,7 +1651,7 @@ namespace GuoQianDesk.Windows
                 Height = 5.5,
                 Fill = OrchardTheme.Brush(dotCol),
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, isExpanded ? 3.8 : 2.8, 0)
+                Margin = new Thickness(0, 0, isExpanded ? 3.8 : 3.0, 0)
             });
             modeInner.Children.Add(new TextBlock
             {
@@ -1655,22 +1688,27 @@ namespace GuoQianDesk.Windows
                     VerticalAlignment = VerticalAlignment.Center
                 });
             }
+            var gearIc = OrchardTheme.CreateVectorIcon(VectorIconKind.Gear, 9.2, palette.InkFaint, 1.5);
+            gearIc.Margin = new Thickness(3.2, 0, 0, 0);
+            modeInner.Children.Add(gearIc);
 
             var modePill = new Border
             {
-                Height = isExpanded ? 22 : 21,
-                CornerRadius = new CornerRadius(11),
-                Background = OrchardTheme.Brush(palette.Card, 0.84),
+                Height = isExpanded ? 23.5 : 22.0,
+                CornerRadius = new CornerRadius(11.5),
+                Background = OrchardTheme.Brush(palette.Card, 0.86),
                 BorderBrush = OrchardTheme.Brush(palette.Line),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(isExpanded ? 6.5 : 5.0, 0, isExpanded ? 6.5 : 5.0, 0),
-                Margin = new Thickness(0, 0, isExpanded ? 4 : 2.5, 0),
+                Padding = new Thickness(isExpanded ? 6.5 : 5.5, 0, isExpanded ? 6.5 : 5.5, 0),
+                Margin = new Thickness(0, 0, isExpanded ? 4 : 3.0, 0),
                 Child = modeInner
             };
+            modePill.MouseEnter += (_, _) => modePill.BorderBrush = OrchardTheme.Brush(palette.LineStrong);
+            modePill.MouseLeave += (_, _) => modePill.BorderBrush = OrchardTheme.Brush(palette.Line);
             string modeTip = _store.SyncErrorBanner
                 ?? (_store.StorageMode == StorageMode.Online
-                    ? $"{_store.LastSyncText}（点击切换单机/联机）"
-                    : "单机本地存储模式（点击添加网络存储或改本地目录）");
+                    ? $"{_store.LastSyncText}（点击打开存储与外观设置 Ctrl+,）"
+                    : "单机本地存储 · 点击打开存储、AI与外观设置（Ctrl+,）");
             tools.Children.Add(OrchardTheme.CreateBareButton(modePill, modeTip, onClick: OpenSettingsDialog));
 
             // 置顶图钉钮
@@ -1710,15 +1748,6 @@ namespace GuoQianDesk.Windows
                 isExpanded ? "折回紧凑日签贴纸（Ctrl+E）" : "展卷完整节气月历与四果果袋（Ctrl+E）",
                 palette,
                 ToggleCompactExpandedStage,
-                compact: !isExpanded));
-
-            // 存储与外观设置钮
-            tools.Children.Add(CreateToolbarSquareButton(
-                VectorIconKind.Gear,
-                palette.InkSoft,
-                "存储模式、外观氛围与版本设置（Ctrl+,）",
-                palette,
-                OpenSettingsDialog,
                 isLast: true,
                 compact: !isExpanded));
 
@@ -1736,22 +1765,30 @@ namespace GuoQianDesk.Windows
             bool isLast = false,
             bool compact = false)
         {
-            double side = compact ? 20.0 : 21.5;
-            double gap = compact ? 2.4 : 3.5;
+            double side = compact ? 21.0 : 23.5;
+            double gap = compact ? 2.6 : 3.8;
             var box = new Border
             {
                 Width = side,
                 Height = side,
-                CornerRadius = new CornerRadius(5.5),
-                Background = OrchardTheme.Brush(palette.Card, 0.78),
+                CornerRadius = new CornerRadius(6),
+                Background = OrchardTheme.Brush(palette.Card, 0.84),
                 BorderBrush = OrchardTheme.Brush(palette.Line),
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 0, isLast ? 0 : gap, 0),
-                Child = OrchardTheme.CreateVectorIcon(icon, compact ? 10.0 : 10.8, iconColor)
+                Child = OrchardTheme.CreateVectorIcon(icon, compact ? 10.6 : 11.2, iconColor)
             };
-            return OrchardMotionHelpers.AttachMagneticPull(
-                OrchardTheme.CreateBareButton(box, tooltip, onClick: onClick),
-                0.22, 2.2);
+            box.MouseEnter += (_, _) =>
+            {
+                box.Background = OrchardTheme.Brush(palette.CardRaised, 0.96);
+                box.BorderBrush = OrchardTheme.Brush(palette.LineStrong);
+            };
+            box.MouseLeave += (_, _) =>
+            {
+                box.Background = OrchardTheme.Brush(palette.Card, 0.84);
+                box.BorderBrush = OrchardTheme.Brush(palette.Line);
+            };
+            return OrchardTheme.CreateBareButton(box, tooltip, onClick: onClick);
         }
 
         private FrameworkElement BuildTaskListArea(List<TaskItem> items, OrchardPalette palette, FrameworkElement dragCardRoot)
@@ -1815,7 +1852,7 @@ namespace GuoQianDesk.Windows
                     _store.ActiveTimeZone,
                     _store.Lists,
                     palette,
-                    t => _store.ToggleComplete(t),
+                    (t, nx, ny) => _store.ToggleComplete(t, nx, ny),
                     () =>
                     {
                         if (_store.ExpandedSubtaskParentIds.Contains(captured.Id))
@@ -1842,11 +1879,6 @@ namespace GuoQianDesk.Windows
                     isSubtasksRecentlyCleared: _store.RecentlyClearedSubtaskParentId == captured.Id,
                     dragSession: _dragSession,
                     dragCardRoot: dragCardRoot,
-                    onInkBloom: () =>
-                    {
-                        string hex = captured.FruitKind?.DefaultColorHex() ?? captured.List?.Color ?? "#1E1B17";
-                        _store.TriggerInkBloom(0.12, 0.64, hex);
-                    },
                     onPinAsCountdown: () => _store.PinTaskAsCountdown(captured)));
             }
 

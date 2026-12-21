@@ -17,30 +17,39 @@ public struct FlyingFruitArcOverlay: View {
     public var body: some View {
         if !reduceMotion {
             GeometryReader { geo in
-                let start = CGPoint(x: 34, y: min(geo.size.height - 64, geo.size.height * 0.64))
-                let end = CGPoint(x: max(120, geo.size.width - 78), y: 58)
-                let ctrl = CGPoint(x: (start.x + end.x) * 0.45, y: max(12, min(start.y, end.y) - 62))
+                let start = CGPoint(
+                    x: geo.size.width * CGFloat(event.startNormX),
+                    y: geo.size.height * CGFloat(event.startNormY)
+                )
+                let end = CGPoint(
+                    x: geo.size.width * CGFloat(event.endNormX),
+                    y: geo.size.height * CGFloat(event.endNormY)
+                )
+                let ctrl = CGPoint(
+                    x: start.x + (end.x - start.x) * 0.46,
+                    y: max(10, min(start.y, end.y) - 48)
+                )
 
-                // 二阶贝塞尔抛物弧线采样
+                // 二阶贝塞尔抛物弧线采样（真实勾选钮中心 -> 竹签下一空槽中心）
                 let u = 1 - t
                 let px = u * u * start.x + 2 * u * t * ctrl.x + t * t * end.x
                 let py = u * u * start.y + 2 * u * t * ctrl.y + t * t * end.y
 
                 Group {
                     if let fk = event.fruit {
-                        FruitEmblemCanvas(kind: fk, size: 22, mode: .flat, solo: true, palette: palette)
+                        FruitEmblemCanvas(kind: fk, size: 20, mode: .flat, solo: true, palette: palette)
                     } else {
-                        PlainRingOrStampView(size: 20, isDone: true, customColorHex: event.colorHex, palette: palette)
+                        PlainRingOrStampView(size: 18, isDone: true, customColorHex: event.colorHex, palette: palette)
                     }
                 }
-                .scaleEffect(1.0 + 0.22 * sin(.pi * t))
-                .rotationEffect(.degrees(Double(t) * 26))
-                .shadow(color: palette.brand.opacity(0.28), radius: 6, y: 3)
+                .scaleEffect(1.0 + 0.16 * sin(.pi * t))
+                .rotationEffect(.degrees(Double(t) * 18))
+                .shadow(color: Color.black.opacity(palette.isDark ? 0.35 : 0.16), radius: 5, y: 2)
                 .position(x: px, y: py)
                 .opacity(t < 0.98 ? 1 : 0)
                 .onAppear {
                     t = 0
-                    withAnimation(.timingCurve(0.22, 0.9, 0.32, 1.0, duration: 0.39)) {
+                    withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.34)) {
                         t = 1
                     }
                 }
@@ -184,7 +193,7 @@ public struct TodayClearedSealOverlay: View {
                     stamped = true
                 }
             } else {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.62)) {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
                     stamped = true
                 }
             }
@@ -341,65 +350,54 @@ public struct FourFruitCompletionBurstOverlay: View {
     }
 
     private func drawTennisCometRally(ctx: inout GraphicsContext, size: CGSize, t: Double) {
-        let fade = 1.0 - max(0.0, (t - 0.68) / 0.32)
-        // 行底 3% 球场虚线
-        var courtLine = Path()
-        courtLine.move(to: CGPoint(x: 10, y: size.height - 3))
-        courtLine.addLine(to: CGPoint(x: size.width - 10, y: size.height - 3))
-        ctx.stroke(
-            courtLine,
-            with: .color(palette.fruitCat(.tennis).opacity(0.22 * fade)),
-            style: StrokeStyle(lineWidth: 1, dash: [4, 3])
-        )
-
+        let fade = 1.0 - max(0.0, (t - 0.66) / 0.34)
+        // 收敛在勾选钮右侧 48pt 局部半径内完成双弹跳，不横穿整行文字以免与毛笔飞白抢戏
         func ballPos(at u: Double) -> CGPoint {
             let clamped = min(1.0, max(0.0, u))
             let startX: CGFloat = 19
-            let endX: CGFloat = max(80, size.width - 22)
+            let endX: CGFloat = min(68, max(44, size.width * 0.24))
             let x = startX + (endX - startX) * CGFloat(clamped)
-            let floorY = size.height - 6
+            let floorY = size.height - 5
             let y: CGFloat
             if clamped < 0.66 {
                 let p = clamped / 0.66
-                y = floorY - CGFloat(Foundation.sin(p * .pi)) * (size.height * 0.68)
+                y = floorY - CGFloat(Foundation.sin(p * .pi)) * (size.height * 0.56)
             } else {
                 let p = (clamped - 0.66) / 0.34
-                y = floorY - CGFloat(Foundation.sin(p * .pi)) * (size.height * 0.30)
+                y = floorY - CGFloat(Foundation.sin(p * .pi)) * (size.height * 0.24)
             }
             return CGPoint(x: x, y: y)
         }
 
-        // 4 层荧光彗星残影
-        for trail in (1...4).reversed() {
+        for trail in (1...3).reversed() {
             let lag = t - Double(trail) * 0.032
             guard lag > 0 else { continue }
             let pt = ballPos(at: lag)
-            let r = CGFloat(4.6 - Double(trail) * 0.7)
+            let r = CGFloat(3.8 - Double(trail) * 0.6)
             let rect = CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)
             ctx.fill(
                 Path(ellipseIn: rect),
-                with: .color(palette.fruitFill(.tennis).opacity((0.46 - Double(trail) * 0.09) * fade))
+                with: .color(palette.fruitFill(.tennis).opacity((0.42 - Double(trail) * 0.10) * fade))
             )
         }
 
         let head = ballPos(at: t)
-        let ballR: CGFloat = 4.8
+        let ballR: CGFloat = 4.0
         let ballRect = CGRect(x: head.x - ballR, y: head.y - ballR, width: ballR * 2, height: ballR * 2)
         ctx.fill(Path(ellipseIn: ballRect), with: .color(palette.fruitFill(.tennis).opacity(fade)))
-        ctx.stroke(Path(ellipseIn: ballRect), with: .color(palette.fruitCat(.tennis).opacity(fade)), lineWidth: 1.0)
+        ctx.stroke(Path(ellipseIn: ballRect), with: .color(palette.fruitCat(.tennis).opacity(fade)), lineWidth: 0.9)
 
-        // 第一次触地球场双圈椭圆波纹
         if t >= 0.63 {
             let bt = min(1.0, (t - 0.63) / 0.37)
-            let bx = 19 + (max(80, size.width - 22) - 19) * 0.66
+            let bx = 19 + (min(68, max(44, size.width * 0.24)) - 19) * 0.66
             let by = size.height - 4
-            let rw = CGFloat(6 + bt * 22)
-            let rh = CGFloat(2.5 + bt * 6.5)
+            let rw = CGFloat(4 + bt * 12)
+            let rh = CGFloat(2.0 + bt * 4.5)
             let ripple = CGRect(x: bx - rw, y: by - rh * 0.5, width: rw * 2, height: rh)
             ctx.stroke(
                 Path(ellipseIn: ripple),
-                with: .color(palette.fruitFill(.tennis).opacity((1.0 - bt) * 0.75)),
-                lineWidth: 1.2
+                with: .color(palette.fruitFill(.tennis).opacity((1.0 - bt) * 0.72)),
+                lineWidth: 1.0
             )
         }
     }

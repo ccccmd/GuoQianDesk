@@ -10,6 +10,7 @@ public struct MiniWeekRibbonView: View {
     public let summaries: [String: LocalTaskRepository.DaySummary]
     public let palette: OrchardPalette
     public var dragSession: StickerDragSession?
+    public var isFoldedMonthBanner: Bool = false
     public var onSwitchToTimeline: (() -> Void)?
     public let onSelectDay: (String) -> Void
     public let onExpandMonth: () -> Void
@@ -28,6 +29,7 @@ public struct MiniWeekRibbonView: View {
         summaries: [String: LocalTaskRepository.DaySummary],
         palette: OrchardPalette,
         dragSession: StickerDragSession? = nil,
+        isFoldedMonthBanner: Bool = false,
         onSwitchToTimeline: (() -> Void)? = nil,
         onSelectDay: @escaping (String) -> Void,
         onExpandMonth: @escaping () -> Void
@@ -39,6 +41,7 @@ public struct MiniWeekRibbonView: View {
         self.summaries = summaries
         self.palette = palette
         self.dragSession = dragSession
+        self.isFoldedMonthBanner = isFoldedMonthBanner
         self.onSwitchToTimeline = onSwitchToTimeline
         self.onSelectDay = onSelectDay
         self.onExpandMonth = onExpandMonth
@@ -46,13 +49,13 @@ public struct MiniWeekRibbonView: View {
 
     private func triggerLiquidPulse() {
         guard !reduceMotion else { return }
-        withAnimation(.easeOut(duration: 0.11)) {
-            liquidScaleX = 1.22
-            liquidScaleY = 0.86
+        withAnimation(.easeOut(duration: 0.09)) {
+            liquidScaleX = 1.06
+            liquidScaleY = 0.94
         }
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 110_000_000)
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.52)) {
+            try? await Task.sleep(nanoseconds: 90_000_000)
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
                 liquidScaleX = 1.0
                 liquidScaleY = 1.0
             }
@@ -107,7 +110,7 @@ public struct MiniWeekRibbonView: View {
                                             listKind: dot.listKind,
                                             colorHex: dot.colorHex,
                                             isDone: dot.isDone,
-                                            size: 8.5,
+                                            size: 9.6,
                                             palette: palette
                                         )
                                     }
@@ -165,34 +168,64 @@ public struct MiniWeekRibbonView: View {
                         } label: {
                             Image(systemName: "sun.horizon")
                                 .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(palette.brand)
+                                .foregroundStyle(palette.inkSoft)
                                 .frame(width: 24, height: 19)
-                                .background(palette.brandSoft.opacity(0.75), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .background(palette.card.opacity(0.75), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .strokeBorder(palette.brand.opacity(0.35), lineWidth: 0.9)
+                                        .strokeBorder(palette.line, lineWidth: 1)
                                 )
                         }
                         .buttonStyle(.plain)
-                        .help("切换至 08:00–22:00 十二时辰刻度光轴")
+                        .background(
+                            GeometryReader { btnGeo in
+                                Color.clear
+                                    .onAppear {
+                                        dragSession?.registerSpringTrigger(
+                                            id: "week-to-timeline",
+                                            frame: btnGeo.frame(in: .named("StickerCardSpace")),
+                                            action: toTimeline
+                                        )
+                                    }
+                                    .onChange(of: btnGeo.frame(in: .named("StickerCardSpace"))) { _, nf in
+                                        dragSession?.registerSpringTrigger(id: "week-to-timeline", frame: nf, action: toTimeline)
+                                    }
+                            }
+                        )
+                        .help("切换至 08:00–22:00 十二时辰刻度光轴（拖着任务悬停此处可自动展开）")
                     }
 
                     Button {
                         HapticsEngine.snap()
                         onExpandMonth()
                     } label: {
-                        Image(systemName: "calendar")
+                        Image(systemName: isFoldedMonthBanner ? "chevron.down" : "calendar")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(palette.inkSoft)
                             .frame(width: 24, height: onSwitchToTimeline == nil ? 42 : 20)
-                            .background(palette.card.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .background(palette.card.opacity(0.75), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                                     .strokeBorder(palette.line, lineWidth: 1)
                             )
                     }
                     .buttonStyle(.plain)
-                    .help("弹簧展卷完整 6×7 节气月历（⌘E）")
+                    .background(
+                        GeometryReader { btnGeo in
+                            Color.clear
+                                .onAppear {
+                                    dragSession?.registerSpringTrigger(
+                                        id: "week-expand-month",
+                                        frame: btnGeo.frame(in: .named("StickerCardSpace")),
+                                        action: onExpandMonth
+                                    )
+                                }
+                                .onChange(of: btnGeo.frame(in: .named("StickerCardSpace"))) { _, nf in
+                                    dragSession?.registerSpringTrigger(id: "week-expand-month", frame: nf, action: onExpandMonth)
+                                }
+                        }
+                    )
+                    .help(isFoldedMonthBanner ? "展开 6×7 完整节气月历" : "展卷完整 6×7 节气月历（⌘E，拖着任务悬停可自动展开）")
                 }
             }
 

@@ -514,11 +514,11 @@ public struct MagneticPullModifier: ViewModifier {
                     let dy = (pt.y - viewSize.height * 0.5) * strength
                     let clampedX = min(maxOffset, max(-maxOffset, dx))
                     let clampedY = min(maxOffset, max(-maxOffset, dy))
-                    withAnimation(.interactiveSpring(response: 0.22, dampingFraction: 0.64)) {
+                    withAnimation(.interactiveSpring(response: 0.20, dampingFraction: 0.82)) {
                         offset = CGSize(width: clampedX, height: clampedY)
                     }
                 case .ended:
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.55)) {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
                         offset = .zero
                     }
                 }
@@ -580,11 +580,11 @@ public struct HoloTiltShimmerModifier: ViewModifier {
                         case .active(let pt):
                             let nx = min(1, max(0, pt.x / max(1, geo.size.width)))
                             let ny = min(1, max(0, pt.y / max(1, geo.size.height)))
-                            withAnimation(.interactiveSpring(response: 0.20, dampingFraction: 0.75)) {
+                            withAnimation(.interactiveSpring(response: 0.18, dampingFraction: 0.84)) {
                                 normHover = CGPoint(x: nx, y: ny)
                             }
                         case .ended:
-                            withAnimation(.spring(response: 0.36, dampingFraction: 0.70)) {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                                 normHover = nil
                             }
                         }

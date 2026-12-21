@@ -20,10 +20,10 @@ public struct QuickCaptureBarView: View {
     @FocusState private var isFocused: Bool
 
     private let inspirationPrompts = [
-        "一句话记签：明早9点组会 提前15分钟提醒 @糖葫芦 !!",
-        "试着记：每天晨跑30分钟 @网球",
-        "试着记：周五前提交实验终稿 45m @糖葫芦",
-        "长段纪要/模糊目标？点右侧「灵犀」自动拆成多条 Todo"
+        "一句话记签：明早9点组会 @糖葫芦",
+        "试着记：每周一三五慢跑 @网球",
+        "试着记：周五前交终稿 45m !!",
+        "多句纪要？点右侧「灵犀」秒拆"
     ]
 
     public init(
@@ -170,13 +170,18 @@ public struct QuickCaptureBarView: View {
                             HStack(spacing: 2.5) {
                                 Image(systemName: "sparkles")
                                     .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(palette.brand)
                                 Text("灵犀")
-                                    .font(.system(size: 9.5, weight: .bold))
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(palette.inkSoft)
                             }
-                            .foregroundStyle(palette.brand)
-                            .padding(.horizontal, 5.5)
+                            .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                            .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                    .strokeBorder(palette.line, lineWidth: 0.9)
+                            )
                         }
                         .buttonStyle(.plain)
                         .help("打开「灵犀拟签台」：粘贴自然语言段落或目标自动生成多条 Todo")

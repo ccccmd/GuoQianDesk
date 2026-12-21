@@ -175,9 +175,11 @@ public struct TearOffDayBadge: View {
     public let palette: OrchardPalette
     public let onTapToday: () -> Void
     public var onTapSolarTerm: (() -> Void)?
+    public var onInteractiveHoverChanged: ((Bool) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var tearing: Bool = false
+    @ViewState private var isSealHovered: Bool = false
 
     public init(
         dayYMD: String,
@@ -186,7 +188,8 @@ public struct TearOffDayBadge: View {
         unlockedSealCount: Int = 0,
         palette: OrchardPalette,
         onTapToday: @escaping () -> Void,
-        onTapSolarTerm: (() -> Void)? = nil
+        onTapSolarTerm: (() -> Void)? = nil,
+        onInteractiveHoverChanged: ((Bool) -> Void)? = nil
     ) {
         self.dayYMD = dayYMD
         self.isToday = isToday
@@ -195,6 +198,7 @@ public struct TearOffDayBadge: View {
         self.palette = palette
         self.onTapToday = onTapToday
         self.onTapSolarTerm = onTapSolarTerm
+        self.onInteractiveHoverChanged = onInteractiveHoverChanged
     }
 
     private var dayNumText: String {
@@ -211,7 +215,7 @@ public struct TearOffDayBadge: View {
     }
 
     public var body: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 7) {
             Button {
                 HapticsEngine.snap()
                 if !reduceMotion {
@@ -223,7 +227,7 @@ public struct TearOffDayBadge: View {
                 if !reduceMotion {
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 170_000_000)
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.72)) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                             tearing = false
                         }
                     }
@@ -313,27 +317,34 @@ public struct TearOffDayBadge: View {
                         } label: {
                             HStack(spacing: 3) {
                                 Text("\(alm.currentTerm)·\(alm.pentadOrder)")
-                                    .font(.system(size: 9.5, weight: .semibold, design: .serif))
+                                    .font(.system(size: 10, weight: .semibold, design: .serif))
                                 if unlockedSealCount > 0 {
                                     Text("印\(unlockedSealCount)")
-                                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                                        .opacity(0.88)
+                                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                        .opacity(0.92)
                                 }
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 7.5, weight: .bold))
+                                    .opacity(isSealHovered ? 1.0 : 0.65)
                             }
                             .foregroundStyle(alm.isExactTermDay ? palette.onBrand : palette.brand)
-                            .padding(.horizontal, 5)
+                            .padding(.horizontal, 5.5)
                             .padding(.vertical, 1.5)
                             .background(
-                                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                    .fill(alm.isExactTermDay ? palette.brand : palette.brandSoft)
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .fill(alm.isExactTermDay ? palette.brand : palette.brandSoft.opacity(isSealHovered ? 1.0 : 0.85))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                    .strokeBorder(palette.brand.opacity(0.32), lineWidth: 0.8)
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .strokeBorder(palette.brand.opacity(isSealHovered ? 0.65 : 0.34), lineWidth: 0.9)
                             )
                         }
                         .buttonStyle(.plain)
                         .fixedSize(horizontal: true, vertical: false)
+                        .onHover { h in
+                            isSealHovered = h
+                            onInteractiveHoverChanged?(h)
+                        }
                         .help("掀开「四时印谱 · 二十四节气藏印匣」（已解锁 \(unlockedSealCount)/24 枚）")
 
                         ViewThatFits(in: .horizontal) {

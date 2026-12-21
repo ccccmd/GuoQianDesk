@@ -26,6 +26,10 @@ public final class StickerDragSession: ObservableObject {
 
     private var dayCellFrames: [String: CGRect] = [:]
     private var quadrantFrames: [EisenhowerQuadrant: CGRect] = [:]
+    private var springTriggers: [String: (frame: CGRect, action: () -> Void)] = [:]
+    private var activeSpringTriggerID: String?
+    private var activeSpringEnteredAt: TimeInterval = 0
+    private var firedSpringTriggerID: String?
     private var timelineViewportFrame: CGRect?
     private var timelineCanvasFrame: CGRect?
     private var timelineIsVertical: Bool = true
@@ -55,6 +59,15 @@ public final class StickerDragSession: ObservableObject {
 
     public func unregisterQuadrant(_ quadrant: EisenhowerQuadrant) {
         quadrantFrames.removeValue(forKey: quadrant)
+    }
+
+    public func registerSpringTrigger(id: String, frame: CGRect, action: @escaping () -> Void) {
+        guard frame.width > 8 && frame.height > 8 else { return }
+        springTriggers[id] = (frame, action)
+    }
+
+    public func unregisterSpringTrigger(id: String) {
+        springTriggers.removeValue(forKey: id)
     }
 
     public func registerTimeline(dayYMD: String, frame: CGRect) {
@@ -97,6 +110,26 @@ public final class StickerDragSession: ObservableObject {
             lastSampleTime = now
         }
         pointerInCard = locationInCard
+
+        // 0. 跨折叠面板悬停自动翻开（Spring-Loaded Tab：拖拽任务在 [辰光]/[月历]/[四象限] 标签上悬停 380ms 自动展开目标视图）
+        var hitTriggerID: String?
+        for (tid, entry) in springTriggers where entry.frame.insetBy(dx: -3, dy: -3).contains(locationInCard) {
+            hitTriggerID = tid
+            break
+        }
+        if let tid = hitTriggerID {
+            if activeSpringTriggerID != tid {
+                activeSpringTriggerID = tid
+                activeSpringEnteredAt = now
+            } else if firedSpringTriggerID != tid && (now - activeSpringEnteredAt) >= 0.38 {
+                firedSpringTriggerID = tid
+                HapticsEngine.snap()
+                springTriggers[tid]?.action()
+            }
+        } else {
+            activeSpringTriggerID = nil
+            firedSpringTriggerID = nil
+        }
 
         // 1. 优先命中十二时辰刻度光轴（08:00–22:00，15m 磁吸）
         if let vp = timelineViewportFrame,
@@ -199,13 +232,15 @@ public final class StickerDragSession: ObservableObject {
         cardSize: CGSize
     ) {
         defer {
-            withAnimation(.spring(response: 0.26, dampingFraction: 0.72)) {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
                 draggingTask = nil
                 pendulumAngleDegrees = 0
                 hoveredDayYMD = nil
                 hoveredClockSlot = nil
                 hoveredQuadrant = nil
             }
+            activeSpringTriggerID = nil
+            firedSpringTriggerID = nil
             lastSamplePoint = nil
         }
 
@@ -537,16 +572,17 @@ public struct DaylightTimelineView: View {
                         openPlan()
                     } label: {
                         HStack(spacing: 2.5) {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 9, weight: .bold))
-                            Text("智能排程")
-                                .font(.system(size: 9.5, weight: .bold))
+                            Image(systemName: "sun.horizon")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(palette.brand)
+                            Text("朝排")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(palette.inkSoft)
                         }
-                        .foregroundStyle(palette.brand)
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 2.5)
-                        .background(palette.brandSoft, in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.brand.opacity(0.35), lineWidth: 0.8))
+                        .background(palette.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.9))
                     }
                     .buttonStyle(.plain)
                     .help("朝理辰光：避开外部会议，智能将待办排入今日空闲时间盒")
@@ -569,7 +605,22 @@ public struct DaylightTimelineView: View {
                     .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.9))
                 }
                 .buttonStyle(.plain)
-                .help("切回折页日历视图")
+                .background(
+                    GeometryReader { btnGeo in
+                        Color.clear
+                            .onAppear {
+                                dragSession.registerSpringTrigger(
+                                    id: "timeline-to-calendar",
+                                    frame: btnGeo.frame(in: .named("StickerCardSpace")),
+                                    action: onSwitchToCalendar
+                                )
+                            }
+                            .onChange(of: btnGeo.frame(in: .named("StickerCardSpace"))) { _, nf in
+                                dragSession.registerSpringTrigger(id: "timeline-to-calendar", frame: nf, action: onSwitchToCalendar)
+                            }
+                    }
+                )
+                .help("切回折页日历视图（拖着任务悬停此处可自动翻回日历改期）")
             }
 
             // 2. 全天外部 ICS 日程带（存在全天订阅事件时置顶展示）
@@ -744,7 +795,7 @@ public struct DaylightTimelineView: View {
                         .frame(height: totalCanvasHeight + 10)
                     }
                 }
-                .frame(height: isExpanded ? 142 : 84)
+                .frame(height: isExpanded ? 176 : 92)
                 .background(
                     GeometryReader { vpGeo in
                         Color.clear

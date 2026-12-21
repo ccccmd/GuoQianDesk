@@ -93,7 +93,15 @@ namespace GuoQianDesk.Core.Store
             public List<TaskMutationSnapshot> BatchSnapshots { get; set; } = new();
         }
 
-        public sealed record FlyingFruitEvent(string Id, string TaskKey, FruitKind? Fruit, string? ColorHex);
+        public sealed record FlyingFruitEvent(
+            string Id,
+            string TaskKey,
+            FruitKind? Fruit,
+            string? ColorHex,
+            double StartNormX = 0.09,
+            double StartNormY = 0.64,
+            double EndNormX = 0.56,
+            double EndNormY = 0.11);
 
         private sealed class PersistedPreferences
         {
@@ -203,6 +211,10 @@ namespace GuoQianDesk.Core.Store
         public bool IsDailyPlanOpen { get; private set; }
         public bool IsDailyReviewOpen { get; private set; }
         public bool IsCountdownCabinetOpen { get; private set; }
+        public bool IsExpandedCalendarCollapsed { get; private set; }
+        public bool IsFocusZipperExpanded { get; private set; }
+        public double NextSkewerTailSlotNormX { get; private set; } = 0.56;
+        public double NextSkewerTailSlotNormY { get; private set; } = 0.11;
 
         public List<CountdownItem> Countdowns { get; private set; } = new();
         public List<CountdownItem> PinnedCountdowns { get; private set; } = new();
@@ -218,7 +230,7 @@ namespace GuoQianDesk.Core.Store
         public string? FocusBoundTaskTitle { get; private set; }
         public int? FocusBoundTaskId { get; private set; }
 
-        public WorkspaceCoordinator(string? appSupportRoot = null, string appVersion = "2.2.1")
+        public WorkspaceCoordinator(string? appSupportRoot = null, string appVersion = "2.2.2")
         {
             AppVersion = appVersion;
             _appSupportRoot = appSupportRoot ?? Path.Combine(
@@ -388,6 +400,40 @@ namespace GuoQianDesk.Core.Store
             SavePreferences();
             NotifyAll();
             _ = ClearThemeRevealLaterAsync(ActiveThemeReveal.Id);
+        }
+
+        public void CycleThemeWithCurtain(double originNormX = 0.86, double originNormY = 0.52)
+        {
+            var next = CurrentTheme switch
+            {
+                ThemeStyle.SolarPaper => ThemeStyle.EmberNight,
+                ThemeStyle.EmberNight => ThemeStyle.MorningGlass,
+                _ => ThemeStyle.SolarPaper
+            };
+            SwitchThemeWithCurtain(next, originNormX, originNormY);
+        }
+
+        public void SetExpandedCalendarCollapsed(bool collapsed)
+        {
+            if (IsExpandedCalendarCollapsed == collapsed) return;
+            IsExpandedCalendarCollapsed = collapsed;
+            NotifyAll();
+        }
+
+        public void ToggleExpandedCalendarCollapsed() => SetExpandedCalendarCollapsed(!IsExpandedCalendarCollapsed);
+
+        public void SetFocusZipperExpanded(bool expanded)
+        {
+            if (IsFocusZipperExpanded == expanded) return;
+            IsFocusZipperExpanded = expanded;
+            NotifyAll();
+        }
+
+        public void UpdateNextSkewerTailSlotNorm(double x, double y)
+        {
+            if (!double.IsFinite(x) || !double.IsFinite(y)) return;
+            NextSkewerTailSlotNormX = Math.Clamp(x, 0.12, 0.95);
+            NextSkewerTailSlotNormY = Math.Clamp(y, 0.04, 0.45);
         }
 
         private async Task ClearThemeRevealLaterAsync(string revealId)
@@ -925,7 +971,7 @@ namespace GuoQianDesk.Core.Store
             return created;
         }
 
-        public void ToggleComplete(TaskItem task)
+        public void ToggleComplete(TaskItem task, double? sourceNormX = null, double? sourceNormY = null)
         {
             if (task.VirtualOccurrence) return;
 
@@ -950,9 +996,20 @@ namespace GuoQianDesk.Core.Store
             }
 
             var key = $"t-{task.RealTaskId}";
-            ArrivingKeys.Add(key);
-            ActiveFlight = new FlyingFruitEvent(Guid.NewGuid().ToString("N"), key, task.FruitKind, task.List?.Color);
-            _ = ClearArrivingKeyLaterAsync(key);
+            if (!task.ParentId.HasValue)
+            {
+                ArrivingKeys.Add(key);
+                ActiveFlight = new FlyingFruitEvent(
+                    Guid.NewGuid().ToString("N"),
+                    key,
+                    task.FruitKind,
+                    task.List?.Color,
+                    Math.Clamp(sourceNormX ?? 0.09, 0.03, 0.97),
+                    Math.Clamp(sourceNormY ?? 0.64, 0.03, 0.97),
+                    NextSkewerTailSlotNormX,
+                    NextSkewerTailSlotNormY);
+                _ = ClearArrivingKeyLaterAsync(key);
+            }
 
             string completionToast = $"已点亮「{task.Title}」";
             if (TimeZoneHelper.Ymd(task.EffectiveIso, tz) is string effYmd &&
@@ -1538,6 +1595,7 @@ namespace GuoQianDesk.Core.Store
             }
             else
             {
+                IsFocusZipperExpanded = false;
                 IsIncenseCurtainOpen = false;
                 if (DesktopStage == CardStage.FocusPill)
                     DesktopStage = StageBeforeFocusPill == CardStage.Expanded ? CardStage.Expanded : CardStage.Compact;
@@ -1558,6 +1616,7 @@ namespace GuoQianDesk.Core.Store
             {
                 FocusRemainingSeconds = 0;
                 IsFocusLocked = false;
+                IsFocusZipperExpanded = false;
                 IsIncenseCurtainOpen = false;
                 if (DesktopStage == CardStage.FocusPill)
                     DesktopStage = StageBeforeFocusPill == CardStage.Expanded ? CardStage.Expanded : CardStage.Compact;

@@ -192,6 +192,30 @@ public final class WorkspaceCoordinator: ObservableObject {
         public let taskKey: String
         public let fruit: FruitKind?
         public let colorHex: String?
+        public let startNormX: Double
+        public let startNormY: Double
+        public let endNormX: Double
+        public let endNormY: Double
+
+        public init(
+            id: String,
+            taskKey: String,
+            fruit: FruitKind?,
+            colorHex: String?,
+            startNormX: Double = 0.09,
+            startNormY: Double = 0.64,
+            endNormX: Double = 0.56,
+            endNormY: Double = 0.11
+        ) {
+            self.id = id
+            self.taskKey = taskKey
+            self.fruit = fruit
+            self.colorHex = colorHex
+            self.startNormX = min(0.97, max(0.03, startNormX))
+            self.startNormY = min(0.97, max(0.03, startNormY))
+            self.endNormX = min(0.97, max(0.03, endNormX))
+            self.endNormY = min(0.97, max(0.03, endNormY))
+        }
     }
 
     // MARK: - Published UI 状态
@@ -306,6 +330,13 @@ public final class WorkspaceCoordinator: ObservableObject {
     @Published public var isDailyPlanSheetOpen: Bool = false
     @Published public var isDailyReviewSheetOpen: Bool = false
     @Published public var isCountdownCabinetOpen: Bool = false
+    /// 展卷态渐进空间归还：支持将上半部 6×7 月历收拢为紧凑单行周历，把首屏空间归还给四象限或长待办列表
+    @Published public var isExpandedCalendarCollapsed: Bool = false
+    /// 展卷态未开启专注时默认收拢全宽拉链条，点击「专注」入口或锁定专注时平滑展开黄铜拉链舱
+    @Published public var isFocusZipperExpanded: Bool = false
+    /// 顶栏竹签下一个待点亮签尾竹节槽在卡片中的归一化坐标（由 `ProgressSkewerView` 实时回写，不触发重绘循环）
+    public private(set) var nextSkewerTailSlotNormX: Double = 0.56
+    public private(set) var nextSkewerTailSlotNormY: Double = 0.11
 
     // v2.2.0 倒数日、外部 ICS 日历订阅、准点提醒队列与夕拾复盘状态
     @Published public private(set) var countdowns: [CountdownItem] = []
@@ -361,7 +392,7 @@ public final class WorkspaceCoordinator: ObservableObject {
     public init(
         appSupportRoot: URL? = nil,
         defaults: UserDefaults = .standard,
-        appVersion: String = "2.2.1"
+        appVersion: String = "2.2.2"
     ) {
         self.defaults = defaults
         self.appVersion = appVersion
@@ -813,7 +844,13 @@ public final class WorkspaceCoordinator: ObservableObject {
         return created
     }
 
-    public func toggleComplete(_ task: TaskItem) {
+    public func updateNextSkewerTailSlotNorm(x: Double, y: Double) {
+        guard x.isFinite && y.isFinite else { return }
+        nextSkewerTailSlotNormX = min(0.95, max(0.12, x))
+        nextSkewerTailSlotNormY = min(0.45, max(0.04, y))
+    }
+
+    public func toggleComplete(_ task: TaskItem, sourceNormX: Double? = nil, sourceNormY: Double? = nil) {
         // 未来的循环虚拟实例禁止提前勾选（严格遵守 `AGENTS.md`）
         if task.virtualOccurrence { return }
 
@@ -841,15 +878,21 @@ public final class WorkspaceCoordinator: ObservableObject {
             }
         }
 
-        // 触发飞果入签抛物线动画（在途期间签尾槽位先占位，380ms 落地那一刻才点亮计数）
+        // 仅顶层主任务触发飞果入签抛物线动画（从真实勾选钮坐标飞向竹签下一空槽坐标，落地那一刻点亮计数）
         let key = "t-\(task.realTaskID)"
-        arrivingKeys.insert(key)
-        activeFlight = FlyingFruitEvent(
-            id: UUID().uuidString,
-            taskKey: key,
-            fruit: task.fruitKind,
-            colorHex: task.list?.color
-        )
+        if task.parent_id == nil {
+            arrivingKeys.insert(key)
+            activeFlight = FlyingFruitEvent(
+                id: UUID().uuidString,
+                taskKey: key,
+                fruit: task.fruitKind,
+                colorHex: task.list?.color,
+                startNormX: sourceNormX ?? 0.09,
+                startNormY: sourceNormY ?? 0.64,
+                endNormX: nextSkewerTailSlotNormX,
+                endNormY: nextSkewerTailSlotNormY
+            )
+        }
 
         var completionToast = "已点亮「\(task.title)」"
         if let effYMD = TimeZoneHelper.ymd(of: task.effectiveISO, in: tz),
@@ -1010,6 +1053,17 @@ public final class WorkspaceCoordinator: ObservableObject {
                 self.activeThemeReveal = nil
             }
         }
+    }
+
+    /// 主卡片表面一键轮换「昼·宣纸 → 夜·炉火 → 窗·琉璃」，无模态遮挡完整呈现圆形切场帷幕
+    public func cycleThemeWithCurtain(originNormX: Double = 0.86, originNormY: Double = 0.52) {
+        let next: ThemeStyle
+        switch themeStyle {
+        case .solarPaper: next = .emberNight
+        case .emberNight: next = .morningGlass
+        case .morningGlass: next = .solarPaper
+        }
+        switchThemeWithCurtain(next, originNormX: originNormX, originNormY: originNormY)
     }
 
     public func enterFocusPill() {
@@ -1548,6 +1602,7 @@ public final class WorkspaceCoordinator: ObservableObject {
                 }
             }
         } else {
+            isFocusZipperExpanded = false
             isIncenseCurtainOpen = false
             if desktopStage == .focusPill {
                 exitFocusPill()
@@ -1567,6 +1622,7 @@ public final class WorkspaceCoordinator: ObservableObject {
     private func completeFocusSessionNaturally() {
         focusRemainingSeconds = 0
         isFocusLocked = false
+        isFocusZipperExpanded = false
         isIncenseCurtainOpen = false
         if desktopStage == .focusPill {
             exitFocusPill()

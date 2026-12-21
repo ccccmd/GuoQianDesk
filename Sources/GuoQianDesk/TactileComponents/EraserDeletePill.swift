@@ -27,6 +27,7 @@ public struct EraserDeletePill: View {
     @ViewState private var dragProgress: CGFloat = 0
     @ViewState private var isCommitted: Bool = false
     @ViewState private var crumbs: [CrumbParticle] = []
+    @ViewState private var lastCrumbStepAt: Date? = nil
     @ViewState private var lastTickStep: Int = 0
 
     public init(
@@ -87,21 +88,26 @@ public struct EraserDeletePill: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 }
 
-                // 3. 散落的软胶橡皮屑微粒子层
+                // 3. 散落的软胶橡皮屑微粒子层（单 TimelineView 60fps 真实 dt 推进，根绝并发 Task 竞争）
                 if !crumbs.isEmpty && !reduceMotion {
-                    Canvas { (ctx: inout GraphicsContext, _: CGSize) in
-                        let pink = Color(hex: "#E88B84")
-                        let deepPink = Color(hex: "#C96A63")
-                        for (i, c) in crumbs.enumerated() {
-                            var sub = ctx
-                            sub.opacity = max(0, c.life)
-                            sub.translateBy(x: c.x, y: c.y)
-                            sub.rotate(by: .degrees(c.rotation))
-                            let rect = CGRect(x: -c.size / 2, y: -c.size * 0.35, width: c.size, height: c.size * 0.7)
-                            sub.fill(
-                                Path(roundedRect: rect, cornerRadius: 1.2),
-                                with: .color(i.isMultiple(of: 2) ? pink : deepPink)
-                            )
+                    TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { tl in
+                        Canvas { (ctx: inout GraphicsContext, _: CGSize) in
+                            let pink = Color(hex: "#E88B84")
+                            let deepPink = Color(hex: "#C96A63")
+                            for (i, c) in crumbs.enumerated() {
+                                var sub = ctx
+                                sub.opacity = max(0, c.life)
+                                sub.translateBy(x: c.x, y: c.y)
+                                sub.rotate(by: .degrees(c.rotation))
+                                let rect = CGRect(x: -c.size / 2, y: -c.size * 0.35, width: c.size, height: c.size * 0.7)
+                                sub.fill(
+                                    Path(roundedRect: rect, cornerRadius: 1.2),
+                                    with: .color(i.isMultiple(of: 2) ? pink : deepPink)
+                                )
+                            }
+                        }
+                        .onChange(of: tl.date) { _, now in
+                            stepCrumbs(now: now)
                         }
                     }
                     .allowsHitTesting(false)
@@ -168,22 +174,23 @@ public struct EraserDeletePill: View {
         if crumbs.count > 24 {
             crumbs.removeFirst(crumbs.count - 24)
         }
-        animateCrumbDecay()
+        if lastCrumbStepAt == nil {
+            lastCrumbStepAt = Date()
+        }
     }
 
-    private func animateCrumbDecay() {
-        Task { @MainActor in
-            for _ in 0..<8 {
-                try? await Task.sleep(nanoseconds: 45_000_000)
-                for idx in crumbs.indices {
-                    crumbs[idx].x += crumbs[idx].vx * 0.05
-                    crumbs[idx].y = min(height - 5, crumbs[idx].y + crumbs[idx].vy * 0.05)
-                    crumbs[idx].vy *= 0.82
-                    crumbs[idx].life -= 0.13
-                }
-                crumbs.removeAll { $0.life <= 0 }
-                if crumbs.isEmpty { break }
-            }
+    private func stepCrumbs(now: Date) {
+        let dt = min(0.05, max(0.004, now.timeIntervalSince(lastCrumbStepAt ?? now)))
+        lastCrumbStepAt = now
+        for idx in crumbs.indices {
+            crumbs[idx].x += crumbs[idx].vx * CGFloat(dt) * 1.15
+            crumbs[idx].y = min(height - 5, crumbs[idx].y + crumbs[idx].vy * CGFloat(dt) * 1.15)
+            crumbs[idx].vy *= CGFloat(Foundation.pow(0.82, dt * 22.0))
+            crumbs[idx].life -= dt * 2.8
+        }
+        crumbs.removeAll { $0.life <= 0 }
+        if crumbs.isEmpty {
+            lastCrumbStepAt = nil
         }
     }
 

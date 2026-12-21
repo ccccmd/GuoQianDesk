@@ -61,52 +61,54 @@ public struct MonthCalendarFolioView: View {
         self.onCollapse = onCollapse
     }
 
-    private func triggerDominoWaveFlip() {
-        guard !reduceMotion else {
+    private func performMonthShift(_ delta: Int) {
+        flipDirection = delta
+        HapticsEngine.tick()
+        if reduceMotion {
             waveRevealed = true
+            onShiftMonth(delta)
             return
         }
-        waveRevealed = false
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 16_000_000)
+        // 先将旧帧瞬间置为待翻牌初态，再切换月份数据并推进对角多米诺波浪，彻底根绝切月首帧平铺闪现
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            waveRevealed = false
+            onShiftMonth(delta)
+        }
+        DispatchQueue.main.async {
             waveRevealed = true
         }
     }
 
     private var monthHeaderBar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4.5) {
             Button {
-                flipDirection = -1
-                HapticsEngine.tick()
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                    onShiftMonth(-1)
-                }
+                performMonthShift(-1)
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(palette.inkSoft)
-                    .frame(width: 22, height: 22)
-                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .frame(width: 21, height: 21)
+                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))
             }
             .buttonStyle(.plain)
 
-            Text(String(format: "%04d 年 %d 月", year, month))
+            Text(String(format: "%04d年%d月", year, month))
                 .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(palette.ink)
-                .contentTransition(.numericText())
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .contentTransition(reduceMotion ? .identity : .numericText())
 
             Button {
-                flipDirection = 1
-                HapticsEngine.tick()
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
-                    onShiftMonth(1)
-                }
+                performMonthShift(1)
             } label: {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(palette.inkSoft)
-                    .frame(width: 22, height: 22)
-                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .frame(width: 21, height: 21)
+                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))
             }
             .buttonStyle(.plain)
 
@@ -140,27 +142,50 @@ public struct MonthCalendarFolioView: View {
                     .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help("切换至十二时辰刻度光轴")
+                .background(
+                    GeometryReader { btnGeo in
+                        Color.clear
+                            .onAppear {
+                                dragSession?.registerSpringTrigger(
+                                    id: "month-to-timeline",
+                                    frame: btnGeo.frame(in: .named("StickerCardSpace")),
+                                    action: toTimeline
+                                )
+                            }
+                            .onChange(of: btnGeo.frame(in: .named("StickerCardSpace"))) { _, nf in
+                                dragSession?.registerSpringTrigger(id: "month-to-timeline", frame: nf, action: toTimeline)
+                            }
+                    }
+                )
+                .help("切换至十二时辰刻度光轴（拖着任务悬停此处可自动展开）")
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
-            Text("淡果未做 · 亮果已成")
-                .font(.system(size: 9.5, weight: .medium))
+            Text("淡未做 · 亮已成")
+                .font(.system(size: 9.2, weight: .medium))
                 .foregroundStyle(palette.inkFaint)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
 
             Button {
                 HapticsEngine.tick()
                 onCollapse()
             } label: {
-                Image(systemName: "chevron.up")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(palette.inkSoft)
-                    .frame(width: 22, height: 22)
-                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                HStack(spacing: 2) {
+                    Image(systemName: "rectangle.compress.vertical")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text("收历")
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
+                .foregroundStyle(palette.inkSoft)
+                .padding(.horizontal, 5.5)
+                .frame(height: 21)
+                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))
             }
             .buttonStyle(.plain)
-            .help("折回紧凑周历贴纸（⌘E）")
+            .fixedSize(horizontal: true, vertical: false)
+            .help("将 6×7 月历折叠为单行周历，给下方待办列表或四象限腾出首屏空间")
         }
     }
 
@@ -208,13 +233,10 @@ public struct MonthCalendarFolioView: View {
                 .scaleEffect((waveRevealed || reduceMotion) ? 1.0 : 0.86)
                 .opacity((waveRevealed || reduceMotion) ? 1.0 : 0.15)
                 .animation(
-                    reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.72).delay(waveDelay),
+                    reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.82).delay(waveDelay),
                     value: waveRevealed
                 )
             }
-        }
-        .onChange(of: "\(year)-\(month)") { _, _ in
-            triggerDominoWaveFlip()
         }
     }
 
@@ -272,22 +294,22 @@ private struct MonthDayCellView: View {
                     Spacer(minLength: 0)
                     if doneCount > 0 {
                         Text("✓\(doneCount)")
-                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 9.2, weight: .semibold, design: .monospaced))
                             .foregroundStyle(palette.inkFaint)
                     } else if let hb = holidayBadge {
                         Text(hb.rawValue)
-                            .font(.system(size: 8, weight: .bold))
+                            .font(.system(size: 9, weight: .bold))
                             .foregroundStyle(hb == .rest ? palette.brand : palette.inkSoft)
                     }
                 }
 
                 // 第二行：节气 / 节日 / 农历日
                 Text(sub.text)
-                    .font(.system(size: 8.5, weight: sub.isSolarTermOrFestival ? .semibold : .medium))
+                    .font(.system(size: 9.2, weight: sub.isSolarTermOrFestival ? .semibold : .medium))
                     .foregroundStyle(sub.isSolarTermOrFestival ? palette.brand : palette.inkFaint)
                     .lineLimit(1)
 
-                // 第三行：最多 5 颗四果小点（满不透明度）+ 外部 ICS 订阅日历微横标
+                // 第三行：最多 5 颗四果小点（满不透明度，尺寸 ≥9.6pt 保障清晰辨识）+ 外部 ICS 订阅日历微横标
                 HStack(spacing: 1.2) {
                     if dots.isEmpty && icsEvents.isEmpty {
                         Spacer(minLength: 0)
@@ -297,7 +319,7 @@ private struct MonthDayCellView: View {
                                 listKind: dot.listKind,
                                 colorHex: dot.colorHex,
                                 isDone: dot.isDone,
-                                size: 8.2,
+                                size: 9.4,
                                 palette: palette
                             )
                         }

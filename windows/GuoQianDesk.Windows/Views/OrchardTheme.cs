@@ -252,7 +252,8 @@ namespace GuoQianDesk.Windows.Views
         Hourglass,
         MoonStars,
         BellAlert,
-        ListBullet
+        ListBullet,
+        PosterCard
     }
 
     public static class OrchardTheme
@@ -646,6 +647,7 @@ namespace GuoQianDesk.Windows.Views
                 VectorIconKind.MoonStars => "M 10.5,2.8 A 5.2,5.2 0 1 0 13.2,10.8 A 4.2,4.2 0 0 1 10.5,2.8 Z M 12.2,3.4 L 12.2,5.4 M 11.2,4.4 L 13.2,4.4",
                 VectorIconKind.BellAlert => "M 8.0,2.3 C 5.6,2.3 4.2,4.1 4.2,6.6 L 4.2,9.6 L 2.8,11.2 L 13.2,11.2 L 11.8,9.6 L 11.8,6.6 C 11.8,4.1 10.4,2.3 8.0,2.3 Z M 6.7,12.5 A 1.4,1.4 0 0 0 9.3,12.5",
                 VectorIconKind.ListBullet => "M 3.0,4.5 L 3.8,4.5 M 5.6,4.5 L 13.2,4.5 M 3.0,8.0 L 3.8,8.0 M 5.6,8.0 L 13.2,8.0 M 3.0,11.5 L 3.8,11.5 M 5.6,11.5 L 13.2,11.5",
+                VectorIconKind.PosterCard => "M 3.0,2.4 L 13.0,2.4 L 13.0,13.6 L 3.0,13.6 Z M 5.2,5.6 L 10.8,5.6 M 5.2,8.3 L 10.8,8.3 M 5.2,11.0 L 8.8,11.0",
                 _ => "M 3,8 L 13,8"
             };
 

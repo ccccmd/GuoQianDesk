@@ -511,7 +511,9 @@ namespace GuoQianDesk.Windows.Views
             int maxVisible,
             double orbSize,
             Action<TaskItem>? onSelectTask,
-            Action? onTapSummaryCounter = null)
+            Action? onTapSummaryCounter = null,
+            FrameworkElement? cardRootForCoord = null,
+            Action<double, double>? onReportNextTailSlotNorm = null)
         {
             const int tailSlotCount = 4;
 
@@ -672,6 +674,9 @@ namespace GuoQianDesk.Windows.Views
                     });
                 }
 
+                int targetEmptySlot = Math.Min(doneShown.Count, Math.Max(0, tailSlotCount - 1));
+                FrameworkElement? targetSlotElement = null;
+
                 for (int slot = 0; slot < tailSlotCount; slot++)
                 {
                     if (slot < doneShown.Count)
@@ -684,13 +689,40 @@ namespace GuoQianDesk.Windows.Views
                             $"已完成：{doneTask.Title}（点击定位）",
                             onClick: () => onSelectTask?.Invoke(doneTask));
                         btn.Margin = new Thickness(0, 0, 3, 0);
+                        if (slot == targetEmptySlot || arriving)
+                            targetSlotElement = btn;
                         orbsRow.Children.Add(btn);
                     }
                     else
                     {
                         // 未点亮槽位画成竹签上的立体竹节（绝不画空心圆）
-                        orbsRow.Children.Add(CreateBambooNodeTick(orbSize, palette));
+                        var nodeEl = CreateBambooNodeTick(orbSize, palette);
+                        if (slot == targetEmptySlot && targetSlotElement == null)
+                            targetSlotElement = nodeEl;
+                        orbsRow.Children.Add(nodeEl);
                     }
+                }
+
+                if (cardRootForCoord != null && onReportNextTailSlotNorm != null && targetSlotElement != null)
+                {
+                    void ReportTailCoord()
+                    {
+                        if (!targetSlotElement.IsLoaded || !cardRootForCoord.IsLoaded ||
+                            cardRootForCoord.ActualWidth <= 20 || cardRootForCoord.ActualHeight <= 20)
+                            return;
+                        try
+                        {
+                            var pt = targetSlotElement.TranslatePoint(
+                                new Point(targetSlotElement.ActualWidth * 0.5, targetSlotElement.ActualHeight * 0.5),
+                                cardRootForCoord);
+                            double nx = Math.Clamp(pt.X / cardRootForCoord.ActualWidth, 0.08, 0.92);
+                            double ny = Math.Clamp(pt.Y / cardRootForCoord.ActualHeight, 0.04, 0.35);
+                            onReportNextTailSlotNorm(nx, ny);
+                        }
+                        catch { }
+                    }
+                    rootGrid.Loaded += (_, _) => ReportTailCoord();
+                    rootGrid.SizeChanged += (_, _) => ReportTailCoord();
                 }
 
                 skewerArena.Children.Add(orbsRow);
@@ -723,6 +755,12 @@ namespace GuoQianDesk.Windows.Views
                 VerticalAlignment = VerticalAlignment.Center
             };
             AutomationProperties.SetName(counterRow, $"今日进度：已完成 {settledDoneCount} 项，共 {tasks.Count} 项");
+            if (onTapSummaryCounter != null)
+            {
+                var posterIc = OrchardTheme.CreateVectorIcon(VectorIconKind.PosterCard, 9.2, palette.InkFaint, 1.5);
+                posterIc.Margin = new Thickness(0, 0, 3.2, 0);
+                counterRow.Children.Add(posterIc);
+            }
             counterRow.Children.Add(new TextBlock
             {
                 Text = settledDoneCount.ToString(CultureInfo.InvariantCulture),
@@ -756,12 +794,22 @@ namespace GuoQianDesk.Windows.Views
                 var pill = new Border
                 {
                     CornerRadius = new CornerRadius(10),
-                    Background = OrchardTheme.Brush(palette.Card, 0.78),
+                    Background = OrchardTheme.Brush(palette.Card, 0.84),
                     BorderBrush = OrchardTheme.Brush(palette.Line),
-                    BorderThickness = new Thickness(0.9),
-                    Padding = new Thickness(5.5, 1.5, 5.5, 1.5),
+                    BorderThickness = new Thickness(0.95),
+                    Padding = new Thickness(6, 1.8, 6, 1.8),
                     Margin = new Thickness(6, 0, 0, 0),
                     Child = counterRow
+                };
+                pill.MouseEnter += (_, _) =>
+                {
+                    pill.BorderBrush = OrchardTheme.Brush(palette.Brand, 0.60);
+                    pill.Background = OrchardTheme.Brush(palette.CardRaised, 0.96);
+                };
+                pill.MouseLeave += (_, _) =>
+                {
+                    pill.BorderBrush = OrchardTheme.Brush(palette.Line);
+                    pill.Background = OrchardTheme.Brush(palette.Card, 0.84);
                 };
                 var counterBtn = OrchardTheme.CreateBareButton(pill, "点击生成「今日宣纸日课 2x 海报」", onClick: onTapSummaryCounter);
                 Grid.SetColumn(counterBtn, 2);
@@ -1184,20 +1232,16 @@ namespace GuoQianDesk.Windows.Views
 
                     case FruitKind.Tennis:
                         double tFade = 1.0 - Math.Max(0.0, (t - 0.68) / 0.32);
-                        var courtPen = new Pen(OrchardTheme.Brush(_palette.FruitCat(FruitKind.Tennis), 0.24 * tFade), 1.0)
-                        {
-                            DashStyle = new DashStyle(new double[] { 4, 3 }, 0)
-                        };
-                        dc.DrawLine(courtPen, new Point(10, h - 3), new Point(w - 10, h - 3));
 
                         Point BallAt(double u)
                         {
                             double cl = Math.Clamp(u, 0, 1);
-                            double bx = 19.0 + (Math.Max(80.0, w - 22.0) - 19.0) * cl;
+                            double spanX = Math.Min(56.0, Math.Max(36.0, w * 0.22));
+                            double bx = 19.0 + spanX * cl;
                             double floor = h - 6.0;
                             double by = cl < 0.66
-                                ? floor - Math.Sin((cl / 0.66) * Math.PI) * (h * 0.66)
-                                : floor - Math.Sin(((cl - 0.66) / 0.34) * Math.PI) * (h * 0.28);
+                                ? floor - Math.Sin((cl / 0.66) * Math.PI) * (h * 0.64)
+                                : floor - Math.Sin(((cl - 0.66) / 0.34) * Math.PI) * (h * 0.26);
                             return new Point(bx, by);
                         }
 
@@ -1265,6 +1309,111 @@ namespace GuoQianDesk.Windows.Views
                         }
                         break;
                 }
+            }
+        }
+
+        /// <summary>
+        /// 第 2 拍真实空间抛物线飞果入签层（从被点勾选钮真实坐标飞向顶部竹签下一个待点亮空竹节槽位）。
+        /// </summary>
+        public static FrameworkElement CreateFlyingFruitOverlay(
+            GuoQianDesk.Core.Store.WorkspaceCoordinator.FlyingFruitEvent flight,
+            OrchardPalette palette,
+            Action<string>? onLanded = null)
+        {
+            return new FlyingFruitArcControl(flight, palette, onLanded);
+        }
+
+        private sealed class FlyingFruitArcControl : Canvas
+        {
+            private readonly GuoQianDesk.Core.Store.WorkspaceCoordinator.FlyingFruitEvent _flight;
+            private readonly FrameworkElement _orb;
+            private readonly ScaleTransform _orbScale = new(0.88, 0.88);
+            private readonly System.Windows.Threading.DispatcherTimer _timer;
+            private readonly Action<string>? _onLanded;
+            private readonly DateTimeOffset _startedAt;
+            private bool _landed;
+
+            public FlyingFruitArcControl(
+                GuoQianDesk.Core.Store.WorkspaceCoordinator.FlyingFruitEvent flight,
+                OrchardPalette palette,
+                Action<string>? onLanded)
+            {
+                _flight = flight;
+                _onLanded = onLanded;
+                _startedAt = DateTimeOffset.UtcNow;
+                IsHitTestVisible = false;
+                ClipToBounds = false;
+
+                _orb = flight.Fruit is FruitKind fk
+                    ? CreateFruitEmblem(fk, 21, FruitVisualMode.Flat, palette, solo: true)
+                    : CreatePlainRingOrStamp(19.5, true, flight.ColorHex, palette);
+                _orb.RenderTransformOrigin = new Point(0.5, 0.5);
+                _orb.RenderTransform = _orbScale;
+                _orb.Opacity = 0.0;
+                Children.Add(_orb);
+
+                _timer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render)
+                {
+                    Interval = TimeSpan.FromMilliseconds(16)
+                };
+                _timer.Tick += (_, _) => StepArc();
+                Loaded += (_, _) =>
+                {
+                    StepArc();
+                    _timer.Start();
+                };
+                Unloaded += (_, _) => _timer.Stop();
+            }
+
+            private void StepArc()
+            {
+                if (_landed) return;
+                if (OrchardTheme.ReduceMotion)
+                {
+                    CompleteLanding();
+                    return;
+                }
+
+                double w = Math.Max(200, ActualWidth);
+                double h = Math.Max(200, ActualHeight);
+                double elapsed = (DateTimeOffset.UtcNow - _startedAt).TotalSeconds;
+                const double duration = 0.32;
+                if (elapsed >= duration)
+                {
+                    CompleteLanding();
+                    return;
+                }
+
+                double rawT = Math.Clamp(elapsed / duration, 0.0, 1.0);
+                double p = 1.0 - Math.Pow(1.0 - rawT, 2.2);
+
+                double sx = w * Math.Clamp(_flight.StartNormX, 0.05, 0.95);
+                double sy = h * Math.Clamp(_flight.StartNormY, 0.08, 0.95);
+                double ex = w * Math.Clamp(_flight.EndNormX, 0.08, 0.92);
+                double ey = h * Math.Clamp(_flight.EndNormY, 0.04, 0.36);
+                double cx = (sx + ex) * 0.5 + 14.0;
+                double cy = Math.Max(8.0, Math.Min(sy, ey) - 36.0);
+
+                double u = 1.0 - p;
+                double x = u * u * sx + 2 * u * p * cx + p * p * ex;
+                double y = u * u * sy + 2 * u * p * cy + p * p * ey;
+
+                double scale = 0.88 + Math.Sin(p * Math.PI) * 0.24;
+                _orbScale.ScaleX = scale;
+                _orbScale.ScaleY = scale;
+                _orb.Opacity = p > 0.88 ? Math.Max(0.0, (1.0 - p) / 0.12) : 1.0;
+
+                SetLeft(_orb, x - 10.5);
+                SetTop(_orb, y - 10.5);
+            }
+
+            private void CompleteLanding()
+            {
+                if (_landed) return;
+                _landed = true;
+                _timer.Stop();
+                _orb.Opacity = 0.0;
+                _onLanded?.Invoke(_flight.TaskKey);
             }
         }
     }

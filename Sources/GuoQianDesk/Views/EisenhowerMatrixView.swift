@@ -13,10 +13,10 @@ public struct EisenhowerMatrixView: View {
     public let todayYMD: String
     public let timeZone: TimeZone
     public let palette: OrchardPalette
+    public var cardSize: CGSize = CGSize(width: 404, height: 736)
     @ObservedObject public var dragSession: StickerDragSession
     public let onEndDragSession: () -> Void
-    public let onToggleComplete: (TaskItem) -> Void
-    public let onInkBloom: (TaskItem) -> Void
+    public let onToggleComplete: (TaskItem, Double?, Double?) -> Void
     public let onMoveToQuadrant: (TaskItem, EisenhowerQuadrant) -> Void
     public let onPinAsCountdown: (TaskItem, String, String, Int?) -> Void
     public let onFocusTask: (TaskItem) -> Void
@@ -36,10 +36,10 @@ public struct EisenhowerMatrixView: View {
         todayYMD: String,
         timeZone: TimeZone,
         palette: OrchardPalette,
+        cardSize: CGSize = CGSize(width: 404, height: 736),
         dragSession: StickerDragSession,
         onEndDragSession: @escaping () -> Void,
-        onToggleComplete: @escaping (TaskItem) -> Void,
-        onInkBloom: @escaping (TaskItem) -> Void,
+        onToggleComplete: @escaping (TaskItem, Double?, Double?) -> Void,
         onMoveToQuadrant: @escaping (TaskItem, EisenhowerQuadrant) -> Void,
         onPinAsCountdown: @escaping (TaskItem, String, String, Int?) -> Void,
         onFocusTask: @escaping (TaskItem) -> Void,
@@ -53,10 +53,10 @@ public struct EisenhowerMatrixView: View {
         self.todayYMD = todayYMD
         self.timeZone = timeZone
         self.palette = palette
+        self.cardSize = cardSize
         self.dragSession = dragSession
         self.onEndDragSession = onEndDragSession
         self.onToggleComplete = onToggleComplete
-        self.onInkBloom = onInkBloom
         self.onMoveToQuadrant = onMoveToQuadrant
         self.onPinAsCountdown = onPinAsCountdown
         self.onFocusTask = onFocusTask
@@ -108,10 +108,10 @@ public struct EisenhowerMatrixView: View {
             todayYMD: todayYMD,
             timeZone: timeZone,
             palette: palette,
+            cardSize: cardSize,
             dragSession: dragSession,
             onEndDragSession: onEndDragSession,
             onToggleComplete: onToggleComplete,
-            onInkBloom: onInkBloom,
             onMoveToQuadrant: onMoveToQuadrant,
             onPinAsCountdown: onPinAsCountdown,
             onFocusTask: onFocusTask,
@@ -130,10 +130,10 @@ private struct QuadrantCellCard: View {
     let todayYMD: String
     let timeZone: TimeZone
     let palette: OrchardPalette
+    let cardSize: CGSize
     @ObservedObject var dragSession: StickerDragSession
     let onEndDragSession: () -> Void
-    let onToggleComplete: (TaskItem) -> Void
-    let onInkBloom: (TaskItem) -> Void
+    let onToggleComplete: (TaskItem, Double?, Double?) -> Void
     let onMoveToQuadrant: (TaskItem, EisenhowerQuadrant) -> Void
     let onPinAsCountdown: (TaskItem, String, String, Int?) -> Void
     let onFocusTask: (TaskItem) -> Void
@@ -176,7 +176,7 @@ private struct QuadrantCellCard: View {
                     .foregroundStyle(palette.ink)
 
                 Text(quadrant.subtitle)
-                    .font(.system(size: 8.5, weight: .medium))
+                    .font(.system(size: 9.2, weight: .medium))
                     .foregroundStyle(palette.inkFaint)
                     .lineLimit(1)
 
@@ -220,10 +220,10 @@ private struct QuadrantCellCard: View {
                                 todayYMD: todayYMD,
                                 timeZone: timeZone,
                                 palette: palette,
+                                cardSize: cardSize,
                                 dragSession: dragSession,
                                 onEndDragSession: onEndDragSession,
                                 onToggleComplete: onToggleComplete,
-                                onInkBloom: onInkBloom,
                                 onMoveToQuadrant: onMoveToQuadrant,
                                 onPinAsCountdown: onPinAsCountdown,
                                 onFocusTask: onFocusTask,
@@ -281,10 +281,10 @@ private struct QuadrantCompactTaskRow: View {
     let todayYMD: String
     let timeZone: TimeZone
     let palette: OrchardPalette
+    let cardSize: CGSize
     @ObservedObject var dragSession: StickerDragSession
     let onEndDragSession: () -> Void
-    let onToggleComplete: (TaskItem) -> Void
-    let onInkBloom: (TaskItem) -> Void
+    let onToggleComplete: (TaskItem, Double?, Double?) -> Void
     let onMoveToQuadrant: (TaskItem, EisenhowerQuadrant) -> Void
     let onPinAsCountdown: (TaskItem, String, String, Int?) -> Void
     let onFocusTask: (TaskItem) -> Void
@@ -294,6 +294,7 @@ private struct QuadrantCompactTaskRow: View {
 
     @ViewState private var isHovered: Bool = false
     @ViewState private var showEditPopover: Bool = false
+    @ViewState private var checkboxNormCenter: CGPoint = CGPoint(x: 0.25, y: 0.65)
 
     private var isDone: Bool {
         task.status == .done
@@ -313,12 +314,11 @@ private struct QuadrantCompactTaskRow: View {
         let hm = TimeZoneHelper.hm(of: task.effectiveISO, in: timeZone)
         let showHM = (hm != nil && hm != "00:00")
 
-        HStack(spacing: 5) {
+        HStack(alignment: .top, spacing: 5) {
             Button {
                 guard !isFutureRecurringBlocked else { return }
                 HapticsEngine.stamp()
-                onInkBloom(task)
-                onToggleComplete(task)
+                onToggleComplete(task, Double(checkboxNormCenter.x), Double(checkboxNormCenter.y))
             } label: {
                 if let fk = task.fruitKind {
                     FruitEmblemCanvas(
@@ -340,12 +340,30 @@ private struct QuadrantCompactTaskRow: View {
             }
             .buttonStyle(.plain)
             .disabled(isFutureRecurringBlocked)
+            .padding(.top, 1)
+            .background(
+                GeometryReader { cbGeo in
+                    Color.clear
+                        .onAppear {
+                            let f = cbGeo.frame(in: .named("StickerCardSpace"))
+                            if cardSize.width > 0 && cardSize.height > 0 {
+                                checkboxNormCenter = CGPoint(x: f.midX / cardSize.width, y: f.midY / cardSize.height)
+                            }
+                        }
+                        .onChange(of: cbGeo.frame(in: .named("StickerCardSpace"))) { _, f in
+                            if cardSize.width > 0 && cardSize.height > 0 {
+                                checkboxNormCenter = CGPoint(x: f.midX / cardSize.width, y: f.midY / cardSize.height)
+                            }
+                        }
+                }
+            )
 
             Text(task.title)
                 .font(.system(size: 10.5, weight: isDone ? .regular : .medium))
                 .foregroundStyle(isDone ? palette.inkFaint : palette.ink)
                 .strikethrough(isDone, color: palette.inkFaint)
-                .lineLimit(1)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -356,35 +374,29 @@ private struct QuadrantCompactTaskRow: View {
             if !subtasks.isEmpty {
                 let doneSub = subtasks.filter { $0.status == .done }.count
                 Text("\(doneSub)/\(subtasks.count)")
-                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
                     .foregroundStyle(palette.fruitCat(.tanghulu))
+                    .padding(.top, 1)
             } else if showHM, let clock = hm {
                 Text(clock)
-                    .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                    .font(.system(size: 9, weight: .medium, design: .monospaced))
                     .foregroundStyle(palette.inkFaint)
-            }
-
-            // 未做非虚拟任务右侧微拖拽手把（循环任务仅支持跨象限调优先级，普通任务同时支持拖入月历/时辰轴）
-            if !isDone && !task.isSyntheticCompletionRow && !task.virtualOccurrence {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(isHovered ? palette.inkSoft : palette.inkFaint.opacity(0.45))
-                    .frame(width: 12, height: 16)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 3, coordinateSpace: .named("StickerCardSpace"))
-                            .onChanged { val in
-                                dragSession.beginOrUpdateDrag(task: task, locationInCard: val.location)
-                            }
-                            .onEnded { _ in
-                                onEndDragSession()
-                            }
-                    )
-                    .help(task.recur != nil ? "按住拖至其他象限调整优先级" : "按住拖至其他象限自动调优先级/排期，或拖入上方月历/时辰轴")
+                    .padding(.top, 1)
             }
         }
         .padding(.horizontal, 6)
-        .padding(.vertical, 4)
+        .padding(.vertical, 4.5)
+        .gesture(
+            (!isDone && !task.isSyntheticCompletionRow && !task.virtualOccurrence)
+                ? DragGesture(minimumDistance: 5, coordinateSpace: .named("StickerCardSpace"))
+                    .onChanged { val in
+                        dragSession.beginOrUpdateDrag(task: task, locationInCard: val.location)
+                    }
+                    .onEnded { _ in
+                        onEndDragSession()
+                    }
+                : nil
+        )
         .background(
             RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                 .fill(isHovered ? palette.cardRaised : palette.cardRaised.opacity(0.55))
@@ -424,7 +436,7 @@ private struct QuadrantCompactTaskRow: View {
         }
         .contextMenu {
             if task.isSyntheticCompletionRow {
-                Button("撤回此次完成打卡") { onToggleComplete(task) }
+                Button("撤回此次完成打卡") { onToggleComplete(task, nil, nil) }
             } else {
                 Button("编辑果签…") { showEditPopover = true }
                 ForEach(EisenhowerQuadrant.allCases.filter { $0 != currentQuadrant }) { targetQ in

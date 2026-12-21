@@ -61,27 +61,26 @@ public struct AiDraftComposerSheetView: View {
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(palette.inkFaint)
 
-            // 一键填入示例灵感胶囊
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    exampleChip("示例：明日三段连续行程") {
-                        rawInput = "明早9点半组会汇报 提前15分钟提醒 #科研 !!；下午2点半核对第三章消融实验图表 45m，晚上8点有氧慢跑30分钟"
-                        runOfflineInstantParse()
-                    }
-                    exampleChip("示例：下周五答辩目标拆解") {
-                        rawInput = "下周五下午3点毕业开题答辩（梳理核心结论大纲、汇总实验对比图表、完成PPT排版与讲稿、计时试讲演练） 提前30分钟提醒 !!"
-                        runSmartParse()
-                    }
-                    exampleChip("示例：带缩进子任务清单") {
-                        rawInput = """
-                        1. 周三前发布果签桌面端新版 @糖葫芦 !
-                          - 核验双端 SQLite Schema v3 迁移测试
-                          - 导出 2x Retina 宣纸视觉快照
-                        2. 每天早上8点半晨间理签与温水 @网球
-                        """
-                        runOfflineInstantParse()
-                    }
+            // 一键填入示例灵感胶囊（精简字数单行全显，彻底消除横向半字切边）
+            HStack(spacing: 6) {
+                exampleChip("示例：明日三段行程") {
+                    rawInput = "明早9点半组会汇报 提前15分钟提醒 #科研 !!；下午2点半核对第三章消融实验图表 45m，晚上8点有氧慢跑30分钟"
+                    runOfflineInstantParse()
                 }
+                exampleChip("示例：周五答辩拆解") {
+                    rawInput = "下周五下午3点毕业开题答辩（梳理核心结论大纲、汇总实验对比图表、完成PPT排版与讲稿、计时试讲演练） 提前30分钟提醒 !!"
+                    runSmartParse()
+                }
+                exampleChip("示例：带缩进子任务") {
+                    rawInput = """
+                    1. 周三前发布果签桌面端新版 @糖葫芦 !
+                      - 核验双端 SQLite Schema v3 迁移测试
+                      - 导出 2x Retina 宣纸视觉快照
+                    2. 每天早上8点半晨间理签与温水 @网球
+                    """
+                    runOfflineInstantParse()
+                }
+                Spacer(minLength: 0)
             }
 
             // 多行自然语言输入区
@@ -101,7 +100,7 @@ public struct AiDraftComposerSheetView: View {
                 if rawInput.isEmpty {
                     Text("在此粘贴多行文字、通知纪要或大目标描述…")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(palette.inkFaint.opacity(0.75))
+                        .foregroundStyle(palette.inkFaint)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 13)
                         .allowsHitTesting(false)
@@ -153,8 +152,8 @@ public struct AiDraftComposerSheetView: View {
                 Spacer()
 
                 if !store.aiConfig.enabled && store.storageMode == .standalone {
-                    Text("可在「设置」填入 DeepSeek/千问/Ollama 开启深度推理")
-                        .font(.system(size: 9.5))
+                    Text("设置可配直连大模型")
+                        .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                         .lineLimit(1)
                 }
@@ -191,7 +190,7 @@ public struct AiDraftComposerSheetView: View {
                     }
                     .padding(2)
                 }
-                .frame(maxHeight: 205)
+                .frame(maxHeight: 244)
 
                 // 底部批量确认栏
                 HStack {

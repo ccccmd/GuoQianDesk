@@ -32,7 +32,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
         // 挂载标准隐藏式主菜单，确保 `.accessory` 模式下全局输入框 `⌘C / ⌘V / ⌘X / ⌘A / ⌘Z` 沿 Responder Chain 正常派发
         installStandardMainMenu()
 
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.2.1"
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.2.2"
         let args = CommandLine.arguments
 
         // 支持构建验收自动化快照模式：`--render-preview <compact.png> <expanded.png> [dark.png]`
@@ -297,7 +297,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
             previewStore.toggleComplete(breadTask)
             previewStore.dismissUndo(previewStore.undoStack.first?.id ?? "")
         }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.48))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.62))
 
         // 1. 紧凑贴纸渲染
         previewStore.desktopStage = .compact
@@ -362,17 +362,18 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
             ]
             let seals = SeasonalSealEngine.computeSeals(from: showcaseRecords)
             let palette = OrchardPalette.resolve(.solarPaper)
-            let cabinetSize = NSSize(width: 392, height: 404)
+            let cabinetSize = NSSize(width: 376, height: 372)
             let cabinetCard = SeasonalSealCabinetView(
                 seals: seals,
                 currentTermName: previewStore.almanac?.currentTerm ?? "大雪",
                 palette: palette,
                 onClose: {}
             )
-            .padding(14)
             .frame(width: cabinetSize.width, height: cabinetSize.height)
-            .background(
-                XuanGlassCardSurface(palette: palette, themeStyle: .solarPaper, paperOpacity: 0.97, cornerRadius: OrchardRadius.l, trackHoverRim: false)
+            .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous)
+                    .strokeBorder(palette.lineStrong, lineWidth: 1)
             )
             saveViewPNG(
                 cabinetCard,
@@ -386,7 +387,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
         if let idx = args.firstIndex(of: "--render-preview"), idx + 6 < args.count {
             let palette = OrchardPalette.resolve(.solarPaper)
             previewStore.aiComposerSeedText = "明早9点半组会汇报（梳理核心结论大纲、汇总消融对比图表） 提前15分钟提醒 #科研 !!；下午2点半核对第三章表格 45m，晚上8点有氧慢跑30分钟"
-            let composerSize = NSSize(width: 404, height: 472)
+            let composerSize = NSSize(width: 404, height: 508)
             let composerCard = AiDraftComposerSheetView(
                 store: previewStore,
                 palette: palette,

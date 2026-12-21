@@ -32,7 +32,7 @@ namespace GuoQianDesk.Windows
             string appVersion = Assembly.GetExecutingAssembly()
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
                 ?.Split('+')[0]
-                ?? "2.2.1";
+                ?? "2.2.2";
 
             // 1. CI 无头窗口几何与磁吸贴边自检模式
             if (e.Args.Any(a => string.Equals(a, "--verify-window-mechanics", StringComparison.OrdinalIgnoreCase)))
@@ -309,28 +309,19 @@ namespace GuoQianDesk.Windows
                     store.Almanac?.CurrentTerm ?? "大雪",
                     solarPalette,
                     WorkspaceCoordinator.ThemeStyle.SolarPaper,
-                    onClose: null);
-                var cabinetShell = OrchardTheme.CreateXuanGlassCard(
-                    solarPalette,
-                    WorkspaceCoordinator.ThemeStyle.SolarPaper,
-                    0.97,
-                    OrchardRadius.L,
-                    cabinetContent,
-                    trackHoverRim: false,
-                    includeDropShadow: false,
-                    animateAtmosphere: false);
+                    onClose: () => { });
                 RenderCardToPng(
-                    cabinetShell,
+                    cabinetContent,
                     392,
-                    424,
+                    418,
                     Path.Combine(outputDir, "win-seal-cabinet.png"));
 
-                // 6. v2.2.0 「灵犀拟签台」自然语言批量提炼与子任务拆解审阅笺（404 x 476 @ 2x = 808 x 952）
+                // 6. v2.2.2 「灵犀拟签台」自然语言批量提炼与子任务拆解审阅笺（404 x 508 @ 2x = 808 x 1016）
                 string sampleSeed = "明早9点半组会汇报（梳理核心结论大纲、汇总消融对比图表） 提前15分钟提醒 #科研 !!；下午2点半核对第三章表格 45m，晚上8点有氧慢跑30分钟";
                 var composerBody = SmartFolioModulesBuilder.BuildAiDraftComposerCardContent(
                     store,
                     solarPalette,
-                    onClose: null,
+                    onClose: () => { },
                     initialText: sampleSeed);
                 var composerShell = OrchardTheme.CreateXuanGlassCard(
                     solarPalette,
@@ -344,7 +335,7 @@ namespace GuoQianDesk.Windows
                 RenderCardToPng(
                     composerShell,
                     404,
-                    476,
+                    508,
                     Path.Combine(outputDir, "win-ai-composer.png"));
 
                 // 7. v2.2.0 「吉日倒数置顶签 + 十二时辰真实时长 ICS 双车道光轴 + 科学四象限宫格」全览笺（404 x 752 @ 2x）

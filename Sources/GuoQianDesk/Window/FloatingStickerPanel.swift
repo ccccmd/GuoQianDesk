@@ -23,10 +23,16 @@ public extension Notification.Name {
 public final class SurfaceVisibilityBox: ObservableObject {
     @Published public var isSurfaceVisible: Bool
     @Published public var ownsGlobalSheets: Bool
+    /// 当鼠标悬停在顶栏/竹签区内的可点击按钮或印章上时置为 >0，阻止窗口拖拽拦截点击手势
+    public var interactiveHoverDepth: Int = 0
 
     public init(isSurfaceVisible: Bool, ownsGlobalSheets: Bool) {
         self.isSurfaceVisible = isSurfaceVisible
         self.ownsGlobalSheets = ownsGlobalSheets
+    }
+
+    public func updateInteractiveHover(_ hovering: Bool) {
+        interactiveHoverDepth = max(0, interactiveHoverDepth + (hovering ? 1 : -1))
     }
 }
 
@@ -261,17 +267,22 @@ public final class FloatingStickerPanel: NSPanel {
 
     private func canBeginWindowDrag(at locInWindow: NSPoint) -> Bool {
         guard self.sheets.isEmpty else { return false }
+        guard visibilityBox.interactiveHoverDepth == 0 else { return false }
+        if let hitView = self.contentView?.hitTest(locInWindow),
+           (hitView is NSControl || hitView is NSTextView) {
+            return false
+        }
         if store.isCommandPaletteOpen || store.isOverdueTriageOpen || store.isIncenseCurtainOpen {
-            // 焚香专注幕或弹层开启时，仅允许拖动顶部 44pt 边缘
+            // 焚香专注幕或弹层开启时，仅允许拖动顶部 44pt 空白边缘
             return locInWindow.y >= self.frame.height - 44
         }
         switch store.desktopStage {
         case .focusPill, .edgeRibbon:
             return true
         case .compact, .expanded:
-            let inTopHeaderOrSkewer = locInWindow.y >= self.frame.height - 82
+            let inTopHeaderBlank = locInWindow.y >= self.frame.height - 50
             let inOuterMargin = locInWindow.x <= 8 || locInWindow.x >= self.frame.width - 8
-            return inTopHeaderOrSkewer || inOuterMargin
+            return inTopHeaderBlank || inOuterMargin
         }
     }
 
@@ -348,7 +359,7 @@ public final class FloatingStickerPanel: NSPanel {
         }
     }
 
-    /// 顶部菜单栏 `NSPopover` 打开前调用：桌面贴纸临时隐身礼让并让出 Sheet 宿主权，防止同屏双胞胎窗口与双 `.sheet` 冲突
+    /// 顶部菜单栏 `NSPopover` 打开前调用：桌面贴纸 120ms 柔和淡隐礼让并让出 Sheet 宿主权，防止同屏双胞胎窗口与双 `.sheet` 冲突
     public func yieldToMenuBarPopover() {
         isYieldedToMenuBarPopover = true
         visibilityBox.isSurfaceVisible = false
@@ -359,16 +370,42 @@ public final class FloatingStickerPanel: NSPanel {
                     self.endSheet(sh)
                 }
             }
-            orderOut(nil)
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                orderOut(nil)
+            } else {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.12
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    self.animator().alphaValue = 0.0
+                } completionHandler: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        guard let self = self, self.isYieldedToMenuBarPopover else { return }
+                        self.orderOut(nil)
+                        self.alphaValue = 1.0
+                    }
+                }
+            }
         }
     }
 
-    /// 顶部菜单栏 `NSPopover` 关闭后调用：若用户未将贴纸设为隐藏（`menuBarOnly`），自动在原桌面位置恢复显示
+    /// 顶部菜单栏 `NSPopover` 关闭后调用：若用户未将贴纸设为隐藏（`menuBarOnly`），在原桌面位置 140ms 柔和淡入恢复
     public func restoreAfterMenuBarPopover() {
         guard isYieldedToMenuBarPopover else { return }
         isYieldedToMenuBarPopover = false
         if store.pinMode != .menuBarOnly {
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                self.alphaValue = 0.0
+            }
             applyPinMode(store.pinMode)
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.14
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    self.animator().alphaValue = 1.0
+                }
+            } else {
+                self.alphaValue = 1.0
+            }
         }
     }
 
@@ -433,10 +470,15 @@ public final class FloatingStickerPanel: NSPanel {
         }
 
         let targetFrame = NSRect(origin: NSPoint(x: newX, y: newY), size: targetSize)
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            self.setFrame(targetFrame, display: true)
+            self.store.saveWindowOrigin(x: targetFrame.origin.x, y: targetFrame.origin.y)
+            return
+        }
         isAnimatingFrame = true
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.26
-            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.20, 0.88, 0.24, 1.0)
+            ctx.duration = 0.22
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
             self.animator().setFrame(targetFrame, display: true)
         } completionHandler: { [weak self] in
             Task { @MainActor [weak self] in

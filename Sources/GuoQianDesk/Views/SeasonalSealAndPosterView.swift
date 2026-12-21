@@ -143,8 +143,12 @@ public struct SeasonalSealCabinetView: View {
                             .foregroundStyle(palette.inkSoft)
 
                         if info.unlocked {
-                            let sampleText = info.sampleTitle.map { " · 代表果签「\($0)」" } ?? ""
-                            Text("初钤于 \(info.firstDay ?? "") · 累计收果 \(info.count) 颗\(sampleText)")
+                            let sampleText: String = {
+                                guard let raw = info.sampleTitle, !raw.isEmpty else { return "" }
+                                let trimmed = raw.count > 6 ? "\(raw.prefix(6))…" : raw
+                                return " · 「\(trimmed)」"
+                            }()
+                            Text("初钤 \(info.firstDay ?? "") · 收果 \(info.count) 颗\(sampleText)")
                                 .font(.system(size: 9.5, weight: .medium))
                                 .foregroundStyle(palette.brand)
                                 .lineLimit(1)

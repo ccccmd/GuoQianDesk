@@ -13,13 +13,13 @@ public struct TaskRowView: View {
     public let timeZone: TimeZone
     public let lists: [TaskList]
     public let palette: OrchardPalette
+    public var cardSize: CGSize = CGSize(width: 368, height: 364)
     public var dragSession: StickerDragSession?
     public var onEndDragSession: (() -> Void)?
-    public var onInkBloom: (() -> Void)?
     public var onAiDecompose: ((String, String) async -> [DecomposeStepItem])?
     public var onCommitDecomposedSteps: (([DecomposeStepItem]) -> Void)?
     public var onPinAsCountdown: ((String, String, Int?) -> Void)?
-    public let onToggleComplete: (TaskItem) -> Void
+    public let onToggleComplete: (TaskItem, Double?, Double?) -> Void
     public let onToggleExpandSubtasks: () -> Void
     public let onAddSubtask: (String) -> Void
     public let onReschedule: (Int) -> Void
@@ -35,8 +35,8 @@ public struct TaskRowView: View {
     @ViewState private var brushSlashAt: Date? = nil
     @ViewState private var fruitBurstAt: Date? = nil
     @ViewState private var isPressingCard: Bool = false
-    @ViewState private var squeezeTremorX: CGFloat = 0
     @ViewState private var pendingCompleteLock: Bool = false
+    @ViewState private var checkboxNormCenter: CGPoint = CGPoint(x: 0.09, y: 0.64)
 
     public init(
         task: TaskItem,
@@ -48,13 +48,13 @@ public struct TaskRowView: View {
         timeZone: TimeZone,
         lists: [TaskList],
         palette: OrchardPalette,
+        cardSize: CGSize = CGSize(width: 368, height: 364),
         dragSession: StickerDragSession? = nil,
         onEndDragSession: (() -> Void)? = nil,
-        onInkBloom: (() -> Void)? = nil,
         onAiDecompose: ((String, String) async -> [DecomposeStepItem])? = nil,
         onCommitDecomposedSteps: (([DecomposeStepItem]) -> Void)? = nil,
         onPinAsCountdown: ((String, String, Int?) -> Void)? = nil,
-        onToggleComplete: @escaping (TaskItem) -> Void,
+        onToggleComplete: @escaping (TaskItem, Double?, Double?) -> Void,
         onToggleExpandSubtasks: @escaping () -> Void,
         onAddSubtask: @escaping (String) -> Void,
         onReschedule: @escaping (Int) -> Void,
@@ -72,9 +72,9 @@ public struct TaskRowView: View {
         self.timeZone = timeZone
         self.lists = lists
         self.palette = palette
+        self.cardSize = cardSize
         self.dragSession = dragSession
         self.onEndDragSession = onEndDragSession
-        self.onInkBloom = onInkBloom
         self.onAiDecompose = onAiDecompose
         self.onCommitDecomposedSteps = onCommitDecomposedSteps
         self.onPinAsCountdown = onPinAsCountdown
@@ -111,43 +111,33 @@ public struct TaskRowView: View {
     private func triggerTwoStageCompletion() {
         guard !task.virtualOccurrence, !pendingCompleteLock else { return }
         HapticsEngine.stamp()
-        onInkBloom?()
+        let srcX = Double(checkboxNormCenter.x)
+        let srcY = Double(checkboxNormCenter.y)
 
         let isDone = (task.status == .done)
         if isDone || reduceMotion {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.68)) {
-                onToggleComplete(task)
+            withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82)) {
+                onToggleComplete(task, srcX, srcY)
             }
             return
         }
 
+        // 单主线三拍完成叙事：第 1 拍（0–120ms）行内勾选钮点亮 + 毛笔飞白划字 -> 第 2 拍真实坐标飞果入签 -> 第 3 拍竹签落槽
         pendingCompleteLock = true
         let stampNow = Date()
         brushSlashAt = stampNow
         fruitBurstAt = stampNow
-        withAnimation(.easeOut(duration: 0.09)) {
+        withAnimation(.easeOut(duration: 0.08)) {
             isPressingCard = true
-        }
-
-        // 柠檬或逾期 >=3 天触发高频鲜榨微颤
-        if overdueDays >= 3 || task.fruitKind == .lemon {
-            Task { @MainActor in
-                for dx: CGFloat in [-2.6, 2.6, -1.8, 1.4, 0] {
-                    withAnimation(.linear(duration: 0.032)) {
-                        squeezeTremorX = dx
-                    }
-                    try? await Task.sleep(nanoseconds: 34_000_000)
-                }
-            }
         }
 
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 115_000_000)
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.66)) {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
                 isPressingCard = false
-                onToggleComplete(task)
+                onToggleComplete(task, srcX, srcY)
             }
-            try? await Task.sleep(nanoseconds: 560_000_000)
+            try? await Task.sleep(nanoseconds: 480_000_000)
             brushSlashAt = nil
             fruitBurstAt = nil
             pendingCompleteLock = false
@@ -183,11 +173,27 @@ public struct TaskRowView: View {
                             )
                         }
                     }
-                    .scaleEffect(pendingCompleteLock ? 1.14 : 1.0)
+                    .scaleEffect(pendingCompleteLock ? 1.10 : 1.0)
                     .opacity(task.virtualOccurrence ? 0.48 : 1.0)
                 }
                 .buttonStyle(.plain)
                 .disabled(task.virtualOccurrence || pendingCompleteLock)
+                .background(
+                    GeometryReader { cbGeo in
+                        Color.clear
+                            .onAppear {
+                                let f = cbGeo.frame(in: .named("StickerCardSpace"))
+                                if cardSize.width > 0 && cardSize.height > 0 {
+                                    checkboxNormCenter = CGPoint(x: f.midX / cardSize.width, y: f.midY / cardSize.height)
+                                }
+                            }
+                            .onChange(of: cbGeo.frame(in: .named("StickerCardSpace"))) { _, f in
+                                if cardSize.width > 0 && cardSize.height > 0 {
+                                    checkboxNormCenter = CGPoint(x: f.midX / cardSize.width, y: f.midY / cardSize.height)
+                                }
+                            }
+                    }
+                )
                 .help(task.virtualOccurrence ? "未来循环实例不可提前勾选" : (isDone ? "点击撤回此次完成" : "点击完成点亮果子"))
 
                 // 2. 标题（叠加毛笔飞白划销层）+ 子任务迷你竹签串 / 网球连打 / 面包新鲜出炉徽标
@@ -207,7 +213,7 @@ public struct TaskRowView: View {
 
                         if isFreshMorningBread {
                             Text("新鲜出炉")
-                                .font(.system(size: 8.5, weight: .bold, design: .serif))
+                                .font(.system(size: 9.2, weight: .bold, design: .serif))
                                 .foregroundStyle(palette.fruitCat(.bread))
                                 .padding(.horizontal, 4.5)
                                 .padding(.vertical, 1)
@@ -271,91 +277,70 @@ public struct TaskRowView: View {
 
                 Spacer(minLength: 4)
 
-                // 3. 行尾：悬停快捷工具（含物理钟摆拖入日历握把）或优先级朱印 + 逾期柠檬酸度标
-                if isHovered && !isDone && !isSyntheticLog {
-                    HStack(spacing: 3) {
-                        if task.recur == nil && !task.virtualOccurrence, let ds = dragSession {
-                            Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(palette.brand)
-                                .frame(width: 20, height: 20)
-                                .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 5))
-                                .gesture(
-                                    DragGesture(minimumDistance: 3, coordinateSpace: .named("StickerCardSpace"))
-                                        .onChanged { g in
-                                            ds.beginOrUpdateDrag(task: task, locationInCard: g.location)
-                                        }
-                                        .onEnded { _ in
-                                            onEndDragSession?()
-                                        }
-                                )
-                                .help("按住拖入上方日历格或十二时辰光轴排期")
-                        }
-
+                // 3. 行尾信息列常驻显示（绝不在悬停时抹除截止时间、优先级与逾期天数！仅在无子任务悬停时轻显子任务入口）
+                HStack(spacing: 4) {
+                    if isHovered && !isDone && !isSyntheticLog && task.subtasks.total == 0 {
                         Button {
                             HapticsEngine.tick()
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.80)) {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
                                 onToggleExpandSubtasks()
                             }
                         } label: {
                             Image(systemName: "list.bullet.indent")
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(palette.inkSoft)
-                                .frame(width: 20, height: 20)
-                                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 5))
+                                .frame(width: 19, height: 19)
+                                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4.5))
                         }
                         .buttonStyle(.plain)
                         .help("展开/添加子任务竹签串")
-
-                        Button {
-                            showEditPopover = true
-                        } label: {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(palette.inkSoft)
-                                .frame(width: 20, height: 20)
-                                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 5))
-                        }
-                        .buttonStyle(.plain)
-                        .help("编辑或用软胶橡皮擦抹去")
                     }
-                } else {
-                    HStack(spacing: 4) {
-                        if task.priority >= 2 && !isDone {
-                            Text("急")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(palette.brand)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 0.8)
-                                .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 3.5))
-                        } else if task.priority == 1 && !isDone {
-                            Text("要紧")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(palette.brand.opacity(0.85))
-                        }
 
-                        if let info = dueInfo {
-                            if info.overdueDays >= 3 {
-                                LemonAcidityDotsBadge(overdueDays: info.overdueDays, palette: palette)
-                            }
-                            if info.overdueDays >= 7 {
-                                Text("酸 \(info.overdueDays) 天")
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(palette.fruitCat(.lemon))
-                                    .padding(.horizontal, 4.5)
-                                    .padding(.vertical, 1)
-                                    .background(palette.fruitTone(.lemon), in: RoundedRectangle(cornerRadius: 3.5))
-                            } else {
-                                Text(info.text)
-                                    .font(.system(size: 10.5, weight: info.overdueDays > 0 ? .semibold : .medium, design: .monospaced))
-                                    .foregroundStyle(info.overdueDays > 0 ? palette.fruitCat(.lemon) : palette.inkFaint)
-                            }
+                    if task.priority >= 2 && !isDone {
+                        Text("急")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(palette.brand)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 0.8)
+                            .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 3.5))
+                    } else if task.priority == 1 && !isDone {
+                        Text("要紧")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(palette.brand.opacity(0.88))
+                    }
+
+                    if let info = dueInfo {
+                        if info.overdueDays >= 3 {
+                            LemonAcidityDotsBadge(overdueDays: info.overdueDays, palette: palette)
+                        }
+                        if info.overdueDays >= 7 {
+                            Text("酸 \(info.overdueDays) 天")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundStyle(palette.fruitCat(.lemon))
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
+                                .background(palette.fruitTone(.lemon), in: RoundedRectangle(cornerRadius: 3.5))
+                        } else {
+                            Text(info.text)
+                                .font(.system(size: 10.5, weight: info.overdueDays > 0 ? .semibold : .medium, design: .monospaced))
+                                .foregroundStyle(info.overdueDays > 0 ? palette.fruitCat(.lemon) : palette.inkFaint)
                         }
                     }
                 }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
+            .gesture(
+                (!isDone && !isSyntheticLog && task.recur == nil && !task.virtualOccurrence && dragSession != nil)
+                    ? DragGesture(minimumDistance: 5, coordinateSpace: .named("StickerCardSpace"))
+                        .onChanged { g in
+                            dragSession?.beginOrUpdateDrag(task: task, locationInCard: g.location)
+                        }
+                        .onEnded { _ in
+                            onEndDragSession?()
+                        }
+                    : nil
+            )
 
             // 4. 竖竹签子任务串展开区（全满瞬间整串上提 -5pt 回弹并落「收」字微印）
             if isSubtasksExpanded && !isSyntheticLog {
@@ -374,7 +359,7 @@ public struct TaskRowView: View {
                                     HStack(spacing: 7) {
                                         Button {
                                             HapticsEngine.tick()
-                                            onToggleComplete(sub)
+                                            onToggleComplete(sub, nil, nil)
                                         } label: {
                                             if let fk = sub.fruitKind ?? task.fruitKind {
                                                 FruitEmblemCanvas(
@@ -415,8 +400,8 @@ public struct TaskRowView: View {
                                 .transition(.scale.combined(with: .opacity))
                         }
                     }
-                    .offset(y: (isSubtasksRecentlyCleared && !reduceMotion) ? -5 : 0)
-                    .animation(.spring(response: 0.28, dampingFraction: 0.54), value: isSubtasksRecentlyCleared)
+                    .offset(y: (isSubtasksRecentlyCleared && !reduceMotion) ? -4 : 0)
+                    .animation(.spring(response: 0.25, dampingFraction: 0.80), value: isSubtasksRecentlyCleared)
 
                     HStack(spacing: 5) {
                         Image(systemName: "plus.circle")
@@ -477,10 +462,8 @@ public struct TaskRowView: View {
                     lineWidth: isHighlighted ? 1.3 : 1
                 )
         )
-        .scaleEffect(isPressingCard ? 0.975 : 1.0)
-        .offset(x: squeezeTremorX)
+        .scaleEffect(isPressingCard ? 0.985 : 1.0)
         .opacity(dragSession?.draggingTask?.id == task.id ? 0.42 : 1.0)
-        .rotationEffect(.degrees((overdueDays >= 7 && !isDone && !reduceMotion) ? -0.6 : 0))
         .onHover { h in isHovered = h }
         .popover(isPresented: $showEditPopover, arrowEdge: .trailing) {
             TaskEditPopoverView(
@@ -517,7 +500,7 @@ public struct TaskRowView: View {
         }
         .contextMenu {
             if isSyntheticLog {
-                Button("撤回此次完成打卡") { onToggleComplete(task) }
+                Button("撤回此次完成打卡") { onToggleComplete(task, nil, nil) }
             } else {
                 Button("编辑果签…") { showEditPopover = true }
                 if task.recur == nil {

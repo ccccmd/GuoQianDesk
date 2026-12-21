@@ -55,18 +55,18 @@
 
 ```text
 GuoQianDesk/
-├── VERSION                          # 双平台唯一语义化版本真源（当前 2.2.1）
+├── VERSION                          # 双平台唯一语义化版本真源（当前 2.2.2）
 ├── CHANGELOG.md                     # 双平台统一版本演进日志
 ├── Package.swift                    # macOS Swift 6 工程清单
 ├── Sources/
 │   ├── GuoQianDeskCore/             # macOS 领域引擎、灵犀批量分词/AI客户端、ICS解析、SQLite v3、Keychain 与同步
 │   ├── GuoQianDesk/                 # macOS NSPanel 四阶贴纸、智能退让联动、灵犀拟签台、四象限、双车道光轴与拟物控件
-│   └── GuoQianDeskTestRunner/       # macOS 208 项自动化断言测试套件（Suites 1–10）
+│   └── GuoQianDeskTestRunner/       # macOS 224 项自动化断言测试套件（Suites 1–11）
 ├── windows/
 │   ├── GuoQianDesk.sln              # Windows .NET 8 解决方案
 │   ├── GuoQianDesk.Core/            # C# 同构领域引擎、灵犀分词/AI客户端、ICS解析、SQLite v3、DPAPI 与增量同步
 │   ├── GuoQianDesk.Windows/         # WPF PerMonitorV2 多屏适配、灵犀拟签台、四象限、双车道光轴、宋式焚香与四阶贴纸
-│   ├── GuoQianDesk.Tests/           # Windows 210+ 项自动化领域、SQLite v3、ICS、四象限与 DPAPI 测试套件（Suites 1–10）
+│   ├── GuoQianDesk.Tests/           # Windows 230+ 项自动化领域、SQLite v3、ICS、四象限与 DPAPI 测试套件（Suites 1–11）
 │   └── scripts/build_windows.ps1    # Windows 单文件 .exe 发布、无头四阶几何自检与 7 张 2x Retina 快照脚本
 └── .github/workflows/
     └── ci-and-release.yml           # macOS-15 + Windows-Latest 并行构建测试与统一 Release 发布
@@ -177,7 +177,7 @@ Start-Process dist\win-x64\GuoQianDesk.exe
 仓库以根目录 [`VERSION`](VERSION) 与 [`CHANGELOG.md`](CHANGELOG.md) 作为双端唯一版本真源，推送 `vX.Y.Z` 标签后由 GitHub Actions（[`.github/workflows/ci-and-release.yml`](.github/workflows/ci-and-release.yml)）并行验证并汇总发布 macOS 与 Windows 双端安装包：
 
 ```bash
-bash scripts/release.sh 2.2.1 "全栈审计加固与菜单栏/桌面智能退让联动双端发布"
+bash scripts/release.sh 2.2.2 "双端UI交互、宣纸视觉层级与三拍空间飞果动效精雕发布"
 ```
 
 ## License

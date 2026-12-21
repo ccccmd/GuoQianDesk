@@ -11,38 +11,42 @@ public struct FrostedBasketPocketBar: View {
     public let activeFilter: WorkspaceCoordinator.BasketFilter
     public let palette: OrchardPalette
     public let previewProvider: (FruitKind) -> [TaskItem]
-    public let onSelectFilter: (WorkspaceCoordinator.BasketFilter) -> Void
+    public var cardSize: CGSize = CGSize(width: 404, height: 736)
+    public let onSelectFilter: (WorkspaceCoordinator.BasketFilter, Double, Double) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var pocketLiquidNS
     @ViewState private var liquidScaleX: CGFloat = 1.0
     @ViewState private var liquidScaleY: CGFloat = 1.0
+    @ViewState private var allPillNormCenter: CGPoint = CGPoint(x: 0.12, y: 0.48)
 
     public init(
         countsByFruit: [FruitKind: Int],
         totalTaskCount: Int,
         activeFilter: WorkspaceCoordinator.BasketFilter,
         palette: OrchardPalette,
+        cardSize: CGSize = CGSize(width: 404, height: 736),
         previewProvider: @escaping (FruitKind) -> [TaskItem],
-        onSelectFilter: @escaping (WorkspaceCoordinator.BasketFilter) -> Void
+        onSelectFilter: @escaping (WorkspaceCoordinator.BasketFilter, Double, Double) -> Void
     ) {
         self.countsByFruit = countsByFruit
         self.totalTaskCount = totalTaskCount
         self.activeFilter = activeFilter
         self.palette = palette
+        self.cardSize = cardSize
         self.previewProvider = previewProvider
         self.onSelectFilter = onSelectFilter
     }
 
     private func triggerLiquidStretch() {
         guard !reduceMotion else { return }
-        withAnimation(.easeOut(duration: 0.11)) {
-            liquidScaleX = 1.18
-            liquidScaleY = 0.88
+        withAnimation(.easeOut(duration: 0.09)) {
+            liquidScaleX = 1.06
+            liquidScaleY = 0.95
         }
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 110_000_000)
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.54)) {
+            try? await Task.sleep(nanoseconds: 90_000_000)
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
                 liquidScaleX = 1.0
                 liquidScaleY = 1.0
             }
@@ -55,8 +59,8 @@ public struct FrostedBasketPocketBar: View {
             Button {
                 HapticsEngine.tick()
                 triggerLiquidStretch()
-                withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.72)) {
-                    onSelectFilter(.all)
+                withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
+                    onSelectFilter(.all, Double(allPillNormCenter.x), Double(allPillNormCenter.y))
                 }
             } label: {
                 let selected = (activeFilter == .all)
@@ -90,9 +94,24 @@ public struct FrostedBasketPocketBar: View {
                 )
             }
             .buttonStyle(.plain)
-            .magneticPull(strength: 0.18, maxOffset: 2.2)
+            .background(
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear {
+                            let f = geo.frame(in: .named("StickerCardSpace"))
+                            if cardSize.width > 0 && cardSize.height > 0 {
+                                allPillNormCenter = CGPoint(x: f.midX / cardSize.width, y: f.midY / cardSize.height)
+                            }
+                        }
+                        .onChange(of: geo.frame(in: .named("StickerCardSpace"))) { _, f in
+                            if cardSize.width > 0 && cardSize.height > 0 {
+                                allPillNormCenter = CGPoint(x: f.midX / cardSize.width, y: f.midY / cardSize.height)
+                            }
+                        }
+                }
+            )
 
-            // 四果半透明磨砂果袋（悬停扇形探出 3D 全息待办小笺）
+            // 四果半透明磨砂果袋（悬停扇形探出 3D 全息待办小笺，点击从真实果袋位置绽开微墨晕）
             ForEach(FruitKind.allCases) { fruit in
                 let count = countsByFruit[fruit] ?? 0
                 let isSelected = (activeFilter == .fruit(fruit))
@@ -103,13 +122,14 @@ public struct FrostedBasketPocketBar: View {
                     liquidNamespace: pocketLiquidNS,
                     liquidScaleX: liquidScaleX,
                     liquidScaleY: liquidScaleY,
+                    cardSize: cardSize,
                     palette: palette,
                     previewTasks: previewProvider(fruit)
-                ) {
+                ) { nx, ny in
                     HapticsEngine.tick()
                     triggerLiquidStretch()
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.72)) {
-                        onSelectFilter(isSelected ? .all : .fruit(fruit))
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
+                        onSelectFilter(isSelected ? .all : .fruit(fruit), nx, ny)
                     }
                 }
             }
@@ -125,13 +145,15 @@ private struct SingleFrostedPocket: View {
     let liquidNamespace: Namespace.ID
     let liquidScaleX: CGFloat
     let liquidScaleY: CGFloat
+    let cardSize: CGSize
     let palette: OrchardPalette
     let previewTasks: [TaskItem]
-    let action: () -> Void
+    let action: (Double, Double) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var isHovered: Bool = false
     @ViewState private var hoverNormX: Double = 0.5
+    @ViewState private var pocketNormCenter: CGPoint = CGPoint(x: 0.5, y: 0.48)
 
     /// 靠近窗口左/右边缘的果袋向内侧微调扇形探卡水平中心，杜绝最右侧「柠檬」探卡溢出 404pt 窗口边界被裁切
     private var fanHorizontalGuardOffset: CGFloat {
@@ -157,7 +179,9 @@ private struct SingleFrostedPocket: View {
                 .zIndex(30)
             }
 
-            Button(action: action) {
+            Button {
+                action(Double(pocketNormCenter.x), Double(pocketNormCenter.y))
+            } label: {
                 HStack(spacing: 3.5) {
                     // 标签位的果子一律实色 flat（严守 `AGENTS.md`，哪怕计数是 0）
                     FruitEmblemCanvas(kind: fruit, size: 14, mode: .flat, solo: true, palette: palette)
@@ -199,10 +223,25 @@ private struct SingleFrostedPocket: View {
                             lineWidth: isSelected ? 1.25 : 1
                         )
                 )
-                .scaleEffect((isHovered && !reduceMotion) ? 1.03 : 1.0)
+                .scaleEffect((isHovered && !reduceMotion) ? 1.015 : 1.0)
             }
             .buttonStyle(.plain)
-            .magneticPull(strength: 0.22, maxOffset: 2.6)
+            .background(
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear {
+                            let f = geo.frame(in: .named("StickerCardSpace"))
+                            if cardSize.width > 0 && cardSize.height > 0 {
+                                pocketNormCenter = CGPoint(x: f.midX / cardSize.width, y: f.midY / cardSize.height)
+                            }
+                        }
+                        .onChange(of: geo.frame(in: .named("StickerCardSpace"))) { _, f in
+                            if cardSize.width > 0 && cardSize.height > 0 {
+                                pocketNormCenter = CGPoint(x: f.midX / cardSize.width, y: f.midY / cardSize.height)
+                            }
+                        }
+                }
+            )
             .accessibilityLabel("\(fruit.label)果篮，待办 \(count) 项")
         }
         .onContinuousHover { phase in

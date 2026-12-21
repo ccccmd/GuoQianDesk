@@ -13,6 +13,7 @@ public struct ZipperFocusCapsule: View {
     public var onToggleLock: (Bool) -> Void
     public var onOpenIncenseCurtain: (() -> Void)?
     public var onShrinkToPill: (() -> Void)?
+    public var onCollapseIdleBar: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var dragProgress: CGFloat = 0
@@ -26,7 +27,8 @@ public struct ZipperFocusCapsule: View {
         palette: OrchardPalette,
         onToggleLock: @escaping (Bool) -> Void,
         onOpenIncenseCurtain: (() -> Void)? = nil,
-        onShrinkToPill: (() -> Void)? = nil
+        onShrinkToPill: (() -> Void)? = nil,
+        onCollapseIdleBar: (() -> Void)? = nil
     ) {
         self.isLocked = isLocked
         self.remainingSeconds = remainingSeconds
@@ -35,6 +37,7 @@ public struct ZipperFocusCapsule: View {
         self.onToggleLock = onToggleLock
         self.onOpenIncenseCurtain = onOpenIncenseCurtain
         self.onShrinkToPill = onShrinkToPill
+        self.onCollapseIdleBar = onCollapseIdleBar
     }
 
     private var effectiveProgress: CGFloat {
@@ -56,24 +59,42 @@ public struct ZipperFocusCapsule: View {
             let zipperX = 5 + effectiveProgress * travel
 
             ZStack(alignment: .leading) {
-                // 1. 底层焦糖朱砂内衬
+                // 1. 底层温润茶麻内衬（杜绝未开启专注时高饱和红棕条抢走全屏视觉重心）
                 Capsule()
                     .fill(
                         LinearGradient(
-                            colors: [Color(hex: "#B54834"), Color(hex: "#8D3323")],
+                            colors: palette.isDark
+                                ? [Color(hex: "#2D2721"), Color(hex: "#221D19")]
+                                : [Color(hex: "#EAE1D1"), Color(hex: "#DCD0BC")],
                             startPoint: .top,
                             endPoint: .bottom
                         )
                     )
 
-                // 2. 拉开态提示语
+                // 2. 拉开态提示语与收起钮
                 HStack(spacing: 4) {
+                    Spacer(minLength: 24)
                     Text("拉上黄铜封签 · 开启 \(durationMinutes)m 专注")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color(hex: "#FFF5EB").opacity(0.92))
+                        .foregroundStyle(palette.inkSoft)
+                    Spacer(minLength: 4)
+                    if !isLocked, let collapseIdle = onCollapseIdleBar {
+                        Button {
+                            HapticsEngine.tick()
+                            collapseIdle()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(palette.inkFaint)
+                                .frame(width: 18, height: 18)
+                                .background(palette.card.opacity(0.65), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 6)
+                        .help("收起拉链专注舱")
+                    }
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.leading, 24)
 
                 // 3. 已合拢侧的橄榄青茶亚麻布面
                 Capsule()

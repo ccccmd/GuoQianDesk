@@ -4,7 +4,7 @@ $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 Set-Location $RepoRoot
 
 $VersionFile = Join-Path $RepoRoot "VERSION"
-$Version = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "2.2.1" }
+$Version = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "2.2.2" }
 
 $DistRoot = Join-Path $RepoRoot "dist"
 $PublishDir = Join-Path $DistRoot "win-x64"

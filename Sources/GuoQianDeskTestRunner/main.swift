@@ -1095,6 +1095,70 @@ func runAuditHardeningV221Suite() throws {
     expectEqual(TimeZoneHelper.hm(of: enriched.first?.reminderISO, in: storeTZ), "09:15", "Enriched date-only server draft computed 09:15 reminderISO")
 }
 
+// MARK: - Suite 11: v2.2.2 UI交互/视觉层级/三拍空间动效回归测试（真实起落坐标飞果入签、子任务免幽灵飞果、渐进式折叠空间与一键昼夜圆幕换肤）
+
+@MainActor
+func runUiVisualMotionV222Suite() throws {
+    print("==> [11/11] Running v2.2.2 UI Interaction, Progressive Stage & Spatial Flight Suite...")
+    let wsDir = FileManager.default.temporaryDirectory.appendingPathComponent("gq-v222-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: wsDir) }
+    let suiteName = "gq.test.v222.\(UUID().uuidString)"
+    let suiteDefaults = UserDefaults(suiteName: suiteName)!
+    defer { suiteDefaults.removePersistentDomain(forName: suiteName) }
+
+    let store = WorkspaceCoordinator(appSupportRoot: wsDir, defaults: suiteDefaults, appVersion: "2.2.2")
+    let storeTZ = store.activeTimeZone
+    let (ty, tm, td) = TimeZoneHelper.parseYMD(store.todayYMD)!
+    let todayNoon = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 12, minute: 0, in: storeTZ))
+
+    // 1. 渐进式展卷纵向空间折叠（静息收起番茄拉链条、一键折叠月历为单行周历带）
+    expectEqual(store.isFocusZipperExpanded, false, "Idle focus zipper starts collapsed by default to save 38pt in Expanded stage")
+    expectEqual(store.isExpandedCalendarCollapsed, false, "Expanded month calendar starts open by default")
+    store.isFocusZipperExpanded = true
+    expectEqual(store.isFocusZipperExpanded, true, "User can expand idle focus zipper from smart toolbar")
+    store.toggleFocusZipper(locked: true, taskTitle: "空间减负专注测试")
+    store.toggleFocusZipper(locked: false)
+    expectEqual(store.isFocusZipperExpanded, false, "Unlocking focus zipper cleanly tucks idle bar back")
+    store.isExpandedCalendarCollapsed = true
+    expectEqual(store.isExpandedCalendarCollapsed, true, "Expanded calendar folds to single-row week ribbon on demand")
+
+    // 2. 一键昼夜圆形帷幕换肤循环（宣纸昼光 -> 炉火夜读 -> 晴窗琉璃 -> 宣纸昼光）
+    store.themeStyle = .solarPaper
+    store.cycleThemeWithCurtain(originNormX: 0.93, originNormY: 0.44)
+    expectEqual(store.themeStyle, .emberNight, "cycleThemeWithCurtain transitions solarPaper -> emberNight")
+    expectEqual(store.activeThemeReveal?.previousTheme, .solarPaper, "activeThemeReveal records previous theme style")
+    expect(abs((store.activeThemeReveal?.originNormX ?? 0) - 0.93) <= 0.01, "activeThemeReveal records exact button originNormX")
+    store.cycleThemeWithCurtain(originNormX: 0.93, originNormY: 0.44)
+    expectEqual(store.themeStyle, .morningGlass, "cycleThemeWithCurtain transitions emberNight -> morningGlass")
+    store.cycleThemeWithCurtain(originNormX: 0.93, originNormY: 0.44)
+    expectEqual(store.themeStyle, .solarPaper, "cycleThemeWithCurtain wraps morningGlass -> solarPaper")
+
+    // 3. 三拍真实空间坐标抛物线飞果入签（从被点勾选钮真实坐标飞向竹签空槽；子任务勾选不产生幽灵顶签飞果）
+    store.updateNextSkewerTailSlotNorm(x: 0.71, y: 0.12)
+    expect(abs(store.nextSkewerTailSlotNormX - 0.71) <= 0.005, "ProgressSkewer tail slot X coordinate recorded")
+    expect(abs(store.nextSkewerTailSlotNormY - 0.12) <= 0.005, "ProgressSkewer tail slot Y coordinate recorded")
+
+    let parentTask = store.createTask(draft: TaskDraft(
+        title: "四象限右下格测试果签",
+        plan_at: todayNoon,
+        priority: 0
+    ))!
+    let childTask = store.createTask(draft: TaskDraft(
+        title: "竹签子步骤不触发顶栏幽灵飞果",
+        parent_id: parentTask.realTaskID
+    ))!
+    store.toggleComplete(childTask, sourceNormX: 0.22, sourceNormY: 0.74)
+    expect(store.activeFlight == nil, "Completing a subtask does not launch phantom flight to top ProgressSkewer")
+
+    let latestParent = store.todayTasks.first(where: { $0.realTaskID == parentTask.realTaskID })!
+    store.toggleComplete(latestParent, sourceNormX: 0.56, sourceNormY: 0.81)
+    expect(store.activeFlight != nil, "Completing top-level task launches spatial FlyingFruitEvent")
+    expect(abs((store.activeFlight?.startNormX ?? 0) - 0.56) <= 0.005, "Flight launches from exact quadrant checkbox X (0.56)")
+    expect(abs((store.activeFlight?.startNormY ?? 0) - 0.81) <= 0.005, "Flight launches from exact quadrant checkbox Y (0.81)")
+    expect(abs((store.activeFlight?.endNormX ?? 0) - 0.71) <= 0.005, "Flight lands at exact reported skewer tail slot X (0.71)")
+    expect(abs((store.activeFlight?.endNormY ?? 0) - 0.12) <= 0.005, "Flight lands at exact reported skewer tail slot Y (0.12)")
+}
+
 // MARK: - Entry (驱动主线程 RunLoop，确保 `@MainActor` 状态机测试不死锁)
 
 nonisolated(unsafe) var isFinished = false
@@ -1110,6 +1174,7 @@ Task { @MainActor in
         try runVisualImpactV21Suite()
         try runShiGuangXuParityV22Suite()
         try runAuditHardeningV221Suite()
+        try runUiVisualMotionV222Suite()
 
         if CommandLine.arguments.contains("--e2e"),
            let e2eURL = ProcessInfo.processInfo.environment["GUOQIAN_E2E_URL"],
