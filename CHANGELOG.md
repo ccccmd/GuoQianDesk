@@ -2,6 +2,22 @@
 
 本项目遵循语义化版本规范（Semantic Versioning），在同一仓库同源维护 `GuoQianDesk` **macOS & Windows 双平台**各版本的共同演进。
 
+## [2.2.1] - 2026-12-21
+
+### 优化与修复（Enhanced & Fixed — 32+ 项双端全栈审计加固、菜单栏/桌面智能退让联动与同步一致性升级）
+- **非互斥智能退让与一键桌面显隐（Smart Auto-Yield Handoff & Explicit Hide）**：
+  - **零双窗同屏割裂**：桌面悬浮果签（`钉在桌面` / `悬浮置顶`）与 macOS 顶部菜单栏 `NSPopover` 签匣保持非互斥——点击菜单栏图标打开签匣时桌面贴纸自动柔和退让（`yieldToMenuBarPopover`），收起菜单栏签匣后自动还原至桌面；菜单栏签匣顶栏内置 **`[隐藏桌面]` / `[放回桌面]`** 一键控桌胶囊，弹窗收起后按需卸载重型 Canvas 画布以释放空闲渲染开销；
+  - **显式隐藏入口与驻留记忆**：双端桌面顶栏新增 **`隐藏至菜单栏 / 托盘`（`eye.slash`）** 按钮，贴边呼吸条（Stage 0）与迷你燃香浮囊（Stage 3）右键菜单同步支持一键隐藏；支持 **`⌘H` / `⌘W`**（macOS）与 **`Ctrl+H` / `Ctrl+W` / `Alt+F4` 拦截收起**（Windows）；隐藏前精准记忆驻留模式（`lastVisiblePinMode`）并持久化窗口阶位、磁吸贴边与屏幕坐标（`desktopStage` / `dockedEdge` / `savedWindowOrigin`），唤醒与重启后原位恢复。
+- **跨路径单实例排他锁与二次启动唤醒（Single-Instance Lock & IPC Wakeup）**：
+  - macOS 基于 `instance.lock` 的 `fcntl(F_SETLK)` 排他锁 + `DistributedNotificationCenter` + `applicationShouldHandleReopen`，Windows 基于命名 `Mutex` + `Local\GuoQianDesk_Wakeup_v2` 跨进程事件：重复启动应用时毫秒级唤醒已运行实例并自动退出新进程，彻底杜绝双菜单栏图标、双贴纸与同库并发写入冲突。
+- **手势零劫持拖拽、Windows 番茄钟 1s Tick 解耦与多屏 Per-Monitor V2 DPI 适配**：
+  - 双端主窗口改为「顶栏热区 + 边缘留白 + `4pt/4px` 位移阈值」拖拽判定，彻底消除整窗拖拽对软胶橡皮擦、果币入槽、黄铜拉链、棘轮调时旋钮、任务钟摆拖拽与宋式焚香拨烟手势的拦截；修复紧凑态（`368×364`）宋式焚香烟柱起点裁切与编辑弹窗清单切换实时误改原任务的问题；
+  - Windows 端新增 `FocusTickChanged` 轻量事件与 `IFocusTickUpdatable` 局部刷新接口，将番茄专注每秒倒计时与整窗 `RebuildCardSurface()` 视觉树重建彻底解耦；新增 `app.manifest` 原生 `PerMonitorV2` 多屏异构 DPI 感知与子窗口跨屏工作区防越界钳制，补齐中文输入法 `ImeProcessedKey` 候选词回车防误提交及多条同时到期提醒浮签队列（`+N 待阅`）。
+- **提醒偏移自动顺延、RFC 5545 日历、联机外部订阅同步与 AI 钟点富化**：
+  - 修复 SQLite 漏持久化 `remind_offset_min` 的问题；通过日历拖拽、十二时辰光轴、四象限调级、「朝理辰光」与「夕拾复盘」改期时自动平移 `reminder_at`（撤销时原子恢复原提醒），并在四象限跨格拖拽与单条速改期中补齐循环任务锚点保护；离线任务上云转正（`negID → serverID`）时同步迁移 `reminder_deliveries`，防止重复触发提醒；
+  - 补齐联机 `/api/v1/cal-subs` 外部日历订阅基线拉取、增删同步与增量 `cal_sub` 删除处理；内置 `.ics` 解析器支持 `UID`、多值/多行 `EXDATE` 排除日与乱序 `RECURRENCE-ID` 单次改期覆盖去重；
+  - 联机 `/ai/parse-batch` 返回纯日期草稿时自动融合本地词法提取的钟点与提前提醒偏移；`AiAssistantClient` 禁用跨域重定向保护 `Authorization` 凭据并透传服务端错误原因；「朝理辰光」晚间打开时自动顺延排程窗口并提供全天模板回退；番茄专注自然完结自动累加持久化当日 `focus_minutes` 并在晚间保存「夕拾复盘」时无损保留；双端回归测试套件扩充至 **Suites 1–10（208+ 项断言）**。
+
 ## [2.2.0] - 2026-12-21
 
 ### 新增（Added — 「灵犀理签」对标时光序全闭环智能日程升级，macOS & Windows 双端 1:1 同步）

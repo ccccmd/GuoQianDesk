@@ -56,7 +56,8 @@ namespace GuoQianDesk.Core.Sync
             List<TaskTag> Tags,
             List<TaskItem> Tasks,
             List<CompletionLogItem> TodayRecurringCompletions,
-            bool Truncated
+            bool Truncated,
+            List<RemoteCalendarSubscription>? CalendarSubscriptions = null
         );
 
         private sealed class ListsEnvelope
@@ -83,6 +84,16 @@ namespace GuoQianDesk.Core.Sync
         private sealed class TaskEnvelope
         {
             [JsonPropertyName("task")] public TaskItem Task { get; set; } = new();
+        }
+
+        private sealed class CalSubsEnvelope
+        {
+            [JsonPropertyName("subs")] public List<RemoteCalendarSubscription> Subs { get; set; } = new();
+        }
+
+        private sealed class CalSubCreatedEnvelope
+        {
+            [JsonPropertyName("sub")] public RemoteCalendarSubscription Sub { get; set; } = new();
         }
 
         private sealed class ErrorEnvelope
@@ -192,6 +203,14 @@ namespace GuoQianDesk.Core.Sync
 
             await Task.WhenAll(listsTask, tagsTask, allTask, pendingTask, todayTask);
 
+            List<RemoteCalendarSubscription>? calSubs = null;
+            try
+            {
+                var csEnv = await RequestAsync<CalSubsEnvelope>(session.Origin, "/cal-subs", HttpMethod.Get, null, session.Token, session.User.Id, ct);
+                calSubs = csEnv.Subs;
+            }
+            catch { }
+
             var mergedById = new Dictionary<int, TaskItem>();
             foreach (var t in allTask.Result.Tasks) mergedById[t.Id] = t;
             foreach (var t in pendingTask.Result.Tasks) mergedById[t.Id] = t;
@@ -237,8 +256,28 @@ namespace GuoQianDesk.Core.Sync
                 tagsTask.Result.Tags,
                 mergedById.Values.ToList(),
                 todayRecurringCompletions,
-                pendingTask.Result.Truncated == true
+                pendingTask.Result.Truncated == true,
+                calSubs
             );
+        }
+
+        public async Task<RemoteCalendarSubscription> CreateCalendarSubscriptionAsync(
+            AuthSession session,
+            string url,
+            string name,
+            string color,
+            CancellationToken ct = default)
+        {
+            var env = await RequestAsync<CalSubCreatedEnvelope>(session.Origin, "/cal-subs", HttpMethod.Post, new { url, name, color }, session.Token, session.User.Id, ct);
+            return env.Sub;
+        }
+
+        public async Task DeleteCalendarSubscriptionAsync(AuthSession session, int remoteId, CancellationToken ct = default)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Delete, $"{session.Origin}/api/v1/cal-subs/{remoteId}");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.Token);
+            req.Headers.TryAddWithoutValidation("x-gq-user", session.User.Id.ToString());
+            using var resp = await _http.SendAsync(req, ct);
         }
 
         public async Task<TaskList> CreateListAsync(AuthSession session, string name, string color, CancellationToken ct = default)

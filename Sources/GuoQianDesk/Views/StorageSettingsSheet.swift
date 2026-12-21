@@ -789,6 +789,9 @@ public struct StorageSettingsSheet: View {
     }
 
     private func pickLocalIcsFile() {
+        NotificationCenter.default.post(name: .gqBeginModalFilePanel, object: nil)
+        defer { NotificationCenter.default.post(name: .gqEndModalFilePanel, object: nil) }
+
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false

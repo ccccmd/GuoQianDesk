@@ -18,13 +18,13 @@ public struct TaskRowView: View {
     public var onInkBloom: (() -> Void)?
     public var onAiDecompose: ((String, String) async -> [DecomposeStepItem])?
     public var onCommitDecomposedSteps: (([DecomposeStepItem]) -> Void)?
-    public var onPinAsCountdown: (() -> Void)?
+    public var onPinAsCountdown: ((String, String, Int?) -> Void)?
     public let onToggleComplete: (TaskItem) -> Void
     public let onToggleExpandSubtasks: () -> Void
     public let onAddSubtask: (String) -> Void
     public let onReschedule: (Int) -> Void
     public let onMoveList: (Int?) -> Void
-    public let onSaveEdit: (String, String, Int) -> Void
+    public let onSaveEdit: (String, String, Int, Int?) -> Void
     public let onFocusTask: () -> Void
     public let onEraseDelete: () -> Void
 
@@ -53,13 +53,13 @@ public struct TaskRowView: View {
         onInkBloom: (() -> Void)? = nil,
         onAiDecompose: ((String, String) async -> [DecomposeStepItem])? = nil,
         onCommitDecomposedSteps: (([DecomposeStepItem]) -> Void)? = nil,
-        onPinAsCountdown: (() -> Void)? = nil,
+        onPinAsCountdown: ((String, String, Int?) -> Void)? = nil,
         onToggleComplete: @escaping (TaskItem) -> Void,
         onToggleExpandSubtasks: @escaping () -> Void,
         onAddSubtask: @escaping (String) -> Void,
         onReschedule: @escaping (Int) -> Void,
         onMoveList: @escaping (Int?) -> Void,
-        onSaveEdit: @escaping (String, String, Int) -> Void,
+        onSaveEdit: @escaping (String, String, Int, Int?) -> Void,
         onFocusTask: @escaping () -> Void,
         onEraseDelete: @escaping () -> Void
     ) {
@@ -493,21 +493,18 @@ public struct TaskRowView: View {
                     showEditPopover = false
                 },
                 onPinAsCountdown: onPinAsCountdown.map { action in
-                    {
-                        action()
+                    { nextTitle, nextNotes, nextListID in
+                        action(nextTitle, nextNotes, nextListID)
                         showEditPopover = false
                     }
                 },
-                onSave: { title, notes, prio in
-                    onSaveEdit(title, notes, prio)
+                onSave: { title, notes, prio, nextListID in
+                    onSaveEdit(title, notes, prio, nextListID)
                     showEditPopover = false
                 },
                 onReschedule: { offset in
                     onReschedule(offset)
                     showEditPopover = false
-                },
-                onMoveList: { lid in
-                    onMoveList(lid)
                 },
                 onErase: {
                     showEditPopover = false
@@ -522,9 +519,12 @@ public struct TaskRowView: View {
             if isSyntheticLog {
                 Button("撤回此次完成打卡") { onToggleComplete(task) }
             } else {
-                Button("改期至今天") { onReschedule(0) }
-                Button("顺延至明天") { onReschedule(1) }
-                Button("顺延至 7 天后") { onReschedule(7) }
+                Button("编辑果签…") { showEditPopover = true }
+                if task.recur == nil {
+                    Button("改期至今天") { onReschedule(0) }
+                    Button("顺延至明天") { onReschedule(1) }
+                    Button("顺延至 7 天后") { onReschedule(7) }
+                }
                 Divider()
                 Menu("移入清单") {
                     ForEach(lists) { lst in
@@ -535,7 +535,7 @@ public struct TaskRowView: View {
                 Button("展开子任务串") { onToggleExpandSubtasks() }
                 Button("设为此轮专注目标") { onFocusTask() }
                 if let pinCD = onPinAsCountdown {
-                    Button("设为置顶吉日倒数签") { pinCD() }
+                    Button("设为置顶吉日倒数签") { pinCD(task.title, task.notes, task.list_id) }
                 }
                 Divider()
                 Button("抹去任务（可摘回）", role: .destructive) { onEraseDelete() }
@@ -544,17 +544,16 @@ public struct TaskRowView: View {
     }
 }
 
-/// 内联任务编辑小笺（完整实现 `AGENTS.md` 未保存改动二次确认保护、防长按连击、全体自建清单/收集箱横向选择与 `saveThen` 自动先存后改期）。
-private struct TaskEditPopoverView: View {
+/// 内联任务编辑小笺（完整实现 `AGENTS.md` 未保存改动二次确认保护、清单选择随草稿统一缓冲保存、防长按连击与 `saveThen` 自动先存后改期）。
+struct TaskEditPopoverView: View {
     let task: TaskItem
     let lists: [TaskList]
     let palette: OrchardPalette
     let onAiDecompose: ((String, String) async -> [DecomposeStepItem])?
     let onCommitDecomposedSteps: (([DecomposeStepItem]) -> Void)?
-    let onPinAsCountdown: (() -> Void)?
-    let onSave: (String, String, Int) -> Void
+    let onPinAsCountdown: ((String, String, Int?) -> Void)?
+    let onSave: (String, String, Int, Int?) -> Void
     let onReschedule: (Int) -> Void
-    let onMoveList: (Int?) -> Void
     let onErase: () -> Void
     let onCancel: () -> Void
 
@@ -572,10 +571,9 @@ private struct TaskEditPopoverView: View {
         palette: OrchardPalette,
         onAiDecompose: ((String, String) async -> [DecomposeStepItem])? = nil,
         onCommitDecomposedSteps: (([DecomposeStepItem]) -> Void)? = nil,
-        onPinAsCountdown: (() -> Void)? = nil,
-        onSave: @escaping (String, String, Int) -> Void,
+        onPinAsCountdown: ((String, String, Int?) -> Void)? = nil,
+        onSave: @escaping (String, String, Int, Int?) -> Void,
         onReschedule: @escaping (Int) -> Void,
-        onMoveList: @escaping (Int?) -> Void,
         onErase: @escaping () -> Void,
         onCancel: @escaping () -> Void
     ) {
@@ -587,7 +585,6 @@ private struct TaskEditPopoverView: View {
         self.onPinAsCountdown = onPinAsCountdown
         self.onSave = onSave
         self.onReschedule = onReschedule
-        self.onMoveList = onMoveList
         self.onErase = onErase
         self.onCancel = onCancel
         self._title = ViewState(initialValue: task.title)
@@ -597,15 +594,15 @@ private struct TaskEditPopoverView: View {
     }
 
     private var isDirty: Bool {
-        title != task.title || notes != task.notes || priority != task.priority
+        title != task.title || notes != task.notes || priority != task.priority || selectedListID != task.list_id
     }
 
-    /// 切换清单或快捷改期前，若存在未保存的标题/备注/优先级改动先自动落库（`AGENTS.md` `saveThen`）
+    /// 快捷改期、拆解或设为倒数签前，若存在未保存的标题/备注/优先级/清单改动先自动落库（`AGENTS.md` `saveThen`）
     private func saveDraftIfDirty() {
         guard isDirty else { return }
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        onSave(clean, notes, priority)
+        onSave(clean, notes, priority, selectedListID)
     }
 
     private func requestCloseWithGuard() {
@@ -672,7 +669,7 @@ private struct TaskEditPopoverView: View {
                     let inboxActive = (selectedListID == nil)
                     Button {
                         selectedListID = nil
-                        onMoveList(nil)
+                        confirmDiscard = false
                     } label: {
                         HStack(spacing: 3.5) {
                             RoundedRectangle(cornerRadius: 2.2)
@@ -699,7 +696,7 @@ private struct TaskEditPopoverView: View {
                         let active = (selectedListID == lst.id)
                         Button {
                             selectedListID = lst.id
-                            onMoveList(lst.id)
+                            confirmDiscard = false
                         } label: {
                             HStack(spacing: 3.5) {
                                 if let fk = lst.kind.fruit {
@@ -749,19 +746,21 @@ private struct TaskEditPopoverView: View {
                     )
                 }
                 Spacer()
-                Button("今天") {
-                    saveDraftIfDirty()
-                    onReschedule(0)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                if task.recur == nil {
+                    Button("今天") {
+                        saveDraftIfDirty()
+                        onReschedule(0)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
 
-                Button("明天") {
-                    saveDraftIfDirty()
-                    onReschedule(1)
+                    Button("明天") {
+                        saveDraftIfDirty()
+                        onReschedule(1)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
             }
 
             // v2.2.0 灵犀子任务拆解与置顶倒数签快捷栏
@@ -794,8 +793,10 @@ private struct TaskEditPopoverView: View {
 
                     if let pinCD = onPinAsCountdown {
                         Button {
+                            let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let finalTitle = clean.isEmpty ? task.title : clean
                             saveDraftIfDirty()
-                            pinCD()
+                            pinCD(finalTitle, notes, selectedListID)
                         } label: {
                             HStack(spacing: 3) {
                                 Image(systemName: "pin.fill")
@@ -871,7 +872,7 @@ private struct TaskEditPopoverView: View {
                 Button("保存修改") {
                     let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !clean.isEmpty else { return }
-                    onSave(clean, notes, priority)
+                    onSave(clean, notes, priority, selectedListID)
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)

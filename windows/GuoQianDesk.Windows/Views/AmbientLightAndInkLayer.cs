@@ -62,6 +62,11 @@ namespace GuoQianDesk.Windows.Views
                 };
                 _frameTimer.Tick += (_, _) =>
                 {
+                    if (!IsVisible || !IsLoaded)
+                    {
+                        _frameTimer?.Stop();
+                        return;
+                    }
                     _timeSeconds += 0.042;
                     InvalidateVisual();
                 };

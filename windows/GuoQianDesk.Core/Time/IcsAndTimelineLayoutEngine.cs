@@ -131,6 +131,18 @@ namespace GuoQianDesk.Core.Time
             return trimmed;
         }
 
+        private sealed class RawVEvent
+        {
+            public string? Uid { get; set; }
+            public string Summary { get; set; } = "";
+            public (DateTimeOffset Date, bool AllDay)? DtStart { get; set; }
+            public (DateTimeOffset Date, bool AllDay)? DtEnd { get; set; }
+            public TimeSpan? Duration { get; set; }
+            public string? RruleRaw { get; set; }
+            public List<(DateTimeOffset Date, bool AllDay)> Exdates { get; } = new();
+            public (DateTimeOffset Date, bool AllDay)? RecurrenceId { get; set; }
+        }
+
         public static List<SubscribedCalendarEvent> ParseIcsEvents(
             string icsText,
             int subId,
@@ -141,15 +153,11 @@ namespace GuoQianDesk.Core.Time
             TimeZoneInfo fallbackTimeZone)
         {
             var lines = UnfoldIcsLines(icsText);
-            var results = new List<SubscribedCalendarEvent>();
+            var rawEvents = new List<RawVEvent>();
 
             bool inEvent = false;
             int nestedDepth = 0;
-            string summary = "";
-            (DateTimeOffset Date, bool AllDay)? dtStart = null;
-            (DateTimeOffset Date, bool AllDay)? dtEnd = null;
-            TimeSpan? duration = null;
-            string? rruleRaw = null;
+            var cur = new RawVEvent();
 
             foreach (var line in lines)
             {
@@ -158,58 +166,15 @@ namespace GuoQianDesk.Core.Time
                 {
                     inEvent = true;
                     nestedDepth = 0;
-                    summary = "";
-                    dtStart = null;
-                    dtEnd = null;
-                    duration = null;
-                    rruleRaw = null;
+                    cur = new RawVEvent();
                     continue;
                 }
                 if (upper == "END:VEVENT")
                 {
                     inEvent = false;
                     nestedDepth = 0;
-                    if (dtStart.HasValue)
-                    {
-                        var sInfo = dtStart.Value;
-                        DateTimeOffset computedEnd;
-                        if (dtEnd.HasValue && dtEnd.Value.Date >= sInfo.Date)
-                            computedEnd = dtEnd.Value.Date;
-                        else if (duration.HasValue && duration.Value.TotalSeconds > 0)
-                            computedEnd = sInfo.Date + duration.Value;
-                        else if (sInfo.AllDay)
-                            computedEnd = sInfo.Date.AddDays(1);
-                        else
-                            computedEnd = sInfo.Date.AddMinutes(30);
-
-                        var evDur = computedEnd >= sInfo.Date ? (computedEnd - sInfo.Date) : TimeSpan.Zero;
-                        string cleanTitle = string.IsNullOrWhiteSpace(summary) ? "（无标题日程）" : summary.Trim();
-
-                        var occurrences = ExpandOccurrences(
-                            sInfo.Date,
-                            evDur,
-                            sInfo.AllDay,
-                            rruleRaw,
-                            windowStart,
-                            windowEnd,
-                            fallbackTimeZone);
-
-                        foreach (var occ in occurrences)
-                        {
-                            string sIso = TimeZoneHelper.FormatIso(occ.Start);
-                            results.Add(new SubscribedCalendarEvent
-                            {
-                                Id = $"{subId}:{sIso}:{cleanTitle}",
-                                SubId = subId,
-                                SourceName = sourceName,
-                                Color = color,
-                                Summary = cleanTitle,
-                                StartIso = sIso,
-                                EndIso = TimeZoneHelper.FormatIso(occ.End),
-                                AllDay = sInfo.AllDay
-                            });
-                        }
-                    }
+                    if (cur.DtStart.HasValue)
+                        rawEvents.Add(cur);
                     continue;
                 }
 
@@ -223,21 +188,135 @@ namespace GuoQianDesk.Core.Time
                 var (name, prms, val) = parsed.Value;
                 switch (name)
                 {
+                    case "UID":
+                        string trimmedUid = (val ?? "").Trim();
+                        if (!string.IsNullOrEmpty(trimmedUid)) cur.Uid = trimmedUid;
+                        break;
                     case "SUMMARY":
-                        summary = UnescapeIcsText(val);
+                        cur.Summary = UnescapeIcsText(val);
                         break;
                     case "DTSTART":
-                        dtStart = ParseIcsDate(prms, val, fallbackTimeZone);
+                        cur.DtStart = ParseIcsDate(prms, val, fallbackTimeZone);
                         break;
                     case "DTEND":
-                        dtEnd = ParseIcsDate(prms, val, fallbackTimeZone);
+                        cur.DtEnd = ParseIcsDate(prms, val, fallbackTimeZone);
                         break;
                     case "DURATION":
-                        duration = ParseIsoDuration(val);
+                        cur.Duration = ParseIsoDuration(val);
                         break;
                     case "RRULE":
-                        rruleRaw = val;
+                        cur.RruleRaw = val;
                         break;
+                    case "EXDATE":
+                        foreach (var token in (val ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            var ex = ParseIcsDate(prms, token, fallbackTimeZone);
+                            if (ex.HasValue) cur.Exdates.Add(ex.Value);
+                        }
+                        break;
+                    case "RECURRENCE-ID":
+                        cur.RecurrenceId = ParseIcsDate(prms, val, fallbackTimeZone);
+                        break;
+                }
+            }
+
+            var overriddenInstantsByUid = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            var overriddenDaysByUid = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            foreach (var ev in rawEvents)
+            {
+                if (string.IsNullOrEmpty(ev.Uid) || !ev.RecurrenceId.HasValue) continue;
+                var recId = ev.RecurrenceId.Value;
+                if (recId.AllDay)
+                {
+                    if (!overriddenDaysByUid.TryGetValue(ev.Uid, out var set))
+                    {
+                        set = new HashSet<string>(StringComparer.Ordinal);
+                        overriddenDaysByUid[ev.Uid] = set;
+                    }
+                    set.Add(TimeZoneHelper.GetWallParts(recId.Date, TimeZoneInfo.Utc).Ymd);
+                }
+                else
+                {
+                    if (!overriddenInstantsByUid.TryGetValue(ev.Uid, out var set))
+                    {
+                        set = new HashSet<string>(StringComparer.Ordinal);
+                        overriddenInstantsByUid[ev.Uid] = set;
+                    }
+                    set.Add(TimeZoneHelper.FormatIso(recId.Date));
+                }
+            }
+
+            var results = new List<SubscribedCalendarEvent>();
+            foreach (var ev in rawEvents)
+            {
+                if (!ev.DtStart.HasValue) continue;
+                var sInfo = ev.DtStart.Value;
+                DateTimeOffset computedEnd;
+                if (ev.DtEnd.HasValue && ev.DtEnd.Value.Date >= sInfo.Date)
+                    computedEnd = ev.DtEnd.Value.Date;
+                else if (ev.Duration.HasValue && ev.Duration.Value.TotalSeconds > 0)
+                    computedEnd = sInfo.Date + ev.Duration.Value;
+                else if (sInfo.AllDay)
+                    computedEnd = sInfo.Date.AddDays(1);
+                else
+                    computedEnd = sInfo.Date.AddMinutes(30);
+
+                var evDur = computedEnd >= sInfo.Date ? (computedEnd - sInfo.Date) : TimeSpan.Zero;
+                string cleanTitle = string.IsNullOrWhiteSpace(ev.Summary) ? "（无标题日程）" : ev.Summary.Trim();
+
+                string? effectiveRRule = ev.RecurrenceId.HasValue ? null : ev.RruleRaw;
+                var occurrences = ExpandOccurrences(
+                    sInfo.Date,
+                    evDur,
+                    sInfo.AllDay,
+                    effectiveRRule,
+                    windowStart,
+                    windowEnd,
+                    fallbackTimeZone);
+
+                var occTz = sInfo.AllDay ? TimeZoneInfo.Utc : fallbackTimeZone;
+                var excludedInstants = new HashSet<string>(StringComparer.Ordinal);
+                var excludedDays = new HashSet<string>(StringComparer.Ordinal);
+
+                foreach (var ex in ev.Exdates)
+                {
+                    if (ex.AllDay || sInfo.AllDay)
+                    {
+                        var z = ex.AllDay ? TimeZoneInfo.Utc : occTz;
+                        excludedDays.Add(TimeZoneHelper.GetWallParts(ex.Date, z).Ymd);
+                    }
+                    else
+                    {
+                        excludedInstants.Add(TimeZoneHelper.FormatIso(ex.Date));
+                    }
+                }
+
+                if (!ev.RecurrenceId.HasValue && !string.IsNullOrEmpty(ev.Uid))
+                {
+                    if (overriddenInstantsByUid.TryGetValue(ev.Uid, out var ovInst))
+                        excludedInstants.UnionWith(ovInst);
+                    if (overriddenDaysByUid.TryGetValue(ev.Uid, out var ovDays))
+                        excludedDays.UnionWith(ovDays);
+                }
+
+                foreach (var occ in occurrences)
+                {
+                    string sIso = TimeZoneHelper.FormatIso(occ.Start);
+                    string occYmd = TimeZoneHelper.GetWallParts(occ.Start, occTz).Ymd;
+                    if (excludedInstants.Contains(sIso) || excludedDays.Contains(occYmd))
+                        continue;
+
+                    results.Add(new SubscribedCalendarEvent
+                    {
+                        Id = $"{subId}:{sIso}:{cleanTitle}",
+                        SubId = subId,
+                        SourceName = sourceName,
+                        Color = color,
+                        Summary = cleanTitle,
+                        StartIso = sIso,
+                        EndIso = TimeZoneHelper.FormatIso(occ.End),
+                        AllDay = sInfo.AllDay
+                    });
                 }
             }
 

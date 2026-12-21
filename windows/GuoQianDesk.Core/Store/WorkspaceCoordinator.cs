@@ -39,6 +39,7 @@ namespace GuoQianDesk.Core.Store
             public int TaskId { get; set; }
             public string? PrevPlanAt { get; init; }
             public string? PrevDueAt { get; init; }
+            public string? PrevReminderAt { get; init; }
             public TaskBucket PrevBucket { get; init; } = TaskBucket.Active;
             public int PrevPriority { get; init; }
             public int? PrevListId { get; init; }
@@ -80,6 +81,7 @@ namespace GuoQianDesk.Core.Store
             public int TaskId { get; set; }
             public string? PrevDueAt { get; init; }
             public string? PrevPlanAt { get; init; }
+            public string? PrevReminderAt { get; init; }
             public TaskBucket PrevBucket { get; init; } = TaskBucket.Active;
             public int? CompletionRowId { get; init; }
             public List<int> SoftDeletedIds { get; set; } = new();
@@ -100,6 +102,10 @@ namespace GuoQianDesk.Core.Store
             public string ThemeStyle { get; set; } = "SolarPaper";
             public double PaperOpacity { get; set; } = 0.88;
             public string PinMode { get; set; } = "FloatingTop";
+            public string LastVisiblePinMode { get; set; } = "FloatingTop";
+            public string DesktopStage { get; set; } = "Compact";
+            public double? WindowLeft { get; set; }
+            public double? WindowTop { get; set; }
             public bool GlobalHotkeysEnabled { get; set; } = true;
             public int FocusDurationMinutes { get; set; } = 25;
             public string DockedSide { get; set; } = "Right";
@@ -111,6 +117,10 @@ namespace GuoQianDesk.Core.Store
 
         public event PropertyChangedEventHandler? PropertyChanged;
         public event Action? StateChanged;
+        /// <summary>
+        /// 仅每秒番茄倒计时跳秒时触发，供宿主窗口原地刷新时间数字与香灰进度而绝不重建整棵视觉树！
+        /// </summary>
+        public event Action? FocusTickChanged;
         public event Action<TaskItem>? ReminderFired;
 
         public string AppVersion { get; }
@@ -123,12 +133,18 @@ namespace GuoQianDesk.Core.Store
         private LocalTaskRepository _standaloneRepo;
         private LocalTaskRepository? _onlineRepo;
         private int? _lastKnownRemoteTaskRev;
+        private int? _lastKnownRemoteCalendarRev;
+        private string? _lastIcsCacheKey;
         private HashSet<string> _foldedDoneKeysForSelectedDay = new();
 
         public StorageMode StorageMode { get; private set; }
         public ThemeStyle CurrentTheme { get; private set; } = ThemeStyle.SolarPaper;
         public double PaperOpacity { get; private set; } = 0.88;
         public WindowPinMode PinMode { get; private set; } = WindowPinMode.FloatingTop;
+        public WindowPinMode LastVisiblePinMode { get; private set; } = WindowPinMode.FloatingTop;
+        public double? SavedWindowLeft => _prefs.WindowLeft;
+        public double? SavedWindowTop => _prefs.WindowTop;
+        public int? HighlightedTaskId { get; private set; }
         public bool GlobalHotkeysEnabled { get; private set; } = true;
         public DockSide DockedSide { get; set; } = DockSide.Right;
         public AmbientVisualIntensity VisualIntensity { get; private set; } = AmbientVisualIntensity.Full;
@@ -202,7 +218,7 @@ namespace GuoQianDesk.Core.Store
         public string? FocusBoundTaskTitle { get; private set; }
         public int? FocusBoundTaskId { get; private set; }
 
-        public WorkspaceCoordinator(string? appSupportRoot = null, string appVersion = "2.2.0")
+        public WorkspaceCoordinator(string? appSupportRoot = null, string appVersion = "2.2.1")
         {
             AppVersion = appVersion;
             _appSupportRoot = appSupportRoot ?? Path.Combine(
@@ -215,6 +231,12 @@ namespace GuoQianDesk.Core.Store
             if (Enum.TryParse<ThemeStyle>(_prefs.ThemeStyle, true, out var th)) CurrentTheme = th;
             PaperOpacity = Math.Clamp(_prefs.PaperOpacity, 0.60, 0.98);
             if (Enum.TryParse<WindowPinMode>(_prefs.PinMode, true, out var pm)) PinMode = pm;
+            if (Enum.TryParse<WindowPinMode>(_prefs.LastVisiblePinMode, true, out var lv) && lv != WindowPinMode.TrayOnly)
+                LastVisiblePinMode = lv;
+            else if (PinMode != WindowPinMode.TrayOnly)
+                LastVisiblePinMode = PinMode;
+            if (Enum.TryParse<CardStage>(_prefs.DesktopStage, true, out var st) && st != CardStage.FocusPill)
+                DesktopStage = st;
             GlobalHotkeysEnabled = _prefs.GlobalHotkeysEnabled;
             FocusDurationMinutes = Math.Clamp(_prefs.FocusDurationMinutes, 5, 90);
             FocusRemainingSeconds = FocusDurationMinutes * 60;
@@ -325,6 +347,9 @@ namespace GuoQianDesk.Core.Store
             _prefs.ThemeStyle = CurrentTheme.ToString();
             _prefs.PaperOpacity = PaperOpacity;
             _prefs.PinMode = PinMode.ToString();
+            _prefs.LastVisiblePinMode = LastVisiblePinMode.ToString();
+            if (DesktopStage != CardStage.FocusPill)
+                _prefs.DesktopStage = DesktopStage.ToString();
             _prefs.GlobalHotkeysEnabled = GlobalHotkeysEnabled;
             _prefs.FocusDurationMinutes = FocusDurationMinutes;
             _prefs.DockedSide = DockedSide.ToString();
@@ -470,9 +495,60 @@ namespace GuoQianDesk.Core.Store
 
         public void SetPinMode(WindowPinMode mode)
         {
+            if (mode != WindowPinMode.TrayOnly)
+                LastVisiblePinMode = mode;
             PinMode = mode;
             SavePreferences();
             NotifyAll();
+        }
+
+        public bool IsDesktopStickerHidden => PinMode == WindowPinMode.TrayOnly;
+
+        public void HideDesktopSticker()
+        {
+            if (PinMode != WindowPinMode.TrayOnly)
+                LastVisiblePinMode = PinMode;
+            SetPinMode(WindowPinMode.TrayOnly);
+        }
+
+        public void ShowDesktopSticker()
+        {
+            var restoreMode = LastVisiblePinMode == WindowPinMode.TrayOnly ? WindowPinMode.FloatingTop : LastVisiblePinMode;
+            SetPinMode(restoreMode);
+        }
+
+        public void ToggleDesktopStickerVisibility()
+        {
+            if (IsDesktopStickerHidden) ShowDesktopSticker();
+            else HideDesktopSticker();
+        }
+
+        public void SaveWindowPosition(double left, double top)
+        {
+            if (!double.IsFinite(left) || !double.IsFinite(top)) return;
+            _prefs.WindowLeft = Math.Round(left, 1);
+            _prefs.WindowTop = Math.Round(top, 1);
+            SavePreferences();
+        }
+
+        public void FocusAndHighlightTask(TaskItem task)
+        {
+            if (TimeZoneHelper.Ymd(task.EffectiveIso, ActiveTimeZone) is string ymd)
+                SelectDay(ymd);
+            ActiveFilter = BasketFilter.All;
+            HighlightedTaskId = task.RealTaskId;
+            NotifyAll();
+            _ = ClearHighlightLaterAsync(task.RealTaskId);
+        }
+
+        private async Task ClearHighlightLaterAsync(int taskId)
+        {
+            await Task.Delay(2200);
+            if (HighlightedTaskId == taskId)
+            {
+                HighlightedTaskId = null;
+                NotifyAll();
+            }
         }
 
         public void SetGlobalHotkeysEnabled(bool enabled)
@@ -495,6 +571,8 @@ namespace GuoQianDesk.Core.Store
         {
             if (DesktopStage == stage) return;
             DesktopStage = stage;
+            if (stage != CardStage.FocusPill)
+                SavePreferences();
             NotifyAll();
         }
 
@@ -806,6 +884,7 @@ namespace GuoQianDesk.Core.Store
                 if (created.DueAt != null) payload["due_at"] = created.DueAt;
                 if (created.PlanAt != null) payload["plan_at"] = created.PlanAt;
                 if (created.ReminderAt != null) payload["reminder_at"] = created.ReminderAt;
+                if (created.RemindOffsetMin.HasValue) payload["remind_offset_min"] = created.RemindOffsetMin.Value;
                 if (created.DurationMin.HasValue) payload["duration_min"] = created.DurationMin.Value;
                 if (created.Recur != null)
                 {
@@ -863,7 +942,9 @@ namespace GuoQianDesk.Core.Store
             }
 
             var key = $"t-{task.RealTaskId}";
+            ArrivingKeys.Add(key);
             ActiveFlight = new FlyingFruitEvent(Guid.NewGuid().ToString("N"), key, task.FruitKind, task.List?.Color);
+            _ = ClearArrivingKeyLaterAsync(key);
 
             string completionToast = $"已点亮「{task.Title}」";
             if (TimeZoneHelper.Ymd(task.EffectiveIso, tz) is string effYmd &&
@@ -916,6 +997,18 @@ namespace GuoQianDesk.Core.Store
             NotifyAll();
         }
 
+        private async Task ClearArrivingKeyLaterAsync(string key)
+        {
+            await Task.Delay(420);
+            bool changed = ArrivingKeys.Remove(key);
+            if (ActiveFlight?.TaskKey == key)
+            {
+                ActiveFlight = null;
+                changed = true;
+            }
+            if (changed) NotifyAll();
+        }
+
         public void ClearActiveFlight()
         {
             ActiveFlight = null;
@@ -945,6 +1038,8 @@ namespace GuoQianDesk.Core.Store
             string? dueAt = null,
             bool updateReminderAt = false,
             string? reminderAt = null,
+            bool updateRemindOffsetMin = false,
+            int? remindOffsetMin = null,
             bool updateDurationMin = false,
             int? durationMin = null,
             TaskBucket? bucket = null)
@@ -964,6 +1059,8 @@ namespace GuoQianDesk.Core.Store
                 DueAt = dueAt,
                 UpdateReminderAt = updateReminderAt,
                 ReminderAt = reminderAt,
+                UpdateRemindOffsetMin = updateRemindOffsetMin,
+                RemindOffsetMin = remindOffsetMin,
                 UpdateDurationMin = updateDurationMin,
                 DurationMin = durationMin,
                 Bucket = bucket
@@ -979,6 +1076,7 @@ namespace GuoQianDesk.Core.Store
                 if (updateDueAt) payload["due_at"] = dueAt;
                 if (updatePlanAt) payload["plan_at"] = planAt;
                 if (updateReminderAt) payload["reminder_at"] = reminderAt;
+                if (updateRemindOffsetMin) payload["remind_offset_min"] = remindOffsetMin.HasValue ? remindOffsetMin.Value : null;
                 if (updateDurationMin) payload["duration_min"] = durationMin.HasValue ? durationMin.Value : null;
                 if (bucket.HasValue) payload["bucket"] = bucket.Value.ToString().ToLowerInvariant();
 
@@ -1006,6 +1104,26 @@ namespace GuoQianDesk.Core.Store
         public SeasonalSealEngine.AtmosphericParticleKind CurrentAtmosphericParticle
             => SeasonalSealEngine.ParticleKindForTerm(Almanac?.CurrentTerm);
 
+        private (bool ShouldUpdate, string? NextIso) ComputeShiftedReminderIso(TaskItem task, string? nextEffectiveIso, TimeZoneInfo tz)
+        {
+            if (!task.RemindOffsetMin.HasValue && string.IsNullOrEmpty(task.ReminderAt))
+                return (false, null);
+            if (string.IsNullOrEmpty(nextEffectiveIso) || TimeZoneHelper.ParseIso(nextEffectiveIso, tz) is not DateTimeOffset nextDt)
+                return (true, null);
+
+            if (task.RemindOffsetMin.HasValue)
+                return (true, TimeZoneHelper.FormatIso(nextDt.AddMinutes(-task.RemindOffsetMin.Value)));
+
+            if (!string.IsNullOrEmpty(task.ReminderAt) &&
+                TimeZoneHelper.ParseIso(task.ReminderAt, tz) is DateTimeOffset oldRemDt &&
+                TimeZoneHelper.ParseIso(task.EffectiveIso, tz) is DateTimeOffset oldEffDt)
+            {
+                var delta = nextDt - oldEffDt;
+                return (true, TimeZoneHelper.FormatIso(oldRemDt + delta));
+            }
+            return (false, null);
+        }
+
         public bool ScheduleTaskOnDate(TaskItem task, string targetYmd)
         {
             if (task.IsSyntheticCompletionRow || task.VirtualOccurrence || task.Recur != null) return false;
@@ -1022,12 +1140,14 @@ namespace GuoQianDesk.Core.Store
             var nextIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(y, m, d, hh, mm, 0, tz));
             var prevPlan = task.PlanAt;
             var prevDue = task.DueAt;
+            var prevRem = task.ReminderAt;
             var prevBucket = task.Bucket;
+            var shiftedRem = ComputeShiftedReminderIso(task, nextIso, tz);
 
             if (task.DueAt != null)
-                UpdateTask(task, updateDueAt: true, dueAt: nextIso, bucket: TaskBucket.Active);
+                UpdateTask(task, updateDueAt: true, dueAt: nextIso, updateReminderAt: shiftedRem.ShouldUpdate, reminderAt: shiftedRem.NextIso, bucket: TaskBucket.Active);
             else
-                UpdateTask(task, updatePlanAt: true, planAt: nextIso, bucket: TaskBucket.Active);
+                UpdateTask(task, updatePlanAt: true, planAt: nextIso, updateReminderAt: shiftedRem.ShouldUpdate, reminderAt: shiftedRem.NextIso, bucket: TaskBucket.Active);
 
             PushUndoTicket(new UndoTicket
             {
@@ -1036,6 +1156,7 @@ namespace GuoQianDesk.Core.Store
                 TaskId = task.RealTaskId,
                 PrevPlanAt = prevPlan,
                 PrevDueAt = prevDue,
+                PrevReminderAt = prevRem,
                 PrevBucket = prevBucket
             });
             NotifyAll();
@@ -1053,12 +1174,14 @@ namespace GuoQianDesk.Core.Store
             var nextIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(y, m, d, clampedHour, snappedQuarter, 0, tz));
             var prevPlan = task.PlanAt;
             var prevDue = task.DueAt;
+            var prevRem = task.ReminderAt;
             var prevBucket = task.Bucket;
+            var shiftedRem = ComputeShiftedReminderIso(task, nextIso, tz);
 
             if (task.DueAt != null)
-                UpdateTask(task, updateDueAt: true, dueAt: nextIso, bucket: TaskBucket.Active);
+                UpdateTask(task, updateDueAt: true, dueAt: nextIso, updateReminderAt: shiftedRem.ShouldUpdate, reminderAt: shiftedRem.NextIso, bucket: TaskBucket.Active);
             else
-                UpdateTask(task, updatePlanAt: true, planAt: nextIso, bucket: TaskBucket.Active);
+                UpdateTask(task, updatePlanAt: true, planAt: nextIso, updateReminderAt: shiftedRem.ShouldUpdate, reminderAt: shiftedRem.NextIso, bucket: TaskBucket.Active);
 
             PushUndoTicket(new UndoTicket
             {
@@ -1067,6 +1190,7 @@ namespace GuoQianDesk.Core.Store
                 TaskId = task.RealTaskId,
                 PrevPlanAt = prevPlan,
                 PrevDueAt = prevDue,
+                PrevReminderAt = prevRem,
                 PrevBucket = prevBucket
             });
             NotifyAll();
@@ -1087,8 +1211,10 @@ namespace GuoQianDesk.Core.Store
                     if (task.IsSyntheticCompletionRow || task.Recur != null) return;
                     var prevPlan = task.PlanAt;
                     var prevDue = task.DueAt;
+                    var prevRem = task.ReminderAt;
                     var prevBucket = task.Bucket;
-                    UpdateTask(task, updatePlanAt: true, planAt: null, updateDueAt: true, dueAt: null, bucket: TaskBucket.Someday);
+                    var shiftedRem = ComputeShiftedReminderIso(task, null, ActiveTimeZone);
+                    UpdateTask(task, updatePlanAt: true, planAt: null, updateDueAt: true, dueAt: null, updateReminderAt: shiftedRem.ShouldUpdate, reminderAt: shiftedRem.NextIso, bucket: TaskBucket.Someday);
                     PushUndoTicket(new UndoTicket
                     {
                         Message = $"已收入择日再议 · {task.Title}",
@@ -1096,6 +1222,7 @@ namespace GuoQianDesk.Core.Store
                         TaskId = task.RealTaskId,
                         PrevPlanAt = prevPlan,
                         PrevDueAt = prevDue,
+                        PrevReminderAt = prevRem,
                         PrevBucket = prevBucket
                     });
                     NotifyAll();
@@ -1111,7 +1238,7 @@ namespace GuoQianDesk.Core.Store
 
         public void RescheduleTask(TaskItem task, int dayOffsetFromToday)
         {
-            if (task.IsSyntheticCompletionRow) return;
+            if (task.IsSyntheticCompletionRow || task.Recur != null) return;
             var tz = ActiveTimeZone;
             var targetYmd = TimeZoneHelper.ShiftYmd(TodayYmd, dayOffsetFromToday);
             if (TimeZoneHelper.ParseYmd(targetYmd) is not var (y, m, d)) return;
@@ -1124,10 +1251,28 @@ namespace GuoQianDesk.Core.Store
                 mm = wp.Minute;
             }
             var nextIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(y, m, d, hh, mm, 0, tz));
+            var prevPlan = task.PlanAt;
+            var prevDue = task.DueAt;
+            var prevRem = task.ReminderAt;
+            var prevBucket = task.Bucket;
+            var shiftedRem = ComputeShiftedReminderIso(task, nextIso, tz);
+
             if (task.DueAt != null)
-                UpdateTask(task, updateDueAt: true, dueAt: nextIso);
+                UpdateTask(task, updateDueAt: true, dueAt: nextIso, updateReminderAt: shiftedRem.ShouldUpdate, reminderAt: shiftedRem.NextIso, bucket: TaskBucket.Active);
             else
-                UpdateTask(task, updatePlanAt: true, planAt: nextIso);
+                UpdateTask(task, updatePlanAt: true, planAt: nextIso, updateReminderAt: shiftedRem.ShouldUpdate, reminderAt: shiftedRem.NextIso, bucket: TaskBucket.Active);
+
+            PushUndoTicket(new UndoTicket
+            {
+                Message = $"已改期至 {targetYmd} · {task.Title}",
+                ActionType = UndoActionType.Rescheduled,
+                TaskId = task.RealTaskId,
+                PrevPlanAt = prevPlan,
+                PrevDueAt = prevDue,
+                PrevReminderAt = prevRem,
+                PrevBucket = prevBucket
+            });
+            NotifyAll();
         }
 
         public void DeleteTaskWithEraser(TaskItem task)
@@ -1257,6 +1402,8 @@ namespace GuoQianDesk.Core.Store
                             planAt: ticket.PrevPlanAt,
                             updateDueAt: true,
                             dueAt: ticket.PrevDueAt,
+                            updateReminderAt: true,
+                            reminderAt: ticket.PrevReminderAt,
                             bucket: ticket.PrevBucket);
                     }
                     break;
@@ -1293,6 +1440,8 @@ namespace GuoQianDesk.Core.Store
                                 planAt: snap.PrevPlanAt,
                                 updateDueAt: true,
                                 dueAt: snap.PrevDueAt,
+                                updateReminderAt: true,
+                                reminderAt: snap.PrevReminderAt,
                                 updateDurationMin: true,
                                 durationMin: snap.PrevDurationMin,
                                 bucket: snap.PrevBucket);
@@ -1394,7 +1543,8 @@ namespace GuoQianDesk.Core.Store
             if (FocusRemainingSeconds > 1)
             {
                 FocusRemainingSeconds--;
-                NotifyAll();
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FocusRemainingSeconds)));
+                FocusTickChanged?.Invoke();
             }
             else
             {
@@ -1405,6 +1555,7 @@ namespace GuoQianDesk.Core.Store
                     DesktopStage = StageBeforeFocusPill == CardStage.Expanded ? CardStage.Expanded : CardStage.Compact;
                 var completedDay = TimeZoneHelper.TodayKey(ActiveTimeZone);
                 int durMin = Math.Clamp(FocusDurationMinutes, 1, 240);
+                ActiveRepo.AddFocusMinutes(completedDay, durMin);
 
                 if (StorageMode == StorageMode.Online && AuthSession != null)
                 {
@@ -1583,6 +1734,12 @@ namespace GuoQianDesk.Core.Store
             RecentlyClearedSubtaskParentId = null;
             IsOverdueTriageOpen = false;
             IsIncenseCurtainOpen = false;
+            IsAiComposerOpen = false;
+            IsDailyPlanOpen = false;
+            IsDailyReviewOpen = false;
+            IsCountdownCabinetOpen = false;
+            ActiveReminderAlerts.Clear();
+            _lastIcsCacheKey = null;
             ExpandedSubtaskParentIds.Clear();
             IsShowingFoldedCompleted = false;
             ActiveFilter = BasketFilter.All;
@@ -1653,7 +1810,7 @@ namespace GuoQianDesk.Core.Store
                     {
                         var baseline = await ApiClient.FetchBaselineAsync(session);
                         baselineTruncated = baseline.Truncated;
-                        repo.ReplaceRemoteBaseline(baseline.Lists, baseline.Tags, baseline.Tasks, baseline.TodayRecurringCompletions);
+                        repo.ReplaceRemoteBaseline(baseline.Lists, baseline.Tags, baseline.Tasks, baseline.TodayRecurringCompletions, baseline.CalendarSubscriptions);
                         ReapplyUnsentNotesPatchesLocally(repo);
                         break;
                     }
@@ -1665,12 +1822,24 @@ namespace GuoQianDesk.Core.Store
                     }
                 }
 
+                var subsNeedingFetch = repo.FetchCalendarSubscriptions()
+                    .Where(s => !s.Url.StartsWith("local://", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(s.RawIcsCache))
+                    .ToList();
+                foreach (var sub in subsNeedingFetch)
+                {
+                    await FetchSingleSubscriptionIcsAsync(sub, repo);
+                }
+
                 if (state.Revisions.TryGetValue("tasks", out int rev))
                     _lastKnownRemoteTaskRev = rev;
+                if (state.Revisions.TryGetValue("calendar", out int calRev))
+                    _lastKnownRemoteCalendarRev = calRev;
 
+                var syncWp = TimeZoneHelper.GetWallParts(DateTimeOffset.UtcNow, ActiveTimeZone);
+                string timeStamp = $"{syncWp.Hour:D2}:{syncWp.Minute:D2}:{syncWp.Second:D2}";
                 LastSyncText = baselineTruncated
-                    ? $"已同步 {DateTime.Now:HH:mm:ss}（待办超 500 条截断）"
-                    : $"已同步 {DateTime.Now:HH:mm:ss}";
+                    ? $"已同步 {timeStamp}（待办超 500 条截断）"
+                    : $"已同步 {timeStamp}";
 
                 var permErrors = repo.LoadPermanentErrorOutbox();
                 SyncErrorBanner = permErrors.Count > 0
@@ -1715,7 +1884,10 @@ namespace GuoQianDesk.Core.Store
             {
                 var state = await ApiClient.FetchWorkspaceStateAsync(session);
                 state.Revisions.TryGetValue("tasks", out int remoteRev);
-                if (remoteRev != _lastKnownRemoteTaskRev || state.Today != TodayYmd)
+                state.Revisions.TryGetValue("calendar", out int remoteCalRev);
+                if (remoteRev != _lastKnownRemoteTaskRev ||
+                    remoteCalRev != _lastKnownRemoteCalendarRev ||
+                    state.Today != TodayYmd)
                 {
                     await TriggerSyncNowAsync();
                 }
@@ -2061,6 +2233,7 @@ namespace GuoQianDesk.Core.Store
                 TaskId = task.RealTaskId,
                 PrevPlanAt = task.PlanAt,
                 PrevDueAt = task.DueAt,
+                PrevReminderAt = task.ReminderAt,
                 PrevBucket = task.Bucket,
                 PrevPriority = task.Priority,
                 PrevListId = task.ListId,
@@ -2113,7 +2286,7 @@ namespace GuoQianDesk.Core.Store
                     break;
                 case EisenhowerQuadrant.UrgentNotImportant:
                     nextPriority = 0;
-                    if (task.FruitKind == FruitKind.Tanghulu)
+                    if (task.Recur == null && task.FruitKind == FruitKind.Tanghulu)
                         nextListId = Lists.FirstOrDefault(l => l.Kind == ListKind.Bread)?.Id ?? nextListId;
                     if (task.Recur == null && MakeIso(TodayYmd) is string iso3)
                     {
@@ -2122,7 +2295,7 @@ namespace GuoQianDesk.Core.Store
                     break;
                 default:
                     nextPriority = 0;
-                    if (task.FruitKind == FruitKind.Tanghulu)
+                    if (task.Recur == null && task.FruitKind == FruitKind.Tanghulu)
                         nextListId = Lists.FirstOrDefault(l => l.Kind == ListKind.Bread)?.Id ?? nextListId;
                     if (task.Recur == null)
                     {
@@ -2137,6 +2310,11 @@ namespace GuoQianDesk.Core.Store
                     break;
             }
 
+            string? nextEff = nextPlan ?? nextDue;
+            var shiftedRem = nextEff != task.EffectiveIso
+                ? ComputeShiftedReminderIso(task, nextEff, tz)
+                : (ShouldUpdate: false, NextIso: null);
+
             UpdateTask(
                 task,
                 updateListId: true,
@@ -2146,6 +2324,8 @@ namespace GuoQianDesk.Core.Store
                 planAt: nextPlan,
                 updateDueAt: true,
                 dueAt: nextDue,
+                updateReminderAt: shiftedRem.ShouldUpdate,
+                reminderAt: shiftedRem.NextIso,
                 bucket: TaskBucket.Active);
 
             PushUndoTicket(new UndoTicket
@@ -2169,6 +2349,7 @@ namespace GuoQianDesk.Core.Store
                 TaskId = task.RealTaskId,
                 PrevPlanAt = task.PlanAt,
                 PrevDueAt = task.DueAt,
+                PrevReminderAt = task.ReminderAt,
                 PrevBucket = task.Bucket,
                 PrevPriority = task.Priority,
                 PrevListId = task.ListId,
@@ -2191,11 +2372,24 @@ namespace GuoQianDesk.Core.Store
             {
                 SelectedDayIcsEvents = new List<SubscribedCalendarEvent>();
                 MonthIcsEventsByDay = new Dictionary<string, List<SubscribedCalendarEvent>>();
+                _lastIcsCacheKey = null;
                 return;
             }
 
             string firstGrid = MonthGridDays.FirstOrDefault() ?? TimeZoneHelper.ShiftYmd(SelectedDayYmd, -15);
             string lastGrid = MonthGridDays.LastOrDefault() ?? TimeZoneHelper.ShiftYmd(SelectedDayYmd, 30);
+            string subStamp = string.Join(";", CalendarSubscriptions.Select(s =>
+                $"{s.Id}:{s.Color}:{s.Name}:{s.LastFetchedAt ?? ""}:{s.RawIcsCache?.Length ?? 0}:{s.RawIcsCache?.GetHashCode() ?? 0}"));
+            string nextCacheKey = $"{tz.Id}|{firstGrid}|{lastGrid}|{subStamp}";
+
+            if (nextCacheKey == _lastIcsCacheKey)
+            {
+                SelectedDayIcsEvents = MonthIcsEventsByDay.TryGetValue(SelectedDayYmd, out var cachedDayList)
+                    ? cachedDayList.OrderByDescending(e => e.AllDay).ThenBy(e => e.StartIso, StringComparer.Ordinal).ToList()
+                    : new List<SubscribedCalendarEvent>();
+                return;
+            }
+
             if (TimeZoneHelper.ParseYmd(firstGrid) is not var (fy, fm, fd) ||
                 TimeZoneHelper.ParseYmd(lastGrid) is not var (ly, lm, ld))
                 return;
@@ -2252,6 +2446,7 @@ namespace GuoQianDesk.Core.Store
                 }
             }
 
+            _lastIcsCacheKey = nextCacheKey;
             MonthIcsEventsByDay = byDay;
             SelectedDayIcsEvents = byDay.TryGetValue(SelectedDayYmd, out var dayList)
                 ? dayList.OrderByDescending(e => e.AllDay).ThenBy(e => e.StartIso, StringComparer.Ordinal).ToList()
@@ -2284,7 +2479,17 @@ namespace GuoQianDesk.Core.Store
             }
 
             string cleanName = string.IsNullOrWhiteSpace(name) ? (uri.Host ?? "订阅日历") : name.Trim();
-            var sub = ActiveRepo.UpsertCalendarSubscription(null, null, normUrl, cleanName, color);
+            int? remoteId = null;
+            if (StorageMode == StorageMode.Online && AuthSession is AuthSession session)
+            {
+                try
+                {
+                    var createdRemote = await ApiClient.CreateCalendarSubscriptionAsync(session, normUrl, cleanName, color);
+                    remoteId = createdRemote.Id;
+                }
+                catch { }
+            }
+            var sub = ActiveRepo.UpsertCalendarSubscription(null, remoteId, normUrl, cleanName, color);
             string? err = await FetchSingleSubscriptionIcsAsync(sub);
             ReloadAllFromActiveRepo();
             return err;
@@ -2300,8 +2505,9 @@ namespace GuoQianDesk.Core.Store
             ReloadAllFromActiveRepo();
         }
 
-        private async Task<string?> FetchSingleSubscriptionIcsAsync(CalendarSubscription sub)
+        private async Task<string?> FetchSingleSubscriptionIcsAsync(CalendarSubscription sub, LocalTaskRepository? targetRepo = null)
         {
+            var repo = targetRepo ?? ActiveRepo;
             try
             {
                 using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(12) };
@@ -2309,12 +2515,12 @@ namespace GuoQianDesk.Core.Store
                 if (!resp.IsSuccessStatusCode)
                 {
                     string err = $"拉取失败（HTTP {(int)resp.StatusCode}）";
-                    ActiveRepo.UpsertCalendarSubscription(sub.Id, sub.RemoteId, sub.Url, sub.Name, sub.Color, lastError: err);
+                    repo.UpsertCalendarSubscription(sub.Id, sub.RemoteId, sub.Url, sub.Name, sub.Color, lastError: err);
                     return err;
                 }
                 string text = await resp.Content.ReadAsStringAsync();
                 if (text.Length > 5 * 1024 * 1024) text = text.Substring(0, 5 * 1024 * 1024);
-                ActiveRepo.UpsertCalendarSubscription(
+                repo.UpsertCalendarSubscription(
                     sub.Id,
                     sub.RemoteId,
                     sub.Url,
@@ -2328,14 +2534,22 @@ namespace GuoQianDesk.Core.Store
             catch (Exception ex)
             {
                 string err = $"拉取异常：{ex.Message}";
-                ActiveRepo.UpsertCalendarSubscription(sub.Id, sub.RemoteId, sub.Url, sub.Name, sub.Color, lastError: err);
+                repo.UpsertCalendarSubscription(sub.Id, sub.RemoteId, sub.Url, sub.Name, sub.Color, lastError: err);
                 return err;
             }
         }
 
         public void RemoveCalendarSubscription(int id)
         {
+            var existing = ActiveRepo.FetchCalendarSubscriptions().FirstOrDefault(s => s.Id == id);
             ActiveRepo.DeleteCalendarSubscription(id);
+            if (StorageMode == StorageMode.Online && AuthSession is AuthSession session && existing?.RemoteId is int rid)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try { await ApiClient.DeleteCalendarSubscriptionAsync(session, rid); } catch { }
+                });
+            }
             ReloadAllFromActiveRepo();
         }
 
@@ -2368,6 +2582,7 @@ namespace GuoQianDesk.Core.Store
                     TaskId = task.RealTaskId,
                     PrevPlanAt = task.PlanAt,
                     PrevDueAt = task.DueAt,
+                    PrevReminderAt = task.ReminderAt,
                     PrevBucket = task.Bucket,
                     PrevPriority = task.Priority,
                     PrevListId = task.ListId,
@@ -2375,10 +2590,11 @@ namespace GuoQianDesk.Core.Store
                 });
 
                 string nextIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(y, m, d, sh, sm, 0, tz));
+                var shiftedRem = ComputeShiftedReminderIso(task, nextIso, tz);
                 if (task.DueAt != null)
-                    UpdateTask(task, updateDueAt: true, dueAt: nextIso, updateDurationMin: true, durationMin: dur, bucket: TaskBucket.Active);
+                    UpdateTask(task, updateDueAt: true, dueAt: nextIso, updateReminderAt: shiftedRem.ShouldUpdate, reminderAt: shiftedRem.NextIso, updateDurationMin: true, durationMin: dur, bucket: TaskBucket.Active);
                 else
-                    UpdateTask(task, updatePlanAt: true, planAt: nextIso, updateDurationMin: true, durationMin: dur, bucket: TaskBucket.Active);
+                    UpdateTask(task, updatePlanAt: true, planAt: nextIso, updateReminderAt: shiftedRem.ShouldUpdate, reminderAt: shiftedRem.NextIso, updateDurationMin: true, durationMin: dur, bucket: TaskBucket.Active);
             }
 
             if (snapshots.Count > 0)
@@ -2414,6 +2630,7 @@ namespace GuoQianDesk.Core.Store
                         TaskId = task.RealTaskId,
                         PrevPlanAt = task.PlanAt,
                         PrevDueAt = task.DueAt,
+                        PrevReminderAt = task.ReminderAt,
                         PrevBucket = task.Bucket,
                         PrevPriority = task.Priority,
                         PrevListId = task.ListId,
@@ -2428,10 +2645,11 @@ namespace GuoQianDesk.Core.Store
                         mm = wp.Minute;
                     }
                     string nextIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, hh, mm, 0, tz));
+                    var shiftedRem = ComputeShiftedReminderIso(task, nextIso, tz);
                     if (task.DueAt != null)
-                        UpdateTask(task, updateDueAt: true, dueAt: nextIso, bucket: TaskBucket.Active);
+                        UpdateTask(task, updateDueAt: true, dueAt: nextIso, updateReminderAt: shiftedRem.ShouldUpdate, reminderAt: shiftedRem.NextIso, bucket: TaskBucket.Active);
                     else
-                        UpdateTask(task, updatePlanAt: true, planAt: nextIso, bucket: TaskBucket.Active);
+                        UpdateTask(task, updatePlanAt: true, planAt: nextIso, updateReminderAt: shiftedRem.ShouldUpdate, reminderAt: shiftedRem.NextIso, bucket: TaskBucket.Active);
                 }
 
                 if (snapshots.Count > 0)
@@ -2446,7 +2664,11 @@ namespace GuoQianDesk.Core.Store
             }
 
             int doneCount = SelectedDayTasks.Count(t => t.Status == TaskStatus.Done);
-            int focusMin = IsFocusLocked ? Math.Max(0, FocusDurationMinutes - FocusRemainingSeconds / 60) : 0;
+            int savedFocus = ActiveRepo.FetchDailyReview(dayYmd)?.FocusMinutes ?? 0;
+            int activeElapsed = (dayYmd == TodayYmd && IsFocusLocked)
+                ? Math.Max(0, FocusDurationMinutes - FocusRemainingSeconds / 60)
+                : 0;
+            int focusMin = Math.Max(savedFocus, savedFocus + (savedFocus == 0 ? activeElapsed : 0));
             ActiveRepo.SaveDailyReview(dayYmd, (reflectionText ?? "").Trim(), doneCount, focusMin, snapshots.Count);
             ReloadAllFromActiveRepo();
             return snapshots.Count;

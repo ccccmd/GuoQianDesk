@@ -3,12 +3,31 @@ import Combine
 import GuoQianDeskCore
 import SwiftUI
 
+public enum SurfaceSheetRequest: String, Sendable {
+    case settings
+    case sealCabinet
+    case dayPoster
+}
+
 /// 窗口交互抬升与模态文件选择器协调通知（确保壁纸层贴纸在输入中文或弹出二级面板时不丢焦点、菜单栏弹窗在选目录时不意外收起）。
 public extension Notification.Name {
     static let gqBeginInteractiveElevation = Notification.Name("com.ccccmd.guoqiandesk.beginElevation")
     static let gqEndInteractiveElevation = Notification.Name("com.ccccmd.guoqiandesk.endElevation")
     static let gqBeginModalFilePanel = Notification.Name("com.ccccmd.guoqiandesk.beginModalFilePanel")
     static let gqEndModalFilePanel = Notification.Name("com.ccccmd.guoqiandesk.endModalFilePanel")
+    static let gqPresentSurfaceSheet = Notification.Name("com.ccccmd.guoqiandesk.presentSurfaceSheet")
+}
+
+/// 追踪桌面贴纸或菜单栏表面当前是否处于屏幕可见态与 Sheet 宿主权限，以暂停后台隐藏态的 24fps 氛围渲染并根绝双窗口同时抢占 `.sheet`。
+@MainActor
+public final class SurfaceVisibilityBox: ObservableObject {
+    @Published public var isSurfaceVisible: Bool
+    @Published public var ownsGlobalSheets: Bool
+
+    public init(isSurfaceVisible: Bool, ownsGlobalSheets: Bool) {
+        self.isSurfaceVisible = isSurfaceVisible
+        self.ownsGlobalSheets = ownsGlobalSheets
+    }
 }
 
 /// 无边框透明圆角桌面贴纸 `NSPanel`：
@@ -24,11 +43,17 @@ public final class FloatingStickerPanel: NSPanel {
     }
 
     private let store: WorkspaceCoordinator
+    private let visibilityBox: SurfaceVisibilityBox
     private var cancellables = Set<AnyCancellable>()
     private var dockedSide: DockSide = .right
     private var isAnimatingFrame: Bool = false
     private var interactiveElevationDepth: Int = 0
     private var isTextEditingElevated: Bool = false
+    /// 当顶部菜单栏 `NSPopover` 打开时，若桌面贴纸原本可见则自动临时礼让隐去，待菜单栏弹窗收起后平滑归位，彻底杜绝屏幕上同时出现两个一模一样的果签界面！
+    public private(set) var isYieldedToMenuBarPopover: Bool = false
+    private var windowDragStartScreenPt: NSPoint?
+    private var windowDragStartOrigin: NSPoint?
+    private var isActivelyDraggingWindow: Bool = false
     private nonisolated(unsafe) var didMoveObserver: NSObjectProtocol?
     private nonisolated(unsafe) var beginElevObserver: NSObjectProtocol?
     private nonisolated(unsafe) var endElevObserver: NSObjectProtocol?
@@ -48,16 +73,44 @@ public final class FloatingStickerPanel: NSPanel {
 
     public init(store: WorkspaceCoordinator) {
         self.store = store
-        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let initiallyVisible = (store.pinMode != .menuBarOnly)
+        self.visibilityBox = SurfaceVisibilityBox(isSurfaceVisible: initiallyVisible, ownsGlobalSheets: initiallyVisible)
+        self.dockedSide = (store.dockedEdgeRaw == "left") ? .left : .right
+
+        let defaultScreenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let rawSize = Self.size(for: store.desktopStage)
         let initialSize = NSSize(
             width: rawSize.width,
-            height: min(rawSize.height, max(38, screenFrame.height - 20))
+            height: min(rawSize.height, max(38, defaultScreenFrame.height - 20))
         )
-        let initialOrigin = NSPoint(
-            x: screenFrame.maxX - initialSize.width - 22,
-            y: screenFrame.maxY - initialSize.height - 24
-        )
+        let initialOrigin: NSPoint
+        if let saved = store.savedWindowOrigin {
+            let candidate = NSPoint(x: saved.x, y: saved.y)
+            let targetScreen = NSScreen.screens.first(where: {
+                $0.visibleFrame.intersects(NSRect(origin: candidate, size: initialSize))
+            })?.visibleFrame ?? defaultScreenFrame
+            if store.desktopStage == .edgeRibbon {
+                let x = (store.dockedEdgeRaw == "left")
+                    ? (targetScreen.minX + 4)
+                    : (targetScreen.maxX - initialSize.width - 4)
+                let y = min(targetScreen.maxY - initialSize.height - 16, max(targetScreen.minY + 24, candidate.y))
+                initialOrigin = NSPoint(x: x, y: y)
+            } else {
+                let clampedX = min(targetScreen.maxX - initialSize.width - 8, max(targetScreen.minX + 8, candidate.x))
+                let clampedY = min(targetScreen.maxY - initialSize.height - 8, max(targetScreen.minY + 8, candidate.y))
+                initialOrigin = NSPoint(x: clampedX, y: clampedY)
+            }
+        } else if store.desktopStage == .edgeRibbon {
+            let x = (store.dockedEdgeRaw == "left")
+                ? (defaultScreenFrame.minX + 4)
+                : (defaultScreenFrame.maxX - initialSize.width - 4)
+            initialOrigin = NSPoint(x: x, y: defaultScreenFrame.midY - initialSize.height / 2)
+        } else {
+            initialOrigin = NSPoint(
+                x: defaultScreenFrame.maxX - initialSize.width - 22,
+                y: defaultScreenFrame.maxY - initialSize.height - 24
+            )
+        }
 
         super.init(
             contentRect: NSRect(origin: initialOrigin, size: initialSize),
@@ -69,7 +122,8 @@ public final class FloatingStickerPanel: NSPanel {
         self.isOpaque = false
         self.backgroundColor = .clear
         self.hasShadow = true
-        self.isMovableByWindowBackground = true
+        // 禁用全窗口背景劫持拖拽，改为仅在顶栏/竹签带/浮囊/贴边条响应拖拽，彻底保护拉链、橡皮擦、清酸扑克与任务拖拽手势！
+        self.isMovableByWindowBackground = false
         self.hidesOnDeactivate = false
         self.isReleasedWhenClosed = false
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
@@ -77,6 +131,7 @@ public final class FloatingStickerPanel: NSPanel {
         let rootView = StickerRootView(
             store: store,
             isMenuBarPopover: false,
+            visibilityBox: visibilityBox,
             onRequestStageResize: { [weak self] nextStage in
                 self?.morphWindowFrame(to: nextStage)
             },
@@ -146,6 +201,80 @@ public final class FloatingStickerPanel: NSPanel {
     public override var canBecomeKey: Bool { true }
     public override var canBecomeMain: Bool { false }
 
+    /// 精细化窗口拖拽分流：仅在卡片顶部 82pt（台历头 + 竹签进度区）、外侧 8pt 纸缘、`focusPill` 胶囊或 `edgeRibbon` 贴边条内且拖拽位移 ≥ 4pt 时移动窗口，
+    /// 卡片中下部的拉链、橡皮擦、清酸扑克、四象限拖卡与十二时辰拉伸手势 100% 归还给 SwiftUI！
+    public override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            isActivelyDraggingWindow = false
+            if canBeginWindowDrag(at: event.locationInWindow) {
+                windowDragStartScreenPt = NSEvent.mouseLocation
+                windowDragStartOrigin = self.frame.origin
+            } else {
+                windowDragStartScreenPt = nil
+                windowDragStartOrigin = nil
+            }
+            super.sendEvent(event)
+
+        case .leftMouseDragged:
+            if let startPt = windowDragStartScreenPt, let startOrigin = windowDragStartOrigin {
+                let curScreen = NSEvent.mouseLocation
+                let dx = curScreen.x - startPt.x
+                let dy = curScreen.y - startPt.y
+                if isActivelyDraggingWindow || hypot(dx, dy) >= 4.0 {
+                    isActivelyDraggingWindow = true
+                    var nextOrigin = NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy)
+                    if store.desktopStage == .edgeRibbon, let screen = self.screen ?? NSScreen.main {
+                        let vis = screen.visibleFrame
+                        if curScreen.x < vis.midX {
+                            dockedSide = .left
+                            store.dockedEdgeRaw = "left"
+                            nextOrigin.x = vis.minX + 4
+                        } else {
+                            dockedSide = .right
+                            store.dockedEdgeRaw = "right"
+                            nextOrigin.x = vis.maxX - self.frame.width - 4
+                        }
+                        nextOrigin.y = min(vis.maxY - self.frame.height - 16, max(vis.minY + 24, nextOrigin.y))
+                    }
+                    self.setFrameOrigin(nextOrigin)
+                    return
+                }
+            }
+            super.sendEvent(event)
+
+        case .leftMouseUp:
+            let wasDragging = isActivelyDraggingWindow
+            windowDragStartScreenPt = nil
+            windowDragStartOrigin = nil
+            isActivelyDraggingWindow = false
+            if wasDragging {
+                checkMagneticEdgeSnapAfterDrag()
+                store.saveWindowOrigin(x: self.frame.origin.x, y: self.frame.origin.y)
+            }
+            super.sendEvent(event)
+
+        default:
+            super.sendEvent(event)
+        }
+    }
+
+    private func canBeginWindowDrag(at locInWindow: NSPoint) -> Bool {
+        guard self.sheets.isEmpty else { return false }
+        if store.isCommandPaletteOpen || store.isOverdueTriageOpen || store.isIncenseCurtainOpen {
+            // 焚香专注幕或弹层开启时，仅允许拖动顶部 44pt 边缘
+            return locInWindow.y >= self.frame.height - 44
+        }
+        switch store.desktopStage {
+        case .focusPill, .edgeRibbon:
+            return true
+        case .compact, .expanded:
+            let inTopHeaderOrSkewer = locInWindow.y >= self.frame.height - 82
+            let inOuterMargin = locInWindow.x <= 8 || locInWindow.x >= self.frame.width - 8
+            return inTopHeaderOrSkewer || inOuterMargin
+        }
+    }
+
     /// 当贴纸内任意 `TextField` / `SecureField` / `TextEditor` 进入输入焦点时，自动激活应用并临时抬升窗口层级，保障中文输入法候选框与快捷键正常
     public override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         let ok = super.makeFirstResponder(responder)
@@ -200,24 +329,64 @@ public final class FloatingStickerPanel: NSPanel {
         switch mode {
         case .desktopWallpaper:
             refreshEffectiveWindowLevel(activateIfNeeded: false)
-            if !isVisible { orderFrontRegardless() }
+            if !isYieldedToMenuBarPopover {
+                if !isVisible { orderFrontRegardless() }
+                visibilityBox.isSurfaceVisible = true
+                visibilityBox.ownsGlobalSheets = true
+            }
         case .floatingTop:
             self.level = .floating
-            if !isVisible { orderFrontRegardless() }
+            if !isYieldedToMenuBarPopover {
+                if !isVisible { orderFrontRegardless() }
+                visibilityBox.isSurfaceVisible = true
+                visibilityBox.ownsGlobalSheets = true
+            }
         case .menuBarOnly:
+            visibilityBox.isSurfaceVisible = false
+            visibilityBox.ownsGlobalSheets = false
             self.orderOut(nil)
         }
     }
 
-    public func toggleVisibility() {
+    /// 顶部菜单栏 `NSPopover` 打开前调用：桌面贴纸临时隐身礼让并让出 Sheet 宿主权，防止同屏双胞胎窗口与双 `.sheet` 冲突
+    public func yieldToMenuBarPopover() {
+        isYieldedToMenuBarPopover = true
+        visibilityBox.isSurfaceVisible = false
+        visibilityBox.ownsGlobalSheets = false
         if isVisible {
-            orderOut(nil)
-        } else {
-            if store.pinMode == .menuBarOnly {
-                store.pinMode = .floatingTop
+            if !self.sheets.isEmpty {
+                for sh in self.sheets {
+                    self.endSheet(sh)
+                }
             }
-            NSApp.activate(ignoringOtherApps: true)
-            makeKeyAndOrderFront(nil)
+            orderOut(nil)
+        }
+    }
+
+    /// 顶部菜单栏 `NSPopover` 关闭后调用：若用户未将贴纸设为隐藏（`menuBarOnly`），自动在原桌面位置恢复显示
+    public func restoreAfterMenuBarPopover() {
+        guard isYieldedToMenuBarPopover else { return }
+        isYieldedToMenuBarPopover = false
+        if store.pinMode != .menuBarOnly {
+            applyPinMode(store.pinMode)
+        }
+    }
+
+    public func revealAndActivate() {
+        isYieldedToMenuBarPopover = false
+        if store.pinMode == .menuBarOnly {
+            store.showDesktopSticker()
+        }
+        applyPinMode(store.pinMode)
+        NSApp.activate(ignoringOtherApps: true)
+        makeKeyAndOrderFront(nil)
+    }
+
+    public func toggleVisibility() {
+        if isVisible && store.pinMode != .menuBarOnly {
+            store.hideDesktopSticker()
+        } else {
+            revealAndActivate()
         }
     }
 
@@ -242,9 +411,11 @@ public final class FloatingStickerPanel: NSPanel {
             let midX = oldFrame.midX
             if midX < visible.midX {
                 dockedSide = .left
+                store.dockedEdgeRaw = "left"
                 newX = visible.minX + 4
             } else {
                 dockedSide = .right
+                store.dockedEdgeRaw = "right"
                 newX = visible.maxX - targetSize.width - 4
             }
             newY = min(visible.maxY - targetSize.height - 20, max(visible.minY + 40, oldFrame.maxY - targetSize.height))
@@ -269,7 +440,9 @@ public final class FloatingStickerPanel: NSPanel {
             self.animator().setFrame(targetFrame, display: true)
         } completionHandler: { [weak self] in
             Task { @MainActor [weak self] in
-                self?.isAnimatingFrame = false
+                guard let self = self else { return }
+                self.isAnimatingFrame = false
+                self.store.saveWindowOrigin(x: self.frame.origin.x, y: self.frame.origin.y)
             }
         }
     }
@@ -278,20 +451,26 @@ public final class FloatingStickerPanel: NSPanel {
         guard let screen = self.screen ?? NSScreen.main else { return }
         let visible = screen.visibleFrame
         dockedSide = (frame.midX < visible.midX) ? .left : .right
+        store.dockedEdgeRaw = (dockedSide == .left) ? "left" : "right"
     }
 
     private func checkMagneticEdgeSnapAfterDrag() {
-        guard !isAnimatingFrame, store.desktopStage != .edgeRibbon,
+        guard !isAnimatingFrame,
               let screen = self.screen ?? NSScreen.main else { return }
-        let visible = screen.visibleFrame
-        let snapThreshold: CGFloat = 28
-        if frame.minX - visible.minX <= snapThreshold {
-            dockedSide = .left
-        } else if visible.maxX - frame.maxX <= snapThreshold {
-            dockedSide = .right
-        } else {
-            dockedSide = .none
+        if store.desktopStage != .edgeRibbon {
+            let visible = screen.visibleFrame
+            let snapThreshold: CGFloat = 28
+            if frame.minX - visible.minX <= snapThreshold {
+                dockedSide = .left
+                store.dockedEdgeRaw = "left"
+            } else if visible.maxX - frame.maxX <= snapThreshold {
+                dockedSide = .right
+                store.dockedEdgeRaw = "right"
+            } else {
+                dockedSide = .none
+            }
         }
+        store.saveWindowOrigin(x: frame.origin.x, y: frame.origin.y)
     }
 }
 
@@ -299,9 +478,14 @@ public final class FloatingStickerPanel: NSPanel {
 @MainActor
 public final class SpotlightQuickCapturePanel: NSPanel {
     private let store: WorkspaceCoordinator
+    private let onRequestRevealMainSurface: ((WorkspaceCoordinator.CardStage?, SurfaceSheetRequest?) -> Void)?
 
-    public init(store: WorkspaceCoordinator) {
+    public init(
+        store: WorkspaceCoordinator,
+        onRequestRevealMainSurface: ((WorkspaceCoordinator.CardStage?, SurfaceSheetRequest?) -> Void)? = nil
+    ) {
         self.store = store
+        self.onRequestRevealMainSurface = onRequestRevealMainSurface
         let size = NSSize(width: 452, height: 288)
         let screen = Self.activeCursorScreenVisibleFrame()
         let origin = NSPoint(
@@ -367,16 +551,21 @@ public final class SpotlightQuickCapturePanel: NSPanel {
             palette: palette,
             onOpenSealCabinet: { [weak self] in
                 self?.orderOut(nil)
+                self?.onRequestRevealMainSurface?(nil, .sealCabinet)
             },
             onOpenDayPoster: { [weak self] in
                 self?.orderOut(nil)
+                self?.onRequestRevealMainSurface?(nil, .dayPoster)
             },
             onSelectTask: { [weak self] tapped in
                 guard let self = self else { return }
-                if let ymd = TimeZoneHelper.ymd(of: tapped.effectiveISO, in: self.store.activeTimeZone) {
-                    self.store.selectDay(ymd)
-                }
                 self.orderOut(nil)
+                self.onRequestRevealMainSurface?(nil, nil)
+                self.store.focusAndHighlightTask(tapped)
+            },
+            onBeforePresentStoreModal: { [weak self] preferredStage in
+                self?.orderOut(nil)
+                self?.onRequestRevealMainSurface?(preferredStage, nil)
             },
             onClose: { [weak self] in
                 self?.orderOut(nil)

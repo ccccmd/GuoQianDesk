@@ -1,11 +1,14 @@
 import AppKit
 import Combine
+import Darwin
 import GuoQianDeskCore
 import SwiftUI
 
 @main
 @MainActor
 public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
+    private static let wakeupNotificationName = Notification.Name("com.ccccmd.guoqiandesk.wakeupInstance")
+
     private var store: WorkspaceCoordinator!
     private var stickerPanel: FloatingStickerPanel!
     private var quickCapturePanel: SpotlightQuickCapturePanel!
@@ -13,6 +16,8 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
     private var hotkeyManager: GlobalHotkeyManager!
     private var reminderController: ReminderNotificationController!
     private var cancellables = Set<AnyCancellable>()
+    private var instanceLockFD: Int32 = -1
+    private nonisolated(unsafe) var distributedWakeObserver: NSObjectProtocol?
 
     public static func main() {
         let app = NSApplication.shared
@@ -27,7 +32,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
         // 挂载标准隐藏式主菜单，确保 `.accessory` 模式下全局输入框 `⌘C / ⌘V / ⌘X / ⌘A / ⌘Z` 沿 Responder Chain 正常派发
         installStandardMainMenu()
 
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.2.0"
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.2.1"
         let args = CommandLine.arguments
 
         // 支持构建验收自动化快照模式：`--render-preview <compact.png> <expanded.png> [dark.png]`
@@ -38,9 +43,20 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        // 单实例文件排他锁：防止同时启动 `dist/GuoQianDesk.app` 与 `/Applications/GuoQianDesk.app` 产生双菜单栏图标与双贴纸窗口
+        if !acquireSingleInstanceLockOrSignalExisting() {
+            NSApp.terminate(nil)
+            return
+        }
+
         store = WorkspaceCoordinator(appVersion: version)
         stickerPanel = FloatingStickerPanel(store: store)
-        quickCapturePanel = SpotlightQuickCapturePanel(store: store)
+        quickCapturePanel = SpotlightQuickCapturePanel(
+            store: store,
+            onRequestRevealMainSurface: { [weak self] targetStage, sheetKind in
+                self?.revealMainSurfaceFromQuickCommand(preferredStage: targetStage, sheetKind: sheetKind)
+            }
+        )
         menuBarController = MenuBarController(
             store: store,
             stickerPanel: stickerPanel,
@@ -50,7 +66,11 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
         hotkeyManager = GlobalHotkeyManager(
             initiallyEnabled: store.globalHotkeysEnabled,
             onToggleSticker: { [weak self] in
-                self?.stickerPanel.toggleVisibility()
+                guard let self = self else { return }
+                if self.menuBarController.isPopoverShown {
+                    self.menuBarController.closePopover()
+                }
+                self.stickerPanel.toggleVisibility()
             },
             onQuickCapture: { [weak self] in
                 self?.quickCapturePanel.togglePopup()
@@ -65,18 +85,129 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
+        distributedWakeObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Self.wakeupNotificationName,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleExternalWakeupRequest()
+            }
+        }
+
         if store.pinMode != .menuBarOnly {
             stickerPanel.orderFrontRegardless()
+        }
+    }
+
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        handleExternalWakeupRequest()
+        return true
+    }
+
+    public func applicationWillTerminate(_ notification: Notification) {
+        if let obs = distributedWakeObserver {
+            DistributedNotificationCenter.default().removeObserver(obs)
+            distributedWakeObserver = nil
+        }
+        if instanceLockFD >= 0 {
+            var unlock = Darwin.flock(
+                l_start: 0,
+                l_len: 0,
+                l_pid: Darwin.getpid(),
+                l_type: Int16(F_UNLCK),
+                l_whence: Int16(SEEK_SET)
+            )
+            _ = Darwin.fcntl(instanceLockFD, F_SETLK, &unlock)
+            Darwin.close(instanceLockFD)
+            instanceLockFD = -1
+        }
+    }
+
+    private func acquireSingleInstanceLockOrSignalExisting() -> Bool {
+        let supportDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let lockDir = supportDir.appendingPathComponent("GuoQianDesk", isDirectory: true)
+        try? FileManager.default.createDirectory(at: lockDir, withIntermediateDirectories: true)
+        let lockPath = lockDir.appendingPathComponent("instance.lock").path
+
+        let fd = Darwin.open(lockPath, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH)
+        guard fd >= 0 else { return true }
+        var wrLock = Darwin.flock(
+            l_start: 0,
+            l_len: 0,
+            l_pid: Darwin.getpid(),
+            l_type: Int16(F_WRLCK),
+            l_whence: Int16(SEEK_SET)
+        )
+        if Darwin.fcntl(fd, F_SETLK, &wrLock) == -1 {
+            Darwin.close(fd)
+            DistributedNotificationCenter.default().postNotificationName(
+                Self.wakeupNotificationName,
+                object: nil,
+                userInfo: nil,
+                deliverImmediately: true
+            )
+            return false
+        }
+        let pidText = "\(ProcessInfo.processInfo.processIdentifier)\n"
+        _ = Darwin.ftruncate(fd, 0)
+        pidText.withCString { ptr in
+            _ = Darwin.write(fd, ptr, strlen(ptr))
+        }
+        instanceLockFD = fd
+        return true
+    }
+
+    private func handleExternalWakeupRequest() {
+        guard store != nil, stickerPanel != nil else { return }
+        if menuBarController?.isPopoverShown == true {
+            menuBarController.closePopover()
+        }
+        store.showDesktopSticker()
+        stickerPanel.revealAndActivate()
+    }
+
+    private func revealMainSurfaceFromQuickCommand(
+        preferredStage: WorkspaceCoordinator.CardStage?,
+        sheetKind: SurfaceSheetRequest?
+    ) {
+        guard store != nil, stickerPanel != nil else { return }
+        if menuBarController?.isPopoverShown == true {
+            if let st = preferredStage, st == .expanded {
+                store.popoverStage = .expanded
+            }
+        } else {
+            store.showDesktopSticker()
+            if let st = preferredStage {
+                store.desktopStage = st
+            } else if store.desktopStage == .edgeRibbon || store.desktopStage == .focusPill {
+                store.desktopStage = .compact
+            }
+            stickerPanel.revealAndActivate()
+        }
+        if let kind = sheetKind {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                NotificationCenter.default.post(name: .gqPresentSurfaceSheet, object: kind.rawValue)
+            }
         }
     }
 
     private func installStandardMainMenu() {
         let mainMenu = NSMenu()
 
-        // 1. 应用菜单（⌘Q 退出）
+        // 1. 应用菜单（⌘H 隐藏桌面贴纸 / ⌘Q 退出）
         let appMenuItem = NSMenuItem()
         mainMenu.addItem(appMenuItem)
         let appMenu = NSMenu(title: "果签桌面端")
+        let hideItem = NSMenuItem(
+            title: "隐藏桌面贴纸",
+            action: #selector(handleHideDesktopShortcut),
+            keyEquivalent: "h"
+        )
+        hideItem.target = self
+        appMenu.addItem(hideItem)
+        appMenu.addItem(.separator())
         appMenu.addItem(
             withTitle: "退出果签桌面端",
             action: #selector(NSApplication.terminate(_:)),
@@ -99,7 +230,57 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenuItem.submenu = editMenu
 
+        // 3. 窗口菜单（⌘W 关闭当前弹层或收起桌面贴纸至顶部菜单栏）
+        let winMenuItem = NSMenuItem()
+        mainMenu.addItem(winMenuItem)
+        let winMenu = NSMenu(title: "窗口")
+        let closeOrHideItem = NSMenuItem(
+            title: "关闭弹窗或收起至菜单栏",
+            action: #selector(handleCloseOrHideWindowShortcut),
+            keyEquivalent: "w"
+        )
+        closeOrHideItem.target = self
+        winMenu.addItem(closeOrHideItem)
+        winMenuItem.submenu = winMenu
+
         NSApp.mainMenu = mainMenu
+    }
+
+    @objc private func handleHideDesktopShortcut() {
+        guard store != nil else { return }
+        if menuBarController?.isPopoverShown == true {
+            menuBarController.closePopover()
+        }
+        store.hideDesktopSticker()
+    }
+
+    @objc private func handleCloseOrHideWindowShortcut() {
+        guard store != nil else { return }
+        if quickCapturePanel?.isVisible == true {
+            quickCapturePanel.orderOut(nil)
+            return
+        }
+        if let keyWin = NSApp.keyWindow, keyWin.sheetParent != nil {
+            keyWin.sheetParent?.endSheet(keyWin)
+            return
+        }
+        if menuBarController?.isPopoverShown == true {
+            menuBarController.closePopover()
+            return
+        }
+        if store.isCommandPaletteOpen {
+            store.isCommandPaletteOpen = false
+            return
+        }
+        if store.isOverdueTriageOpen {
+            store.isOverdueTriageOpen = false
+            return
+        }
+        if store.isIncenseCurtainOpen {
+            store.isIncenseCurtainOpen = false
+            return
+        }
+        store.hideDesktopSticker()
     }
 
     private func renderPreviewSnapshotsAndExit(compactPath: String, expandedPath: String, version: String) {

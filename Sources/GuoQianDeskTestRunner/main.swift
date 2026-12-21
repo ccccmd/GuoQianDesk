@@ -868,7 +868,8 @@ func runShiGuangXuParityV22Suite() throws {
         tasksOnOrForDay: [movedQTask!],
         icsEvents: thursdayIcs,
         todayYMD: "2026-12-17",
-        in: tz
+        in: tz,
+        now: baseNow
     )
     expect(!packedSlots.isEmpty, "SmartSlotPacker produced daily time-box slot")
     if let firstSlot = packedSlots.first {
@@ -904,6 +905,193 @@ func runShiGuangXuParityV22Suite() throws {
     expectEqual(store2.calendarSubscriptions.count, store.calendarSubscriptions.count, "v3 backup restored calendar_subscriptions")
 }
 
+// MARK: - Suite 10: v2.2.1 全量审计加固回归测试（显隐层级记忆/坐标持久化/提醒联动平移与撤销/离线负ID投递迁移/ICS EXDATE与RECURRENCE-ID/专注累计/远端日历订阅同步/云端AI补时）
+
+@MainActor
+func runAuditHardeningV221Suite() throws {
+    print("==> [10/10] Running v2.2.1 Audit Hardening Suite (PinMode Memory, Reminder Auto-Shift, EXDATE/RECURRENCE-ID, Focus Accumulation & CalSub Sync)...")
+    let tz = TimeZone(identifier: "Asia/Shanghai")!
+    let wsDir = FileManager.default.temporaryDirectory.appendingPathComponent("gq-v221-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: wsDir) }
+    let suiteName = "gq.test.v221.\(UUID().uuidString)"
+    let suiteDefaults = UserDefaults(suiteName: suiteName)!
+    defer { suiteDefaults.removePersistentDomain(forName: suiteName) }
+
+    // 1. 桌面显式隐藏 / 唤回保留原驻留层级（DesktopWallpaper vs FloatingTop）及阶位/坐标跨重启持久化
+    do {
+        let s1 = WorkspaceCoordinator(appSupportRoot: wsDir, defaults: suiteDefaults, appVersion: "2.2.1")
+        s1.pinMode = .desktopWallpaper
+        s1.desktopStage = .expanded
+        s1.dockedEdgeRaw = "left"
+        s1.saveWindowOrigin(x: 288, y: 164)
+        s1.hideDesktopSticker()
+        expectEqual(s1.pinMode, .menuBarOnly, "hideDesktopSticker transitions to .menuBarOnly")
+        s1.showDesktopSticker()
+        expectEqual(s1.pinMode, .desktopWallpaper, "showDesktopSticker restores .desktopWallpaper (never clobbers to floatingTop)")
+
+        s1.pinMode = .floatingTop
+        s1.hideDesktopSticker()
+        s1.showDesktopSticker()
+        expectEqual(s1.pinMode, .floatingTop, "showDesktopSticker restores .floatingTop when previously floatingTop")
+    }
+    do {
+        let sRestart = WorkspaceCoordinator(appSupportRoot: wsDir, defaults: suiteDefaults, appVersion: "2.2.1")
+        expectEqual(sRestart.desktopStage, .expanded, "desktopStage .expanded persisted across app restart")
+        expectEqual(sRestart.dockedEdgeRaw, "left", "dockedEdgeRaw persisted across app restart")
+        expectEqual(sRestart.savedWindowOrigin?.x, 288, "savedWindowOrigin.x persisted across app restart")
+        expectEqual(sRestart.savedWindowOrigin?.y, 164, "savedWindowOrigin.y persisted across app restart")
+    }
+
+    let store = WorkspaceCoordinator(appSupportRoot: wsDir, defaults: suiteDefaults, appVersion: "2.2.1")
+    let (ty, tm, td) = TimeZoneHelper.parseYMD(store.todayYMD)!
+
+    // 2. `remind_offset_min` SQLite 持久化 + 改期/光轴/朝排/复盘自动联动平移 `reminder_at` + Undo 原子回滚
+    let tenAM = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 10, minute: 0, in: tz))
+    let nine45AM = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 9, minute: 45, in: tz))
+    let offsetTask = store.createTask(draft: TaskDraft(
+        title: "带提前15分钟提醒的组会",
+        plan_at: tenAM,
+        reminder_at: nine45AM,
+        remind_offset_min: 15
+    ))!
+    expectEqual(offsetTask.remind_offset_min, 15, "remind_offset_min persisted in SQLite on createTask")
+
+    expect(store.scheduleTaskAtClock(offsetTask, dayYMD: store.todayYMD, hour: 15, quarterMinute: 30), "Rescheduled task to 15:30 on timeline")
+    let at1530 = store.todayTasks.first(where: { $0.realTaskID == offsetTask.realTaskID })!
+    expectEqual(TimeZoneHelper.hm(of: at1530.reminder_at, in: tz), "15:15", "reminder_at auto-shifted to 15:15 (-15m) on clock reschedule")
+
+    if let undoClock = store.undoStack.first {
+        store.performUndo(undoClock)
+    }
+    let undoneClock = store.todayTasks.first(where: { $0.realTaskID == offsetTask.realTaskID })!
+    expectEqual(TimeZoneHelper.hm(of: undoneClock.plan_at, in: tz), "10:00", "Undo restored plan_at 10:00")
+    expectEqual(TimeZoneHelper.hm(of: undoneClock.reminder_at, in: tz), "09:45", "Undo restored reminder_at 09:45")
+
+    store.rescheduleTask(undoneClock, dayOffsetFromToday: 1)
+    let tomorrowYMD = TimeZoneHelper.shiftYMD(store.todayYMD, days: 1)
+    store.selectDay(tomorrowYMD)
+    let tmrTask = store.selectedDayTasks.first(where: { $0.realTaskID == offsetTask.realTaskID })!
+    expectEqual(TimeZoneHelper.ymd(of: tmrTask.reminder_at, in: tz), tomorrowYMD, "rescheduleTask(+1d) shifted reminder_at date to tomorrow")
+    expectEqual(TimeZoneHelper.hm(of: tmrTask.reminder_at, in: tz), "09:45", "rescheduleTask(+1d) preserved 09:45 reminder clock")
+
+    let appliedSlots = store.applyDailyPlanSlots([
+        DailyPlanSlot(selected: true, taskId: tmrTask.realTaskID, title: tmrTask.title, startHM: "16:00", endHM: "16:45", reason: "下午空档")
+    ], dateYMD: tomorrowYMD)
+    expectEqual(appliedSlots, 1, "applyDailyPlanSlots updated 1 task")
+    let slotShifted = store.selectedDayTasks.first(where: { $0.realTaskID == offsetTask.realTaskID })!
+    expectEqual(TimeZoneHelper.hm(of: slotShifted.reminder_at, in: tz), "15:45", "applyDailyPlanSlots shifted reminder_at to 15:45")
+    store.selectDay(store.todayYMD)
+
+    // 3. 离线 `negID -> serverID` 转正时迁移 `reminder_deliveries`，杜绝联机同步后重复响铃
+    let cacheDB = try SQLiteDatabase(path: ":memory:")
+    let cacheRepo = try LocalTaskRepository(db: cacheDB, seedStarterDataIfEmpty: false)
+    let tempKey = "tmp_offline_rem_1"
+    let offlineCreated = try cacheRepo.createTask(
+        draft: TaskDraft(title: "离线已响铃任务", plan_at: tenAM, reminder_at: nine45AM, remind_offset_min: 15),
+        in: tz,
+        useNegativeTempID: true,
+        clientTempID: tempKey
+    )
+    expect(offlineCreated.id < 0, "Allocated negative temp ID for offline online-cache task")
+    try cacheRepo.markReminderDelivered(taskID: offlineCreated.id, reminderISO: nine45AM)
+    try cacheRepo.enqueueMutation(MutationItem(mutation_id: "m_rem_mig", op: .taskCreate, temp_id: tempKey))
+    try cacheRepo.completeOutboxPush(succeededMutationIDs: ["m_rem_mig"], idMap: [tempKey: 501], failuresByMutationID: [:])
+    let dueAfterPromote = try cacheRepo.fetchDueUndeliveredReminders(
+        now: TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 9, minute: 50, in: tz),
+        in: tz
+    )
+    expect(!dueAfterPromote.contains(where: { $0.realTaskID == 501 }), "Migrated reminder_deliveries prevents duplicate firing after negID -> 501 promotion")
+
+    // 4. RFC 5545 `.ics` 多值/多行 `EXDATE` 与乱序（前置）`RECURRENCE-ID` 单次改期覆写去重
+    let rfc5545OverrideICS = """
+    BEGIN:VCALENDAR\r
+    VERSION:2.0\r
+    BEGIN:VEVENT\r
+    UID:team-standup-2026@guoqian\r
+    RECURRENCE-ID;TZID=Asia/Shanghai:20261216T090000\r
+    DTSTART;TZID=Asia/Shanghai:20261216T110000\r
+    DTEND;TZID=Asia/Shanghai:20261216T113000\r
+    SUMMARY:晨会改至11点\r
+    END:VEVENT\r
+    BEGIN:VEVENT\r
+    UID:team-standup-2026@guoqian\r
+    DTSTART;TZID=Asia/Shanghai:20261214T090000\r
+    DTEND;TZID=Asia/Shanghai:20261214T093000\r
+    RRULE:FREQ=DAILY;COUNT=4\r
+    EXDATE;TZID=Asia/Shanghai:20261215T090000\r
+    SUMMARY:每日晨会\r
+    END:VEVENT\r
+    END:VCALENDAR
+    """
+    let parsedOverrideEvents = IcsAndTimelineLayoutEngine.parseIcsEvents(
+        icsText: rfc5545OverrideICS,
+        subID: 9,
+        sourceName: "研发日历",
+        color: "#3B6E8C",
+        windowStart: TimeZoneHelper.instant(year: 2026, month: 12, day: 14, hour: 0, minute: 0, in: tz),
+        windowEnd: TimeZoneHelper.instant(year: 2026, month: 12, day: 18, hour: 23, minute: 59, in: tz),
+        fallbackTimeZone: tz
+    )
+    expectEqual(parsedOverrideEvents.count, 3, "4-day RRULE minus 1 EXDATE with 1 RECURRENCE-ID override yields exactly 3 events")
+    expect(!parsedOverrideEvents.contains(where: { TimeZoneHelper.ymd(of: $0.start_iso, in: tz) == "2026-12-15" }), "EXDATE 2026-12-15 excluded")
+    let dec16Events = parsedOverrideEvents.filter { TimeZoneHelper.ymd(of: $0.start_iso, in: tz) == "2026-12-16" }
+    expectEqual(dec16Events.count, 1, "RECURRENCE-ID override on 2026-12-16 deduplicated master occurrence (even when placed before master VEVENT)")
+    expectEqual(dec16Events.first?.summary, "晨会改至11点", "RECURRENCE-ID override summary applied")
+    expectEqual(TimeZoneHelper.hm(of: dec16Events.first?.start_iso, in: tz), "11:00", "RECURRENCE-ID override time 11:00 applied")
+
+    // 5. 番茄钟自然结束落盘 `focus_minutes` + `saveEveningReview` 保留已累计专注时长不归零
+    store.focusDurationMinutes = 1
+    store.toggleFocusZipper(locked: true, taskTitle: "审计回归专注计时")
+    for _ in 0..<60 {
+        store.stepFocusSecond()
+    }
+    expectEqual(store.isFocusLocked, false, "Focus unlocked upon countdown reaching 0")
+    expect((store.selectedDayReview?.focus_minutes ?? 0) >= 1, "Completed focus session persisted focus_minutes into daily_reviews")
+    _ = store.saveEveningReview(dayYMD: store.todayYMD, reflectionText: "晚间复盘不覆盖白天的专注时长", deferRemainingToTomorrow: false)
+    expect((store.selectedDayReview?.focus_minutes ?? 0) >= 1, "saveEveningReview preserved accumulated focus_minutes >= 1")
+
+    // 6. 远端 `cal_subs` 基线落库与增量 `cal_sub` 删除同步
+    try cacheRepo.replaceRemoteBaseline(
+        lists: [],
+        tags: [],
+        tasks: [],
+        todayRecurringCompletions: [],
+        remoteCalendarSubscriptions: [RemoteCalendarSubscription(id: 88, url: "https://cal.example.com/team.ics", name: "团队日历", color: "#3B6E8C")]
+    )
+    let subsAfterBaseline = try cacheRepo.fetchCalendarSubscriptions()
+    expect(subsAfterBaseline.contains(where: { $0.remote_id == 88 && $0.name == "团队日历" }), "Remote cal_sub #88 synced in baseline")
+    try cacheRepo.applyIncrementalDelta(SyncPullResponse(
+        epoch: 1,
+        next_seq: 2,
+        has_more: false,
+        full_reset: false,
+        today: store.todayYMD,
+        revisions: [:],
+        upserts: SyncUpsertPayload(),
+        deletes: [SyncDeleteRecord(entity: "cal_sub", id: 88)]
+    ))
+    let subsAfterDelete = try cacheRepo.fetchCalendarSubscriptions()
+    expect(!subsAfterDelete.contains(where: { $0.remote_id == 88 }), "Remote cal_sub #88 removed on incremental delete")
+
+    // 7. 云端 `/ai/parse-batch` 仅日期草稿与本地时刻/提醒词元融合补全
+    let rawNL = "明天上午9点半组会汇报 提前15分钟提醒"
+    let tomorrowStr = TimeZoneHelper.shiftYMD(store.todayYMD, days: 1)
+    let serverDateOnlyJSON = """
+    {"tasks":[{"title":"组会汇报","plan_at":"\(tomorrowStr)","priority":1}]}
+    """
+    let serverDecoded = AiAssistantClient.decodeLLMTasksJSON(serverDateOnlyJSON, lists: store.lists, in: tz)!
+    let enriched = AiAssistantClient.enrichServerDraftsWithLocalTokens(
+        serverDecoded,
+        rawText: rawNL,
+        lists: store.lists,
+        tags: store.tags,
+        in: tz
+    )
+    expectEqual(TimeZoneHelper.hm(of: enriched.first?.planISO, in: tz), "09:30", "Enriched date-only server draft with local 09:30 clock")
+    expectEqual(enriched.first?.remindOffsetMin, 15, "Enriched date-only server draft with local 15m reminder offset")
+    expectEqual(TimeZoneHelper.hm(of: enriched.first?.reminderISO, in: tz), "09:15", "Enriched date-only server draft computed 09:15 reminderISO")
+}
+
 // MARK: - Entry (驱动主线程 RunLoop，确保 `@MainActor` 状态机测试不死锁)
 
 nonisolated(unsafe) var isFinished = false
@@ -918,6 +1106,7 @@ Task { @MainActor in
         try runSyncProtocolAndSemverSuite()
         try runVisualImpactV21Suite()
         try runShiGuangXuParityV22Suite()
+        try runAuditHardeningV221Suite()
 
         if CommandLine.arguments.contains("--e2e"),
            let e2eURL = ProcessInfo.processInfo.environment["GUOQIAN_E2E_URL"],

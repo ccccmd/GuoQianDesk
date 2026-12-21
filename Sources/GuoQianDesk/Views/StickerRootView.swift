@@ -10,8 +10,10 @@ import SwiftUI
 public struct StickerRootView: View {
     @ObservedObject public var store: WorkspaceCoordinator
     public var isMenuBarPopover: Bool = false
+    @ObservedObject private var visibilityBox: SurfaceVisibilityBox
     public var onRequestStageResize: ((WorkspaceCoordinator.CardStage) -> Void)?
     public var onRequestDockEdge: (() -> Void)?
+    public var onRequestClosePopover: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var showSettings: Bool = false
@@ -25,13 +27,17 @@ public struct StickerRootView: View {
     public init(
         store: WorkspaceCoordinator,
         isMenuBarPopover: Bool = false,
+        visibilityBox: SurfaceVisibilityBox? = nil,
         onRequestStageResize: ((WorkspaceCoordinator.CardStage) -> Void)? = nil,
-        onRequestDockEdge: (() -> Void)? = nil
+        onRequestDockEdge: (() -> Void)? = nil,
+        onRequestClosePopover: (() -> Void)? = nil
     ) {
         self.store = store
         self.isMenuBarPopover = isMenuBarPopover
+        self.visibilityBox = visibilityBox ?? SurfaceVisibilityBox(isSurfaceVisible: true, ownsGlobalSheets: true)
         self.onRequestStageResize = onRequestStageResize
         self.onRequestDockEdge = onRequestDockEdge
+        self.onRequestClosePopover = onRequestClosePopover
     }
 
     private var palette: OrchardPalette {
@@ -48,6 +54,19 @@ public struct StickerRootView: View {
 
     public var body: some View {
         attachSmartSheets(to: stageSwitchContent)
+            .onReceive(NotificationCenter.default.publisher(for: .gqPresentSurfaceSheet)) { note in
+                guard visibilityBox.ownsGlobalSheets,
+                      let raw = note.object as? String,
+                      let req = SurfaceSheetRequest(rawValue: raw) else { return }
+                switch req {
+                case .settings:
+                    showSettings = true
+                case .sealCabinet:
+                    showSealCabinet = true
+                case .dayPoster:
+                    showDayPoster = true
+                }
+            }
     }
 
     @ViewBuilder
@@ -71,6 +90,9 @@ public struct StickerRootView: View {
                     onStopFocus: {
                         store.toggleFocusZipper(locked: false)
                         onRequestStageResize?(store.desktopStage)
+                    },
+                    onHideDesktop: {
+                        store.hideDesktopSticker()
                     }
                 )
             case .compact, .expanded:
@@ -114,40 +136,45 @@ public struct StickerRootView: View {
         }
     }
 
+    @ViewBuilder
     private func attachSmartSheets<Content: View>(to content: Content) -> some View {
-        content
-            .sheet(isPresented: $store.isAiComposerOpen) {
-                AiDraftComposerSheetView(store: store, palette: palette) {
-                    store.isAiComposerOpen = false
+        if visibilityBox.ownsGlobalSheets {
+            content
+                .sheet(isPresented: $store.isAiComposerOpen) {
+                    AiDraftComposerSheetView(store: store, palette: palette) {
+                        store.isAiComposerOpen = false
+                    }
+                    .onAppear { NotificationCenter.default.post(name: .gqBeginInteractiveElevation, object: nil) }
+                    .onDisappear { NotificationCenter.default.post(name: .gqEndInteractiveElevation, object: nil) }
                 }
-                .onAppear { NotificationCenter.default.post(name: .gqBeginInteractiveElevation, object: nil) }
-                .onDisappear { NotificationCenter.default.post(name: .gqEndInteractiveElevation, object: nil) }
-            }
-            .sheet(isPresented: $store.isCountdownCabinetOpen) {
-                CountdownCabinetSheetView(store: store, palette: palette) {
-                    store.isCountdownCabinetOpen = false
+                .sheet(isPresented: $store.isCountdownCabinetOpen) {
+                    CountdownCabinetSheetView(store: store, palette: palette) {
+                        store.isCountdownCabinetOpen = false
+                    }
+                    .onAppear { NotificationCenter.default.post(name: .gqBeginInteractiveElevation, object: nil) }
+                    .onDisappear { NotificationCenter.default.post(name: .gqEndInteractiveElevation, object: nil) }
                 }
-                .onAppear { NotificationCenter.default.post(name: .gqBeginInteractiveElevation, object: nil) }
-                .onDisappear { NotificationCenter.default.post(name: .gqEndInteractiveElevation, object: nil) }
-            }
-            .sheet(isPresented: $store.isDailyPlanSheetOpen) {
-                DailySmartPlanSheetView(store: store, palette: palette) {
-                    store.isDailyPlanSheetOpen = false
+                .sheet(isPresented: $store.isDailyPlanSheetOpen) {
+                    DailySmartPlanSheetView(store: store, palette: palette) {
+                        store.isDailyPlanSheetOpen = false
+                    }
+                    .onAppear { NotificationCenter.default.post(name: .gqBeginInteractiveElevation, object: nil) }
+                    .onDisappear { NotificationCenter.default.post(name: .gqEndInteractiveElevation, object: nil) }
                 }
-                .onAppear { NotificationCenter.default.post(name: .gqBeginInteractiveElevation, object: nil) }
-                .onDisappear { NotificationCenter.default.post(name: .gqEndInteractiveElevation, object: nil) }
-            }
-            .sheet(isPresented: $store.isDailyReviewSheetOpen) {
-                EveningReviewSheetView(
-                    store: store,
-                    palette: palette,
-                    onOpenPoster: { showDayPoster = true }
-                ) {
-                    store.isDailyReviewSheetOpen = false
+                .sheet(isPresented: $store.isDailyReviewSheetOpen) {
+                    EveningReviewSheetView(
+                        store: store,
+                        palette: palette,
+                        onOpenPoster: { showDayPoster = true }
+                    ) {
+                        store.isDailyReviewSheetOpen = false
+                    }
+                    .onAppear { NotificationCenter.default.post(name: .gqBeginInteractiveElevation, object: nil) }
+                    .onDisappear { NotificationCenter.default.post(name: .gqEndInteractiveElevation, object: nil) }
                 }
-                .onAppear { NotificationCenter.default.post(name: .gqBeginInteractiveElevation, object: nil) }
-                .onDisappear { NotificationCenter.default.post(name: .gqEndInteractiveElevation, object: nil) }
-            }
+        } else {
+            content
+        }
     }
 
     // MARK: - Stage 0: 屏幕边缘 26pt 宣纸竹签呼吸条（搭载高斯距离核 Dock 波浪连续放大 14pt -> 26pt）
@@ -170,7 +197,8 @@ public struct StickerRootView: View {
                 paperOpacity: store.paperOpacity,
                 cornerRadius: 13,
                 trackHoverRim: false,
-                visualIntensity: .subtle
+                visualIntensity: .subtle,
+                isSurfaceVisible: visibilityBox.isSurfaceVisible
             )
 
             VStack(spacing: 6) {
@@ -221,7 +249,13 @@ public struct StickerRootView: View {
             HapticsEngine.snap()
             switchStage(to: .compact)
         }
-        .help("果签贴边呼吸签 · 滑过波浪放大果子，单击展开")
+        .contextMenu {
+            Button("展开为紧凑贴纸") { switchStage(to: .compact) }
+            Button("展卷为全览果笺") { switchStage(to: .expanded) }
+            Divider()
+            Button("隐藏桌面贴纸至顶部菜单栏") { store.hideDesktopSticker() }
+        }
+        .help("果签贴边呼吸签 · 滑过波浪放大果子，单击展开，上下拖动可沿屏幕边移动，右键可隐藏至菜单栏")
     }
 
     // MARK: - Stage 1 & Stage 2: 紧凑贴纸 ↔ 展卷全览笺
@@ -242,7 +276,8 @@ public struct StickerRootView: View {
                     trackHoverRim: true,
                     visualIntensity: store.ambientVisualIntensity,
                     particleKind: store.currentAtmosphericParticle,
-                    timeZone: store.activeTimeZone
+                    timeZone: store.activeTimeZone,
+                    isSurfaceVisible: visibilityBox.isSurfaceVisible
                 )
 
                 // Layer 3：「生宣入水」18 瓣极坐标水彩/朱砂洇染波纹
@@ -446,6 +481,7 @@ public struct StickerRootView: View {
                         EisenhowerMatrixView(
                             tasks: displayedItems,
                             subtasksByParent: store.subtasksByParent,
+                            lists: store.lists,
                             todayYMD: store.todayYMD,
                             timeZone: store.activeTimeZone,
                             palette: palette,
@@ -461,12 +497,30 @@ public struct StickerRootView: View {
                             onMoveToQuadrant: { item, q in
                                 _ = store.moveTaskToQuadrant(item, quadrant: q)
                             },
-                            onPinAsCountdown: { item in
-                                _ = store.pinTaskAsCountdown(item)
+                            onPinAsCountdown: { item, nextTitle, nextNotes, nextListID in
+                                let target = TimeZoneHelper.ymd(of: item.due_at ?? item.plan_at, in: store.activeTimeZone) ?? store.selectedDayYMD
+                                let fk = store.lists.first(where: { $0.id == nextListID })?.kind.fruit ?? item.fruitKind ?? .tanghulu
+                                _ = store.saveCountdown(
+                                    title: nextTitle,
+                                    targetYMD: target,
+                                    recurrence: .none,
+                                    fruitKind: fk,
+                                    isPinned: true,
+                                    notes: nextNotes
+                                )
                             },
                             onFocusTask: { item in
                                 store.toggleFocusZipper(locked: true, taskTitle: item.title, taskID: item.realTaskID)
                                 store.isIncenseCurtainOpen = true
+                            },
+                            onRescheduleTask: { item, offset in
+                                store.rescheduleTask(item, dayOffsetFromToday: offset)
+                            },
+                            onSaveEditTask: { item, nextTitle, nextNotes, nextPrio, nextListID in
+                                store.updateTask(item, title: nextTitle, notes: nextNotes, listID: .some(nextListID), priority: nextPrio)
+                            },
+                            onEraseDeleteTask: { item in
+                                store.deleteTaskWithEraser(item)
                             }
                         )
                     } else {
@@ -635,6 +689,13 @@ public struct StickerRootView: View {
                 )
             }
             .coordinateSpace(name: "StickerCardSpace")
+            .onChange(of: store.highlightedTaskID) { _, nextID in
+                guard let targetID = nextID else { return }
+                highlightedTaskID = targetID
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                    scrollProxy.scrollTo(targetID, anchor: .center)
+                }
+            }
             .background(
                 GeometryReader { rootGeo in
                     Color.clear
@@ -873,14 +934,14 @@ public struct StickerRootView: View {
                     store.pinMode = (store.pinMode == .desktopWallpaper) ? .floatingTop : .desktopWallpaper
                 } label: {
                     Image(systemName: store.pinMode == .floatingTop ? "pin.fill" : "pin.slash")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(store.pinMode == .floatingTop ? palette.brand : palette.inkSoft)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 21, height: 22)
                         .background(palette.card.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
-                .magneticPull(strength: 0.22, maxOffset: 2.2)
+                .magneticPull(strength: 0.22, maxOffset: 2.0)
                 .help(store.pinMode == .floatingTop ? "当前：全局悬浮置顶（点击切为钉在桌面壁纸层不挡窗口）" : "当前：钉在桌面壁纸层（点击切为全局悬浮置顶）")
 
                 Button {
@@ -889,15 +950,62 @@ public struct StickerRootView: View {
                     switchStage(to: .edgeRibbon)
                 } label: {
                     Image(systemName: "sidebar.trailing")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(palette.inkSoft)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 21, height: 22)
                         .background(palette.card.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
-                .magneticPull(strength: 0.22, maxOffset: 2.2)
+                .magneticPull(strength: 0.22, maxOffset: 2.0)
                 .help("磁吸贴边收合为 26pt 竹签呼吸条（滑过波浪放大）")
+
+                Button {
+                    HapticsEngine.tick()
+                    store.hideDesktopSticker()
+                } label: {
+                    Image(systemName: "eye.slash")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(palette.inkSoft)
+                        .frame(width: 21, height: 22)
+                        .background(palette.card.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .magneticPull(strength: 0.22, maxOffset: 2.0)
+                .help("隐藏桌面贴纸至顶部菜单栏（⌘H / ⌃⌥G 随时唤回）")
+            } else {
+                Button {
+                    HapticsEngine.tick()
+                    if store.isDesktopStickerHidden {
+                        store.showDesktopSticker()
+                        onRequestClosePopover?()
+                    } else {
+                        store.hideDesktopSticker()
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: store.isDesktopStickerHidden ? "macwindow.badge.plus" : "eye.slash")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(store.isDesktopStickerHidden ? "放回桌面" : "隐藏桌面")
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                    .foregroundStyle(store.isDesktopStickerHidden ? palette.brand : palette.inkSoft)
+                    .padding(.horizontal, 6)
+                    .frame(height: 22)
+                    .background(
+                        store.isDesktopStickerHidden ? palette.brandSoft.opacity(0.88) : palette.card.opacity(0.78),
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(
+                            store.isDesktopStickerHidden ? palette.brand.opacity(0.45) : palette.line,
+                            lineWidth: 1
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(store.isDesktopStickerHidden ? "将果签重新放回桌面常驻并收起此菜单栏弹窗" : "保持隐藏桌面贴纸（仅顶部菜单栏保留入口）")
             }
 
             Button {
@@ -905,14 +1013,14 @@ public struct StickerRootView: View {
                 switchStage(to: isExpanded ? .compact : .expanded)
             } label: {
                 Image(systemName: isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(palette.inkSoft)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 21, height: 22)
                     .background(palette.card.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line, lineWidth: 1))
             }
             .buttonStyle(.plain)
-            .magneticPull(strength: 0.22, maxOffset: 2.2)
+            .magneticPull(strength: 0.22, maxOffset: 2.0)
             .help(isExpanded ? "折回紧凑日签贴纸（⌘E）" : "展卷完整节气月历与四果果袋（⌘E）")
 
             Button {
@@ -920,14 +1028,14 @@ public struct StickerRootView: View {
                 showSettings = true
             } label: {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(palette.inkSoft)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 21, height: 22)
                     .background(palette.card.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line, lineWidth: 1))
             }
             .buttonStyle(.plain)
-            .magneticPull(strength: 0.22, maxOffset: 2.2)
+            .magneticPull(strength: 0.22, maxOffset: 2.0)
             .help("存储模式、光影浓度与版本设置（⌘,）")
         }
     }
@@ -1002,7 +1110,7 @@ public struct StickerRootView: View {
             subtasks: store.subtasksByParent[item.id] ?? [],
             isSubtasksExpanded: store.expandedSubtaskParentIDs.contains(item.id),
             isSubtasksRecentlyCleared: store.recentlyClearedSubtaskParentID == item.id,
-            isHighlighted: highlightedTaskID == item.id,
+            isHighlighted: highlightedTaskID == item.id || store.highlightedTaskID == item.realTaskID,
             todayYMD: store.todayYMD,
             timeZone: store.activeTimeZone,
             lists: store.lists,
@@ -1030,8 +1138,17 @@ public struct StickerRootView: View {
             onCommitDecomposedSteps: { steps in
                 _ = store.commitDecomposedSubtasks(for: item, steps: steps)
             },
-            onPinAsCountdown: {
-                _ = store.pinTaskAsCountdown(item)
+            onPinAsCountdown: { nextTitle, nextNotes, nextListID in
+                let target = TimeZoneHelper.ymd(of: item.due_at ?? item.plan_at, in: store.activeTimeZone) ?? store.selectedDayYMD
+                let fk = store.lists.first(where: { $0.id == nextListID })?.kind.fruit ?? item.fruitKind ?? .tanghulu
+                _ = store.saveCountdown(
+                    title: nextTitle,
+                    targetYMD: target,
+                    recurrence: .none,
+                    fruitKind: fk,
+                    isPinned: true,
+                    notes: nextNotes
+                )
             },
             onToggleComplete: { store.toggleComplete($0) },
             onToggleExpandSubtasks: {
@@ -1055,8 +1172,8 @@ public struct StickerRootView: View {
             onMoveList: { lid in
                 store.updateTask(item, listID: .some(lid))
             },
-            onSaveEdit: { nextTitle, nextNotes, nextPrio in
-                store.updateTask(item, title: nextTitle, notes: nextNotes, priority: nextPrio)
+            onSaveEdit: { nextTitle, nextNotes, nextPrio, nextListID in
+                store.updateTask(item, title: nextTitle, notes: nextNotes, listID: .some(nextListID), priority: nextPrio)
             },
             onFocusTask: {
                 store.toggleFocusZipper(locked: true, taskTitle: item.title, taskID: item.realTaskID)

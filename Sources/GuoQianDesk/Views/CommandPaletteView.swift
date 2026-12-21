@@ -11,6 +11,7 @@ public struct CommandPaletteOverlayView: View {
     public let onOpenSealCabinet: () -> Void
     public let onOpenDayPoster: () -> Void
     public let onSelectTask: (TaskItem) -> Void
+    public var onBeforePresentStoreModal: ((WorkspaceCoordinator.CardStage?) -> Void)?
     public let onClose: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -39,6 +40,7 @@ public struct CommandPaletteOverlayView: View {
         onOpenSealCabinet: @escaping () -> Void,
         onOpenDayPoster: @escaping () -> Void,
         onSelectTask: @escaping (TaskItem) -> Void,
+        onBeforePresentStoreModal: ((WorkspaceCoordinator.CardStage?) -> Void)? = nil,
         onClose: @escaping () -> Void
     ) {
         self.store = store
@@ -46,6 +48,7 @@ public struct CommandPaletteOverlayView: View {
         self.onOpenSealCabinet = onOpenSealCabinet
         self.onOpenDayPoster = onOpenDayPoster
         self.onSelectTask = onSelectTask
+        self.onBeforePresentStoreModal = onBeforePresentStoreModal
         self.onClose = onClose
     }
 
@@ -64,25 +67,35 @@ public struct CommandPaletteOverlayView: View {
 
         let allCommands: [(id: String, title: String, sub: String, icon: String, run: () -> Void)] = [
             ("ai-composer", "打开「灵犀拟签」自然语言批量生签与拆解", "粘贴会议纪要或输入大目标自动提炼多条待办", "sparkles", {
+                onClose()
+                onBeforePresentStoreModal?(nil)
                 store.aiComposerSeedText = ""
                 store.isAiComposerOpen = true
-                onClose()
             }),
             ("daily-plan", "开启「朝理辰光」智能时间盒排程", "避开外部日历会议，智能排入空闲时段", "sun.horizon.fill", {
-                store.isDailyPlanSheetOpen = true
                 onClose()
+                onBeforePresentStoreModal?(nil)
+                store.isDailyPlanSheetOpen = true
             }),
             ("evening-review", "打开「夕拾复盘笺」日结与未完顺延", "汇总今日收果、未完一键顺延明日并题写海报手札", "moon.stars.fill", {
+                onClose()
+                onBeforePresentStoreModal?(nil)
                 store.isDailyReviewSheetOpen = true
-                onClose()
             }),
-            ("quadrant", store.taskListDisplayMode == .quadrantMatrix ? "切回经典待办列表流视图" : "切换至「科学四象限（重要 × 紧急）」宫格", "支持跨象限拖拽自动调优先级与排期", "square.grid.2x2.fill", {
-                store.taskListDisplayMode = (store.taskListDisplayMode == .quadrantMatrix) ? .stream : .quadrantMatrix
+            ("quadrant", store.taskListDisplayMode == .quadrantMatrix ? "切回经典待办列表流视图" : "切换至「科学四象限（重要 × 紧急）」宫格", "自动展卷并开启跨象限拖拽调优先级与排期", "square.grid.2x2.fill", {
+                let nextMode: WorkspaceCoordinator.TaskListDisplayMode = (store.taskListDisplayMode == .quadrantMatrix) ? .stream : .quadrantMatrix
+                store.taskListDisplayMode = nextMode
+                if nextMode == .quadrantMatrix {
+                    store.desktopStage = .expanded
+                    store.popoverStage = .expanded
+                }
                 onClose()
+                onBeforePresentStoreModal?(nextMode == .quadrantMatrix ? .expanded : nil)
             }),
             ("countdown", "打开「吉日倒数签」纪念日管理匣", "倒数日、正数纪念日与每年循环生日置顶（当前 \(store.countdowns.count) 项）", "hourglass", {
-                store.isCountdownCabinetOpen = true
                 onClose()
+                onBeforePresentStoreModal?(nil)
+                store.isCountdownCabinetOpen = true
             }),
             ("seals", "掀开「二十四节气藏印匣」", "已解锁 \(store.unlockedSealCount)/24 枚金石方印", "seal.fill", {
                 onClose()
@@ -93,22 +106,29 @@ public struct CommandPaletteOverlayView: View {
                 onOpenDayPoster()
             }),
             ("focus", store.isFocusLocked ? "展开「宋式焚香」破风青烟幕" : "拉上封签 · 开启宋式焚香专注", "\(store.focusDurationMinutes) 分钟一炷香", "flame.fill", {
+                onClose()
+                onBeforePresentStoreModal?(nil)
                 if !store.isFocusLocked {
                     store.toggleFocusZipper(locked: true)
                 }
                 store.isIncenseCurtainOpen = true
-                onClose()
             }),
             ("timeline", store.calendarDisplayMode == .daylightTimeline ? "切回折页周历 / 月历" : "切换至 08:00–22:00 十二时辰光轴", "支持真实时长块、ICS 同屏与 15m 磁吸排期", "sun.horizon", {
                 store.calendarDisplayMode = (store.calendarDisplayMode == .daylightTimeline) ? .weekOrMonth : .daylightTimeline
                 onClose()
+                onBeforePresentStoreModal?(nil)
+            }),
+            ("hide-desktop", store.isDesktopStickerHidden ? "唤回桌面贴纸窗口" : "隐藏桌面贴纸至顶部菜单栏", "保留顶部状态栏签匣与全局快捷键随时唤出", store.isDesktopStickerHidden ? "eye" : "eye.slash", {
+                onClose()
+                store.toggleDesktopStickerVisibility()
             }),
             ("theme", "切换昼夜主题（当前：\(store.themeStyle.title)）", "圆形破晓帷幕过渡", "sparkles", {
                 let all = WorkspaceCoordinator.ThemeStyle.allCases
                 let idx = all.firstIndex(of: store.themeStyle) ?? 0
                 let next = all[(idx + 1) % all.count]
-                store.switchThemeWithCurtain(next, originNormX: 0.5, originNormY: 0.14)
                 onClose()
+                onBeforePresentStoreModal?(nil)
+                store.switchThemeWithCurtain(next, originNormX: 0.5, originNormY: 0.14)
             })
         ]
 
@@ -127,8 +147,9 @@ public struct CommandPaletteOverlayView: View {
                 subtitle: "左右甩卡极速分拣积压任务",
                 icon: "rectangle.stack.fill",
                 action: {
-                    store.isOverdueTriageOpen = true
                     onClose()
+                    onBeforePresentStoreModal?(nil)
+                    store.isOverdueTriageOpen = true
                 }
             ), at: min(1, list.count))
         }

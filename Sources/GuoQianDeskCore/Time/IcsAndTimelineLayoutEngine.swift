@@ -163,66 +163,37 @@ public enum IcsAndTimelineLayoutEngine {
         windowEnd: Date,
         fallbackTimeZone: TimeZone
     ) -> [SubscribedCalendarEvent] {
+        struct RawVEvent {
+            var uid: String?
+            var summary: String = ""
+            var dtStart: (date: Date, allDay: Bool)?
+            var dtEnd: (date: Date, allDay: Bool)?
+            var durationSec: TimeInterval?
+            var rruleRaw: String?
+            var exdates: [(date: Date, allDay: Bool)] = []
+            var recurrenceID: (date: Date, allDay: Bool)?
+        }
+
         let lines = unfoldIcsLines(icsText)
-        var results: [SubscribedCalendarEvent] = []
+        var rawEvents: [RawVEvent] = []
 
         var inEvent = false
         var nestedDepth = 0
-        var summary = ""
-        var dtStart: (date: Date, allDay: Bool)?
-        var dtEnd: (date: Date, allDay: Bool)?
-        var durationSec: TimeInterval?
-        var rruleRaw: String?
+        var cur = RawVEvent()
 
         for line in lines {
             let upper = line.uppercased()
             if upper == "BEGIN:VEVENT" {
                 inEvent = true
                 nestedDepth = 0
-                summary = ""
-                dtStart = nil
-                dtEnd = nil
-                durationSec = nil
-                rruleRaw = nil
+                cur = RawVEvent()
                 continue
             }
             if upper == "END:VEVENT" {
                 inEvent = false
                 nestedDepth = 0
-                if let startInfo = dtStart {
-                    let computedEnd: Date
-                    if let eInfo = dtEnd, eInfo.date >= startInfo.date {
-                        computedEnd = eInfo.date
-                    } else if let dSec = durationSec, dSec > 0 {
-                        computedEnd = startInfo.date.addingTimeInterval(dSec)
-                    } else if startInfo.allDay {
-                        computedEnd = startInfo.date.addingTimeInterval(86400)
-                    } else {
-                        computedEnd = startInfo.date.addingTimeInterval(1800)
-                    }
-                    let eventDuration = max(0, computedEnd.timeIntervalSince(startInfo.date))
-                    let cleanTitle = summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "（无标题日程）" : summary.trimmingCharacters(in: .whitespacesAndNewlines)
-
-                    let occurrences = expandOccurrences(
-                        start: startInfo.date,
-                        duration: eventDuration,
-                        allDay: startInfo.allDay,
-                        rrule: rruleRaw,
-                        windowStart: windowStart,
-                        windowEnd: windowEnd,
-                        tz: fallbackTimeZone
-                    )
-                    for occ in occurrences {
-                        results.append(SubscribedCalendarEvent(
-                            sub_id: subID,
-                            source_name: sourceName,
-                            color: color,
-                            summary: cleanTitle,
-                            start_iso: TimeZoneHelper.formatISO(occ.start),
-                            end_iso: TimeZoneHelper.formatISO(occ.end),
-                            all_day: startInfo.allDay
-                        ))
-                    }
+                if cur.dtStart != nil {
+                    rawEvents.append(cur)
                 }
                 continue
             }
@@ -239,18 +210,108 @@ public enum IcsAndTimelineLayoutEngine {
 
             guard let parsed = parseContentLine(line) else { continue }
             switch parsed.name {
+            case "UID":
+                let trimmedUID = parsed.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedUID.isEmpty { cur.uid = trimmedUID }
             case "SUMMARY":
-                summary = unescapeIcsText(parsed.value)
+                cur.summary = unescapeIcsText(parsed.value)
             case "DTSTART":
-                dtStart = parseIcsDate(params: parsed.params, value: parsed.value, fallbackTZ: fallbackTimeZone)
+                cur.dtStart = parseIcsDate(params: parsed.params, value: parsed.value, fallbackTZ: fallbackTimeZone)
             case "DTEND":
-                dtEnd = parseIcsDate(params: parsed.params, value: parsed.value, fallbackTZ: fallbackTimeZone)
+                cur.dtEnd = parseIcsDate(params: parsed.params, value: parsed.value, fallbackTZ: fallbackTimeZone)
             case "DURATION":
-                durationSec = parseIsoDurationSeconds(parsed.value)
+                cur.durationSec = parseIsoDurationSeconds(parsed.value)
             case "RRULE":
-                rruleRaw = parsed.value
+                cur.rruleRaw = parsed.value
+            case "EXDATE":
+                for token in parsed.value.split(separator: ",") {
+                    if let ex = parseIcsDate(params: parsed.params, value: String(token), fallbackTZ: fallbackTimeZone) {
+                        cur.exdates.append(ex)
+                    }
+                }
+            case "RECURRENCE-ID":
+                cur.recurrenceID = parseIcsDate(params: parsed.params, value: parsed.value, fallbackTZ: fallbackTimeZone)
             default:
                 break
+            }
+        }
+
+        // 收集所有带 `RECURRENCE-ID` 的单次改期覆盖实例（按 UID 去重排除原周期母事件对应场次）
+        var overriddenInstantsByUID: [String: Set<String>] = [:]
+        var overriddenDaysByUID: [String: Set<String>] = [:]
+        let utcTZ = TimeZone(secondsFromGMT: 0)!
+        for ev in rawEvents {
+            guard let uid = ev.uid, let recID = ev.recurrenceID else { continue }
+            if recID.allDay {
+                overriddenDaysByUID[uid, default: []].insert(TimeZoneHelper.wallParts(of: recID.date, in: utcTZ).ymd)
+            } else {
+                overriddenInstantsByUID[uid, default: []].insert(TimeZoneHelper.formatISO(recID.date))
+            }
+        }
+
+        var results: [SubscribedCalendarEvent] = []
+        for ev in rawEvents {
+            guard let startInfo = ev.dtStart else { continue }
+            let computedEnd: Date
+            if let eInfo = ev.dtEnd, eInfo.date >= startInfo.date {
+                computedEnd = eInfo.date
+            } else if let dSec = ev.durationSec, dSec > 0 {
+                computedEnd = startInfo.date.addingTimeInterval(dSec)
+            } else if startInfo.allDay {
+                computedEnd = startInfo.date.addingTimeInterval(86400)
+            } else {
+                computedEnd = startInfo.date.addingTimeInterval(1800)
+            }
+            let eventDuration = max(0, computedEnd.timeIntervalSince(startInfo.date))
+            let trimmedSummary = ev.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanTitle = trimmedSummary.isEmpty ? "（无标题日程）" : trimmedSummary
+
+            let effectiveRRule = (ev.recurrenceID == nil) ? ev.rruleRaw : nil
+            let occurrences = expandOccurrences(
+                start: startInfo.date,
+                duration: eventDuration,
+                allDay: startInfo.allDay,
+                rrule: effectiveRRule,
+                windowStart: windowStart,
+                windowEnd: windowEnd,
+                tz: fallbackTimeZone
+            )
+
+            let occTZ = startInfo.allDay ? utcTZ : fallbackTimeZone
+            var excludedInstants = Set<String>()
+            var excludedDays = Set<String>()
+            for ex in ev.exdates {
+                if ex.allDay || startInfo.allDay {
+                    let z = ex.allDay ? utcTZ : occTZ
+                    excludedDays.insert(TimeZoneHelper.wallParts(of: ex.date, in: z).ymd)
+                } else {
+                    excludedInstants.insert(TimeZoneHelper.formatISO(ex.date))
+                }
+            }
+            if ev.recurrenceID == nil, let uid = ev.uid {
+                if let ovInst = overriddenInstantsByUID[uid] {
+                    excludedInstants.formUnion(ovInst)
+                }
+                if let ovDays = overriddenDaysByUID[uid] {
+                    excludedDays.formUnion(ovDays)
+                }
+            }
+
+            for occ in occurrences {
+                let occISO = TimeZoneHelper.formatISO(occ.start)
+                let occYMD = TimeZoneHelper.wallParts(of: occ.start, in: occTZ).ymd
+                if excludedInstants.contains(occISO) || excludedDays.contains(occYMD) {
+                    continue
+                }
+                results.append(SubscribedCalendarEvent(
+                    sub_id: subID,
+                    source_name: sourceName,
+                    color: color,
+                    summary: cleanTitle,
+                    start_iso: occISO,
+                    end_iso: TimeZoneHelper.formatISO(occ.end),
+                    all_day: startInfo.allDay
+                ))
             }
         }
 

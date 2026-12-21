@@ -180,15 +180,16 @@ public struct IncenseZenCurtainView: View {
             TimelineView(.animation(minimumInterval: 1.0 / 36.0, paused: reduceMotion)) { tl in
                 let now = tl.date.timeIntervalSinceReferenceDate
                 Canvas { (ctx: inout GraphicsContext, size: CGSize) in
+                    let isCompactHeight = size.height < 430
                     let censerCenterX = size.width * 0.5
-                    let censerBaseY = size.height - 54
+                    let censerBaseY = size.height - (isCompactHeight ? 42 : 54)
                     let stickBottomY = censerBaseY - 20
-                    let maxStickHeight: CGFloat = min(105, size.height * 0.25)
+                    let maxStickHeight: CGFloat = min(isCompactHeight ? 66 : 105, size.height * (isCompactHeight ? 0.19 : 0.25))
                     let currentStickHeight = max(16, maxStickHeight * CGFloat(burnRemainingRatio))
                     let emberTip = CGPoint(x: censerCenterX, y: stickBottomY - currentStickHeight)
 
-                    // A. 绘制三缕水墨青烟（二次贝塞尔平滑折线）
-                    let smokeTopY: CGFloat = 68
+                    // A. 绘制三缕水墨青烟（紧凑态自倒计时与题款文字下方 126pt 起算，绝不与顶部文字撞叠）
+                    let smokeTopY: CGFloat = isCompactHeight ? 126 : 80
                     let ribbons = smokeField.stepAndSample(now: reduceMotion ? 1.2 : now, origin: emberTip, topY: smokeTopY)
                     let widths: [CGFloat] = [2.4, 5.2, 3.4]
                     let baseAlphas: [Double] = palette.isDark ? [0.28, 0.16, 0.22] : [0.24, 0.13, 0.19]
@@ -452,6 +453,7 @@ public struct FocusIncensePillStageView: View {
     public let paperOpacity: Double
     public let onExpandBack: () -> Void
     public let onStopFocus: () -> Void
+    public var onHideDesktop: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var isHovered: Bool = false
@@ -464,7 +466,8 @@ public struct FocusIncensePillStageView: View {
         themeStyle: WorkspaceCoordinator.ThemeStyle,
         paperOpacity: Double,
         onExpandBack: @escaping () -> Void,
-        onStopFocus: @escaping () -> Void
+        onStopFocus: @escaping () -> Void,
+        onHideDesktop: (() -> Void)? = nil
     ) {
         self.remainingSeconds = remainingSeconds
         self.durationMinutes = durationMinutes
@@ -474,6 +477,7 @@ public struct FocusIncensePillStageView: View {
         self.paperOpacity = paperOpacity
         self.onExpandBack = onExpandBack
         self.onStopFocus = onStopFocus
+        self.onHideDesktop = onHideDesktop
     }
 
     private var burnRatio: CGFloat {
@@ -584,6 +588,14 @@ public struct FocusIncensePillStageView: View {
             HapticsEngine.snap()
             onExpandBack()
         }
-        .help("双击或点「展笺」还原完整果签卡片")
+        .contextMenu {
+            Button("展笺还原果签卡片") { onExpandBack() }
+            if let hide = onHideDesktop {
+                Button("隐藏桌面浮囊至顶部菜单栏") { hide() }
+            }
+            Divider()
+            Button("熄香结束专注") { onStopFocus() }
+        }
+        .help("双击或点「展笺」还原完整果签卡片（右键可隐藏至菜单栏）")
     }
 }

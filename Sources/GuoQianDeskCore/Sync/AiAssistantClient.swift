@@ -29,13 +29,27 @@ public final class AiAssistantClient: @unchecked Sendable {
         public let fallbackNotice: String?
     }
 
+    private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+
     private let urlSession: URLSession
+    private let redirectDelegate = NoRedirectDelegate()
 
     public init() {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 45
         cfg.timeoutIntervalForResource = 60
-        self.urlSession = URLSession(configuration: cfg)
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        self.urlSession = URLSession(configuration: cfg, delegate: redirectDelegate, delegateQueue: nil)
     }
 
     /// 脱敏清洗上游报错文本，杜绝 `sk-...` 或明文 API Key 回显到 UI（对齐 `server/src/llm.ts` `redact()`）
@@ -93,12 +107,17 @@ public final class AiAssistantClient: @unchecked Sendable {
         todayYMD: String,
         in tz: TimeZone
     ) async -> BatchGenerationResult {
+        var serverFallbackReason: String?
         if !preferOfflineOnly {
             // 优先 1：联机果签服务端 `/api/v1/ai/parse-batch`
             if let session = onlineSession {
-                if let srvDrafts = try? await callServerParseBatch(session: session, rawText: rawText, lists: lists, in: tz),
-                   !srvDrafts.isEmpty {
-                    return BatchGenerationResult(drafts: srvDrafts, source: .serverCloud, fallbackNotice: nil)
+                do {
+                    if let srvDrafts = try await callServerParseBatch(session: session, rawText: rawText, lists: lists, tags: tags, in: tz),
+                       !srvDrafts.isEmpty {
+                        return BatchGenerationResult(drafts: srvDrafts, source: .serverCloud, fallbackNotice: nil)
+                    }
+                } catch {
+                    serverFallbackReason = error.localizedDescription
                 }
             }
 
@@ -128,7 +147,8 @@ public final class AiAssistantClient: @unchecked Sendable {
         }
 
         let offline = NaturalLanguageBatchEngine.parseBatch(rawText: rawText, lists: lists, tags: tags, in: tz)
-        return BatchGenerationResult(drafts: offline, source: .offlineRule, fallbackNotice: nil)
+        let notice = serverFallbackReason.map { "云端灵犀未启用或暂不可用（\($0)），已切换离线多句分词" }
+        return BatchGenerationResult(drafts: offline, source: .offlineRule, fallbackNotice: notice)
     }
 
     // MARK: - 2. 单条大目标 -> 子任务步骤拆解
@@ -141,10 +161,15 @@ public final class AiAssistantClient: @unchecked Sendable {
         directConfig: AiProviderConfig,
         directApiKey: String?
     ) async -> DecomposeResult {
+        var serverFallbackReason: String?
         if let session = onlineSession {
-            if let srvSteps = try? await callServerDecompose(session: session, taskID: taskID, title: title, notes: notes),
-               !srvSteps.isEmpty {
-                return DecomposeResult(steps: srvSteps, source: .serverCloud, fallbackNotice: nil)
+            do {
+                if let srvSteps = try await callServerDecompose(session: session, taskID: taskID, title: title, notes: notes),
+                   !srvSteps.isEmpty {
+                    return DecomposeResult(steps: srvSteps, source: .serverCloud, fallbackNotice: nil)
+                }
+            } catch {
+                serverFallbackReason = error.localizedDescription
             }
         }
 
@@ -175,7 +200,7 @@ public final class AiAssistantClient: @unchecked Sendable {
         return DecomposeResult(
             steps: NaturalLanguageBatchEngine.heuristicDecompose(title: title, notes: notes),
             source: .offlineRule,
-            fallbackNotice: nil
+            fallbackNotice: serverFallbackReason.map { "云端灵犀暂不可用（\($0)），已生成本地启发式拆解草稿" }
         )
     }
 
@@ -191,10 +216,15 @@ public final class AiAssistantClient: @unchecked Sendable {
         directApiKey: String?,
         in tz: TimeZone
     ) async -> DailyPlanResult {
+        var serverFallbackReason: String?
         if let session = onlineSession {
-            if let srvSlots = try? await callServerDailyPlan(session: session, dateYMD: dateYMD),
-               !srvSlots.isEmpty {
-                return DailyPlanResult(slots: srvSlots, source: .serverCloud, fallbackNotice: nil)
+            do {
+                if let srvSlots = try await callServerDailyPlan(session: session, dateYMD: dateYMD),
+                   !srvSlots.isEmpty {
+                    return DailyPlanResult(slots: srvSlots, source: .serverCloud, fallbackNotice: nil)
+                }
+            } catch {
+                serverFallbackReason = error.localizedDescription
             }
         }
 
@@ -241,7 +271,11 @@ public final class AiAssistantClient: @unchecked Sendable {
             todayYMD: todayYMD,
             in: tz
         )
-        return DailyPlanResult(slots: packed, source: .offlineRule, fallbackNotice: nil)
+        return DailyPlanResult(
+            slots: packed,
+            source: .offlineRule,
+            fallbackNotice: serverFallbackReason.map { "云端排程暂不可用（\($0)），已采用本地时间盒算法排布" }
+        )
     }
 
     // MARK: - JSON 解析器（供单元测试与双通道共用）
@@ -491,15 +525,88 @@ public final class AiAssistantClient: @unchecked Sendable {
         throw NSError(domain: "AiAssistantClient", code: 502, userInfo: [NSLocalizedDescriptionKey: "模型未返回有效文本内容"])
     }
 
+    /// 将服务端 `/ai/parse-batch`（仅返回 `YYYY-MM-DD`、不含 `plan_hm` 与 `remind_offset_min`）的结果与本地子句解析的精确时刻与提醒偏移融合
+    public static func enrichServerDraftsWithLocalTokens(
+        _ serverDrafts: [ProposedTaskDraft],
+        rawText: String,
+        lists: [TaskList],
+        tags: [TaskTag],
+        in tz: TimeZone
+    ) -> [ProposedTaskDraft] {
+        guard !serverDrafts.isEmpty else { return serverDrafts }
+        let localClauses = NaturalLanguageBatchEngine.parseBatch(rawText: rawText, lists: lists, tags: tags, in: tz)
+        guard !localClauses.isEmpty else { return serverDrafts }
+
+        var usedLocalIndices = Set<Int>()
+        return serverDrafts.enumerated().map { idx, draft in
+            var copy = draft
+            var bestIdx: Int?
+            var bestScore = 0
+            let srvChars = Set(copy.title.lowercased().filter { !$0.isWhitespace })
+
+            for (lIdx, lDraft) in localClauses.enumerated() where !usedLocalIndices.contains(lIdx) {
+                let locChars = Set(lDraft.title.lowercased().filter { !$0.isWhitespace })
+                let overlap = srvChars.intersection(locChars).count
+                let sameDay = (TimeZoneHelper.ymd(of: copy.planISO ?? copy.dueISO, in: tz) != nil)
+                    && (TimeZoneHelper.ymd(of: copy.planISO ?? copy.dueISO, in: tz) == TimeZoneHelper.ymd(of: lDraft.planISO ?? lDraft.dueISO, in: tz))
+                let score = overlap * 3 + (sameDay ? 4 : 0) + (lIdx == idx ? 2 : 0)
+                if score > bestScore && (overlap >= 2 || (serverDrafts.count == localClauses.count && lIdx == idx)) {
+                    bestScore = score
+                    bestIdx = lIdx
+                }
+            }
+
+            guard let matchedIdx = bestIdx else { return copy }
+            usedLocalIndices.insert(matchedIdx)
+            let local = localClauses[matchedIdx]
+
+            // 若本地子句识别出了明确非默认整点（或带分钟）时刻，补回至服务端日期
+            if let locISO = local.planISO ?? local.dueISO,
+               let locDt = TimeZoneHelper.parseISO(locISO, defaultTimeZone: tz) {
+                let lwp = TimeZoneHelper.wallParts(of: locDt, in: tz)
+                let hasExplicitLocalClock = !(lwp.hour == 0 && lwp.minute == 0)
+                if hasExplicitLocalClock {
+                    if let pISO = copy.planISO, let pYMD = TimeZoneHelper.ymd(of: pISO, in: tz),
+                       let (y, m, d) = TimeZoneHelper.parseYMD(pYMD),
+                       TimeZoneHelper.hm(of: pISO, in: tz) == "09:00" {
+                        copy.planISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: lwp.hour, minute: lwp.minute, in: tz))
+                    } else if let dISO = copy.dueISO, let dYMD = TimeZoneHelper.ymd(of: dISO, in: tz),
+                              let (y, m, d) = TimeZoneHelper.parseYMD(dYMD),
+                              TimeZoneHelper.hm(of: dISO, in: tz) == "18:00" {
+                        copy.dueISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: lwp.hour, minute: lwp.minute, in: tz))
+                    } else if copy.planISO == nil && copy.dueISO == nil {
+                        copy.planISO = locISO
+                    }
+                }
+            }
+
+            if copy.remindOffsetMin == nil, let off = local.remindOffsetMin {
+                copy.remindOffsetMin = off
+                if let anchorStr = copy.planISO ?? copy.dueISO,
+                   let anchorDt = TimeZoneHelper.parseISO(anchorStr, defaultTimeZone: tz) {
+                    copy.reminderISO = TimeZoneHelper.formatISO(anchorDt.addingTimeInterval(Double(-off * 60)))
+                } else {
+                    copy.reminderISO = local.reminderISO
+                }
+            } else if copy.reminderISO == nil, let rISO = local.reminderISO {
+                copy.reminderISO = rISO
+            }
+
+            return copy
+        }
+    }
+
     private func callServerParseBatch(
         session: AuthSession,
         rawText: String,
         lists: [TaskList],
+        tags: [TaskTag],
         in tz: TimeZone
     ) async throws -> [ProposedTaskDraft]? {
         let data = try await postToGuoQianServer(session: session, path: "/ai/parse-batch", body: ["text": rawText])
         let str = String(data: data, encoding: .utf8) ?? ""
-        return Self.decodeLLMTasksJSON(str, lists: lists, in: tz)
+        guard let decoded = Self.decodeLLMTasksJSON(str, lists: lists, in: tz) else { return nil }
+        return Self.enrichServerDraftsWithLocalTokens(decoded, rawText: rawText, lists: lists, tags: tags, in: tz)
     }
 
     private func callServerDecompose(
@@ -542,8 +649,18 @@ public final class AiAssistantClient: @unchecked Sendable {
         req.setValue(String(session.user.id), forHTTPHeaderField: "x-gq-user")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await urlSession.data(for: req)
-        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
+        guard let http = resp as? HTTPURLResponse else {
+            throw NSError(domain: "AiAssistantClient", code: 502, userInfo: [NSLocalizedDescriptionKey: "云端响应无效"])
+        }
+        if (300...399).contains(http.statusCode) {
+            throw NSError(domain: "AiAssistantClient", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "拒绝重定向 HTTP \(http.statusCode)"])
+        }
+        guard (200...299).contains(http.statusCode) else {
+            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let errMsg = obj["error"] as? String, !errMsg.isEmpty {
+                throw NSError(domain: "AiAssistantClient", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: Self.redactSecrets(errMsg)])
+            }
+            throw NSError(domain: "AiAssistantClient", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
         }
         return data
     }

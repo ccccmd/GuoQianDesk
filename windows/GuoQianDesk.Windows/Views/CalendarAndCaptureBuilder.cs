@@ -643,8 +643,9 @@ namespace GuoQianDesk.Windows.Views
             };
             textHostGrid.Children.Add(placeholderTb);
 
-            var inputBox = new TextBox
+                var inputBox = new TextBox
             {
+                Tag = "GQ_QuickCaptureInput",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 12,
                 Foreground = OrchardTheme.Brush(palette.Ink),
@@ -792,7 +793,7 @@ namespace GuoQianDesk.Windows.Views
 
             inputBox.PreviewKeyDown += (_, e) =>
             {
-                if (e.Key == Key.Enter)
+                if (e.Key == Key.Enter && e.ImeProcessedKey == Key.None)
                 {
                     e.Handled = true;
                     CommitNow();

@@ -58,6 +58,7 @@ namespace GuoQianDesk.Tests
                 RunSyncProtocolVaultAndSemverSuite();
                 RunVisualImpactV21Suite();
                 RunShiGuangXuParityV22Suite();
+                RunAuditHardeningV221Suite();
 
                 Console.WriteLine($"==> GuoQianDesk.Tests Summary: {_passed} passed, {_failed} failed.");
                 return _failed == 0 ? 0 : 1;
@@ -830,7 +831,7 @@ namespace GuoQianDesk.Tests
                 Expect(movedQTask != null && movedQTask.Priority >= 1, "Quadrant move elevated priority and scheduled to today");
 
                 var thursdayIcs = icsEvents.Where(e => TimeZoneHelper.Ymd(e.StartIso, tz) == "2026-12-17").ToList();
-                var packedSlots = NaturalLanguageBatchEngine.PackSmartDailySlots("2026-12-17", new[] { movedQTask! }, thursdayIcs, "2026-12-17", tz);
+                var packedSlots = NaturalLanguageBatchEngine.PackSmartDailySlots("2026-12-17", new[] { movedQTask! }, thursdayIcs, "2026-12-17", tz, baseNow);
                 Expect(packedSlots.Count > 0, "PackSmartDailySlots produced daily time-box slot");
                 if (packedSlots.Count > 0)
                 {
@@ -868,6 +869,191 @@ namespace GuoQianDesk.Tests
                 {
                     try { if (Directory.Exists(wsDir2)) Directory.Delete(wsDir2, recursive: true); } catch { }
                 }
+            }
+            finally
+            {
+                try { if (Directory.Exists(wsDir)) Directory.Delete(wsDir, recursive: true); } catch { }
+            }
+        }
+
+        // =====================================================================
+        // Suite 10: v2.2.1 全量审计加固回归测试（显隐层级记忆/坐标持久化/提醒联动平移与撤销/离线负ID投递迁移/ICS EXDATE与RECURRENCE-ID/专注累计/远端日历订阅同步/云端AI补时）
+        // =====================================================================
+        private static void RunAuditHardeningV221Suite()
+        {
+            Console.WriteLine("==> [10/10] Running v2.2.1 Audit Hardening Suite (PinMode Memory, Reminder Auto-Shift, EXDATE/RECURRENCE-ID, Focus Accumulation & CalSub Sync)...");
+            var tz = TimeZoneHelper.Resolve("Asia/Shanghai");
+            string wsDir = Path.Combine(Path.GetTempPath(), $"guoqian_v221_test_{Guid.NewGuid():N}");
+
+            try
+            {
+                // 1. 桌面显式隐藏 / 唤回保留原驻留层级（DesktopWallpaper vs FloatingTop）及阶位/坐标跨重启持久化
+                using (var s1 = new WorkspaceCoordinator(wsDir, "2.2.1"))
+                {
+                    s1.SetPinMode(WorkspaceCoordinator.WindowPinMode.DesktopWallpaper);
+                    s1.SetDesktopStage(WorkspaceCoordinator.CardStage.Expanded);
+                    s1.SetDockedSide(WorkspaceCoordinator.DockSide.Left);
+                    s1.SaveWindowPosition(288, 164);
+                    s1.HideDesktopSticker();
+                    ExpectEqual(s1.PinMode, WorkspaceCoordinator.WindowPinMode.TrayOnly, "HideDesktopSticker transitions to TrayOnly");
+                    s1.ShowDesktopSticker();
+                    ExpectEqual(s1.PinMode, WorkspaceCoordinator.WindowPinMode.DesktopWallpaper, "ShowDesktopSticker restores DesktopWallpaper");
+
+                    s1.SetPinMode(WorkspaceCoordinator.WindowPinMode.FloatingTop);
+                    s1.HideDesktopSticker();
+                    s1.ShowDesktopSticker();
+                    ExpectEqual(s1.PinMode, WorkspaceCoordinator.WindowPinMode.FloatingTop, "ShowDesktopSticker restores FloatingTop");
+                }
+
+                using (var sRestart = new WorkspaceCoordinator(wsDir, "2.2.1"))
+                {
+                    ExpectEqual(sRestart.DesktopStage, WorkspaceCoordinator.CardStage.Expanded, "DesktopStage Expanded persisted across restart");
+                    ExpectEqual(sRestart.DockedSide, WorkspaceCoordinator.DockSide.Left, "DockedSide Left persisted across restart");
+                    ExpectEqual(sRestart.SavedWindowLeft, 288.0, "SavedWindowLeft persisted across restart");
+                    ExpectEqual(sRestart.SavedWindowTop, 164.0, "SavedWindowTop persisted across restart");
+                }
+
+                using var store = new WorkspaceCoordinator(wsDir, "2.2.1");
+                var (ty, tm, td) = TimeZoneHelper.ParseYmd(store.TodayYmd)!.Value;
+
+                // 2. `remind_offset_min` SQLite 持久化 + 改期/光轴/朝排自动联动平移 `ReminderAt` + Undo 原子回滚
+                string tenAm = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 10, 0, 0, tz));
+                string nine45Am = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 9, 45, 0, tz));
+                var offsetTask = store.CreateTask(new TaskDraft
+                {
+                    Title = "带提前15分钟提醒的组会",
+                    PlanAt = tenAm,
+                    ReminderAt = nine45Am,
+                    RemindOffsetMin = 15
+                })!;
+                ExpectEqual(offsetTask.RemindOffsetMin, 15, "RemindOffsetMin persisted in SQLite on CreateTask");
+
+                Expect(store.ScheduleTaskAtClock(offsetTask, store.TodayYmd, 15, 30), "Rescheduled task to 15:30 on timeline");
+                var at1530 = store.TodayTasks.First(t => t.RealTaskId == offsetTask.RealTaskId);
+                ExpectEqual(TimeZoneHelper.Hm(at1530.ReminderAt, tz), "15:15", "ReminderAt auto-shifted to 15:15 (-15m) on clock reschedule");
+
+                store.PerformUndo(store.UndoStack.First());
+                var undoneClock = store.TodayTasks.First(t => t.RealTaskId == offsetTask.RealTaskId);
+                ExpectEqual(TimeZoneHelper.Hm(undoneClock.PlanAt, tz), "10:00", "Undo restored PlanAt 10:00");
+                ExpectEqual(TimeZoneHelper.Hm(undoneClock.ReminderAt, tz), "09:45", "Undo restored ReminderAt 09:45");
+
+                store.RescheduleTask(undoneClock, 1);
+                string tomorrowYmd = TimeZoneHelper.ShiftYmd(store.TodayYmd, 1);
+                store.SelectDay(tomorrowYmd);
+                var tmrTask = store.SelectedDayTasks.First(t => t.RealTaskId == offsetTask.RealTaskId);
+                ExpectEqual(TimeZoneHelper.Ymd(tmrTask.ReminderAt, tz), tomorrowYmd, "RescheduleTask(+1d) shifted ReminderAt date to tomorrow");
+                ExpectEqual(TimeZoneHelper.Hm(tmrTask.ReminderAt, tz), "09:45", "RescheduleTask(+1d) preserved 09:45 reminder clock");
+
+                int appliedSlots = store.ApplyDailyPlanSlots(new List<DailyPlanSlot>
+                {
+                    new() { Selected = true, TaskId = tmrTask.RealTaskId, Title = tmrTask.Title, StartHm = "16:00", EndHm = "16:45", Reason = "下午空档" }
+                }, tomorrowYmd);
+                ExpectEqual(appliedSlots, 1, "ApplyDailyPlanSlots updated 1 task");
+                var slotShifted = store.SelectedDayTasks.First(t => t.RealTaskId == offsetTask.RealTaskId);
+                ExpectEqual(TimeZoneHelper.Hm(slotShifted.ReminderAt, tz), "15:45", "ApplyDailyPlanSlots shifted ReminderAt to 15:45");
+                store.SelectDay(store.TodayYmd);
+
+                // 3. 离线 `negID -> serverID` 转正时迁移 `reminder_deliveries`，杜绝联机同步后重复响铃
+                string cacheDbPath = Path.Combine(wsDir, "online_cache_mig.sqlite");
+                using (var cacheRepo = new LocalTaskRepository(cacheDbPath, seedStarterDataIfEmpty: false))
+                {
+                    string tempKey = "tmp_offline_rem_1";
+                    var offlineCreated = cacheRepo.CreateTask(new TaskDraft
+                    {
+                        Title = "离线已响铃任务",
+                        PlanAt = tenAm,
+                        ReminderAt = nine45Am,
+                        RemindOffsetMin = 15
+                    }, tz, useNegativeTempId: true, clientTempId: tempKey);
+                    Expect(offlineCreated.Id < 0, "Allocated negative temp ID for offline online-cache task");
+                    cacheRepo.MarkReminderDelivered(offlineCreated.Id, nine45Am);
+                    cacheRepo.EnqueueMutation(new MutationItem { MutationId = "m_rem_mig", Op = MutationOp.TaskCreate, TempId = tempKey });
+                    cacheRepo.CompleteOutboxPush(
+                        new HashSet<string> { "m_rem_mig" },
+                        new Dictionary<string, int> { [tempKey] = 501 },
+                        new Dictionary<string, (int Status, string Message)>());
+
+                    var dueAfterPromote = cacheRepo.FetchDueUndeliveredReminders(
+                        tz,
+                        TimeZoneHelper.Instant(ty, tm, td, 9, 50, 0, tz));
+                    Expect(!dueAfterPromote.Any(t => t.RealTaskId == 501), "Migrated reminder_deliveries prevents duplicate firing after negID -> 501 promotion");
+
+                    // 6. 远端 `cal_subs` 基线落库与增量 `cal_sub` 删除同步
+                    cacheRepo.ReplaceRemoteBaseline(
+                        Array.Empty<TaskList>(),
+                        Array.Empty<TaskTag>(),
+                        Array.Empty<TaskItem>(),
+                        Array.Empty<CompletionLogItem>(),
+                        new List<RemoteCalendarSubscription>
+                        {
+                            new() { Id = 88, Url = "https://cal.example.com/team.ics", Name = "团队日历", Color = "#3B6E8C" }
+                        });
+                    Expect(cacheRepo.FetchCalendarSubscriptions().Any(s => s.RemoteId == 88 && s.Name == "团队日历"), "Remote cal_sub #88 synced in baseline");
+                    cacheRepo.ApplyIncrementalDelta(new SyncPullResponse
+                    {
+                        Epoch = 1,
+                        NextSeq = 2,
+                        HasMore = false,
+                        FullReset = false,
+                        Today = store.TodayYmd,
+                        Upserts = new SyncUpsertPayload(),
+                        Deletes = new List<SyncDeleteRecord> { new() { Entity = "cal_sub", Id = 88 } }
+                    });
+                    Expect(!cacheRepo.FetchCalendarSubscriptions().Any(s => s.RemoteId == 88), "Remote cal_sub #88 removed on incremental delete");
+                }
+
+                // 4. RFC 5545 `.ics` `EXDATE` 与乱序（前置）`RECURRENCE-ID` 单次改期覆写去重
+                const string rfc5545OverrideIcs =
+                    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" +
+                    "BEGIN:VEVENT\r\nUID:team-standup-2026@guoqian\r\n" +
+                    "RECURRENCE-ID;TZID=Asia/Shanghai:20261216T090000\r\n" +
+                    "DTSTART;TZID=Asia/Shanghai:20261216T110000\r\n" +
+                    "DTEND;TZID=Asia/Shanghai:20261216T113000\r\n" +
+                    "SUMMARY:晨会改至11点\r\nEND:VEVENT\r\n" +
+                    "BEGIN:VEVENT\r\nUID:team-standup-2026@guoqian\r\n" +
+                    "DTSTART;TZID=Asia/Shanghai:20261214T090000\r\n" +
+                    "DTEND;TZID=Asia/Shanghai:20261214T093000\r\n" +
+                    "RRULE:FREQ=DAILY;COUNT=4\r\n" +
+                    "EXDATE;TZID=Asia/Shanghai:20261215T090000\r\n" +
+                    "SUMMARY:每日晨会\r\nEND:VEVENT\r\nEND:VCALENDAR";
+                var parsedOverrideEvents = IcsAndTimelineLayoutEngine.ParseIcsEvents(
+                    rfc5545OverrideIcs,
+                    9,
+                    "研发日历",
+                    "#3B6E8C",
+                    TimeZoneHelper.Instant(2026, 12, 14, 0, 0, 0, tz),
+                    TimeZoneHelper.Instant(2026, 12, 18, 23, 59, 0, tz),
+                    tz);
+                ExpectEqual(parsedOverrideEvents.Count, 3, "4-day RRULE minus 1 EXDATE with 1 RECURRENCE-ID override yields 3 events");
+                Expect(!parsedOverrideEvents.Any(e => TimeZoneHelper.Ymd(e.StartIso, tz) == "2026-12-15"), "EXDATE 2026-12-15 excluded");
+                var dec16Events = parsedOverrideEvents.Where(e => TimeZoneHelper.Ymd(e.StartIso, tz) == "2026-12-16").ToList();
+                ExpectEqual(dec16Events.Count, 1, "RECURRENCE-ID override deduplicated master occurrence");
+                ExpectEqual(dec16Events[0].Summary, "晨会改至11点", "RECURRENCE-ID override summary applied");
+                ExpectEqual(TimeZoneHelper.Hm(dec16Events[0].StartIso, tz), "11:00", "RECURRENCE-ID override time 11:00 applied");
+
+                // 5. 番茄钟 `FocusTickChanged` 解耦步进 + 自然结束落盘 `focus_minutes` + `SaveEveningReview` 保留已累计专注时长
+                int tickEvents = 0;
+                store.FocusTickChanged += () => tickEvents++;
+                store.SetFocusDurationMinutes(5);
+                store.ToggleFocusZipper(locked: true, taskTitle: "审计回归专注计时");
+                for (int s = 0; s < 300; s++)
+                {
+                    store.StepFocusSecond();
+                }
+                ExpectEqual(tickEvents, 299, "StepFocusSecond fires lightweight FocusTickChanged event for intermediate ticks");
+                ExpectEqual(store.IsFocusLocked, false, "Focus unlocked upon countdown reaching 0");
+                Expect((store.SelectedDayReview?.FocusMinutes ?? 0) >= 5, "Completed focus session persisted 5m into daily_reviews");
+                _ = store.SaveEveningReview(store.TodayYmd, "晚间复盘不覆盖白天的专注时长", deferRemainingToTomorrow: false);
+                Expect((store.SelectedDayReview?.FocusMinutes ?? 0) >= 5, "SaveEveningReview preserved accumulated FocusMinutes >= 5");
+
+                // 7. 云端 `/ai/parse-batch` 仅日期草稿与本地时刻/提醒词元融合补全
+                string rawNl = "明天上午9点半组会汇报 提前15分钟提醒";
+                string serverDateOnlyJson = $"{{\"tasks\":[{{\"title\":\"组会汇报\",\"plan_at\":\"{tomorrowYmd}\",\"priority\":1}}]}}";
+                var serverDecoded = AiAssistantClient.DecodeLlmTasksJson(serverDateOnlyJson, store.Lists, tz)!;
+                var enriched = AiAssistantClient.EnrichServerDraftsWithLocalTokens(serverDecoded, rawNl, store.Lists, store.Tags, tz);
+                ExpectEqual(TimeZoneHelper.Hm(enriched[0].PlanIso, tz), "09:30", "Enriched date-only server draft with local 09:30 clock");
+                ExpectEqual(enriched[0].RemindOffsetMin, 15, "Enriched date-only server draft with local 15m reminder offset");
+                ExpectEqual(TimeZoneHelper.Hm(enriched[0].ReminderIso, tz), "09:15", "Enriched date-only server draft computed 09:15 ReminderIso");
             }
             finally
             {

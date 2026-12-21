@@ -47,6 +47,8 @@ namespace GuoQianDesk.Core.Storage
             public string? PlanAt { get; init; }
             public bool UpdateReminderAt { get; init; }
             public string? ReminderAt { get; init; }
+            public bool UpdateRemindOffsetMin { get; init; }
+            public int? RemindOffsetMin { get; init; }
             public bool UpdateDurationMin { get; init; }
             public int? DurationMin { get; init; }
             public TaskBucket? Bucket { get; init; }
@@ -960,8 +962,8 @@ namespace GuoQianDesk.Core.Storage
                     ins.Transaction = tx;
                     ins.CommandText = @"
                         INSERT INTO tasks
-                        (id, client_temp_id, list_id, parent_id, title, notes, priority, due_at, plan_at, reminder_at, duration_min, bucket, recur_json, status, sort_order, updated_at)
-                        VALUES ($id, $ct, $lid, $pid, $t, $n, $p, $due, $plan, $rem, $dur, $b, $rec, 'pending', $so, $u);";
+                        (id, client_temp_id, list_id, parent_id, title, notes, priority, due_at, plan_at, reminder_at, remind_offset_min, duration_min, bucket, recur_json, status, sort_order, updated_at)
+                        VALUES ($id, $ct, $lid, $pid, $t, $n, $p, $due, $plan, $rem, $roff, $dur, $b, $rec, 'pending', $so, $u);";
                     ins.Parameters.AddWithValue("$id", (object?)explicitId ?? DBNull.Value);
                     ins.Parameters.AddWithValue("$ct", (object?)clientTempId ?? DBNull.Value);
                     ins.Parameters.AddWithValue("$lid", (object?)draft.ListId ?? DBNull.Value);
@@ -972,6 +974,7 @@ namespace GuoQianDesk.Core.Storage
                     ins.Parameters.AddWithValue("$due", (object?)effectiveDue ?? DBNull.Value);
                     ins.Parameters.AddWithValue("$plan", (object?)draft.PlanAt ?? DBNull.Value);
                     ins.Parameters.AddWithValue("$rem", (object?)draft.ReminderAt ?? DBNull.Value);
+                    ins.Parameters.AddWithValue("$roff", (object?)draft.RemindOffsetMin ?? DBNull.Value);
                     ins.Parameters.AddWithValue("$dur", (object?)draft.DurationMin ?? DBNull.Value);
                     ins.Parameters.AddWithValue("$b", safeBucket.ToString().ToLowerInvariant());
                     ins.Parameters.AddWithValue("$rec", (object?)recurJson ?? DBNull.Value);
@@ -1030,6 +1033,7 @@ namespace GuoQianDesk.Core.Storage
                 var nextDue = patch.UpdateDueAt ? patch.DueAt : cur.DueAt;
                 var nextPlan = patch.UpdatePlanAt ? patch.PlanAt : cur.PlanAt;
                 var nextRem = patch.UpdateReminderAt ? patch.ReminderAt : cur.ReminderAt;
+                var nextRemOff = patch.UpdateRemindOffsetMin ? patch.RemindOffsetMin : cur.RemindOffsetMin;
                 var nextDur = patch.UpdateDurationMin ? patch.DurationMin : cur.DurationMin;
                 var nextBucket = patch.Bucket ?? cur.Bucket;
                 var nextRecur = patch.UpdateRecur ? patch.Recur : cur.Recur;
@@ -1049,7 +1053,7 @@ namespace GuoQianDesk.Core.Storage
                     cmd.CommandText = @"
                         UPDATE tasks
                         SET title = $t, notes = $n, list_id = $lid, priority = $p,
-                            due_at = $due, plan_at = $plan, reminder_at = $rem, duration_min = $dur,
+                            due_at = $due, plan_at = $plan, reminder_at = $rem, remind_offset_min = $roff, duration_min = $dur,
                             bucket = $b, recur_json = $rec, updated_at = $u
                         WHERE id = $id;";
                     cmd.Parameters.AddWithValue("$t", nextTitle.Trim());
@@ -1059,6 +1063,7 @@ namespace GuoQianDesk.Core.Storage
                     cmd.Parameters.AddWithValue("$due", (object?)nextDue ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("$plan", (object?)nextPlan ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("$rem", (object?)nextRem ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("$roff", (object?)nextRemOff ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("$dur", (object?)nextDur ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("$b", nextBucket.ToString().ToLowerInvariant());
                     cmd.Parameters.AddWithValue("$rec", (object?)recurJson ?? DBNull.Value);
@@ -1624,6 +1629,23 @@ namespace GuoQianDesk.Core.Storage
                         updComp.Parameters.AddWithValue("$nid", oldNeg);
                         updComp.ExecuteNonQuery();
                     }
+
+                    using (var updRem = _conn.CreateCommand())
+                    {
+                        updRem.Transaction = tx;
+                        updRem.CommandText = "UPDATE OR IGNORE reminder_deliveries SET task_id = $sid WHERE task_id = $nid;";
+                        updRem.Parameters.AddWithValue("$sid", serverId);
+                        updRem.Parameters.AddWithValue("$nid", oldNeg);
+                        updRem.ExecuteNonQuery();
+                    }
+
+                    using (var cleanRem = _conn.CreateCommand())
+                    {
+                        cleanRem.Transaction = tx;
+                        cleanRem.CommandText = "DELETE FROM reminder_deliveries WHERE task_id = $nid;";
+                        cleanRem.Parameters.AddWithValue("$nid", oldNeg);
+                        cleanRem.ExecuteNonQuery();
+                    }
                 }
 
                 tx.Commit();
@@ -1635,7 +1657,8 @@ namespace GuoQianDesk.Core.Storage
             IReadOnlyList<TaskList> lists,
             IReadOnlyList<TaskTag> tags,
             IReadOnlyList<TaskItem> tasks,
-            IReadOnlyList<CompletionLogItem>? todayRecurringCompletions = null)
+            IReadOnlyList<CompletionLogItem>? todayRecurringCompletions = null,
+            IReadOnlyList<RemoteCalendarSubscription>? remoteCalendarSubscriptions = null)
         {
             lock (_lock)
             {
@@ -1673,6 +1696,22 @@ namespace GuoQianDesk.Core.Storage
                         }
                     }
                 }
+
+                if (remoteCalendarSubscriptions != null)
+                {
+                    var remoteIds = remoteCalendarSubscriptions.Select(s => s.Id).ToHashSet();
+                    if (remoteIds.Count == 0)
+                    {
+                        ExecNonQueryInTx(tx, "DELETE FROM calendar_subscriptions WHERE remote_id IS NOT NULL;");
+                    }
+                    else
+                    {
+                        string idCsv = string.Join(",", remoteIds);
+                        ExecNonQueryInTx(tx, $"DELETE FROM calendar_subscriptions WHERE remote_id IS NOT NULL AND remote_id NOT IN ({idCsv});");
+                    }
+                    foreach (var rSub in remoteCalendarSubscriptions)
+                        UpsertRemoteCalSubInTx(tx, rSub, nowIso);
+                }
                 tx.Commit();
             }
         }
@@ -1689,6 +1728,8 @@ namespace GuoQianDesk.Core.Storage
                     foreach (var g in pull.Upserts.Tags) UpsertTagInTx(tx, g, nowIso);
                 if (pull.Upserts.Tasks != null)
                     foreach (var t in pull.Upserts.Tasks.OrderBy(x => x.ParentId ?? 0)) UpsertTaskInTx(tx, t, nowIso);
+                if (pull.Upserts.CalSubs != null)
+                    foreach (var cs in pull.Upserts.CalSubs) UpsertRemoteCalSubInTx(tx, cs, nowIso);
 
                 foreach (var del in pull.Deletes)
                 {
@@ -1703,6 +1744,9 @@ namespace GuoQianDesk.Core.Storage
                             break;
                         case "tag":
                             ExecParamDelete(tx, "DELETE FROM tags WHERE id = $id;", del.Id);
+                            break;
+                        case "cal_sub":
+                            ExecParamDelete(tx, "DELETE FROM calendar_subscriptions WHERE remote_id = $id;", del.Id);
                             break;
                     }
                 }
@@ -2249,6 +2293,67 @@ namespace GuoQianDesk.Core.Storage
             return rawItems;
         }
 
+        private void UpsertRemoteCalSubInTx(SqliteTransaction tx, RemoteCalendarSubscription remoteSub, string nowIso)
+        {
+            int? localId = null;
+            string? oldUrl = null;
+            using (var find = _conn.CreateCommand())
+            {
+                find.Transaction = tx;
+                find.CommandText = "SELECT id, url FROM calendar_subscriptions WHERE remote_id = $rid OR (remote_id IS NULL AND url = $url) LIMIT 1;";
+                find.Parameters.AddWithValue("$rid", remoteSub.Id);
+                find.Parameters.AddWithValue("$url", remoteSub.Url);
+                using var r = find.ExecuteReader();
+                if (r.Read())
+                {
+                    localId = r.GetInt32(0);
+                    oldUrl = r.IsDBNull(1) ? null : r.GetString(1);
+                }
+            }
+
+            if (localId.HasValue)
+            {
+                bool urlChanged = oldUrl != null && !string.Equals(oldUrl, remoteSub.Url, StringComparison.Ordinal);
+                using var upd = _conn.CreateCommand();
+                upd.Transaction = tx;
+                upd.CommandText = @"
+                    UPDATE calendar_subscriptions
+                    SET remote_id = $rid, url = $url, name = $name, color = $col,
+                        raw_ics_cache = CASE WHEN $chg = 1 THEN NULL ELSE raw_ics_cache END,
+                        last_fetched_at = COALESCE($lf, last_fetched_at),
+                        last_error = $le, updated_at = $up
+                    WHERE id = $lid;";
+                upd.Parameters.AddWithValue("$rid", remoteSub.Id);
+                upd.Parameters.AddWithValue("$url", remoteSub.Url);
+                upd.Parameters.AddWithValue("$name", remoteSub.Name);
+                upd.Parameters.AddWithValue("$col", string.IsNullOrEmpty(remoteSub.Color) ? "#C8362B" : remoteSub.Color);
+                upd.Parameters.AddWithValue("$chg", urlChanged ? 1 : 0);
+                upd.Parameters.AddWithValue("$lf", (object?)remoteSub.LastFetchedAt ?? DBNull.Value);
+                upd.Parameters.AddWithValue("$le", (object?)remoteSub.LastError ?? DBNull.Value);
+                upd.Parameters.AddWithValue("$up", nowIso);
+                upd.Parameters.AddWithValue("$lid", localId.Value);
+                upd.ExecuteNonQuery();
+            }
+            else
+            {
+                using var ins = _conn.CreateCommand();
+                ins.Transaction = tx;
+                ins.CommandText = @"
+                    INSERT INTO calendar_subscriptions
+                    (remote_id, url, name, color, raw_ics_cache, last_fetched_at, last_error, created_at, updated_at)
+                    VALUES ($rid, $url, $name, $col, NULL, $lf, $le, $cr, $up);";
+                ins.Parameters.AddWithValue("$rid", remoteSub.Id);
+                ins.Parameters.AddWithValue("$url", remoteSub.Url);
+                ins.Parameters.AddWithValue("$name", remoteSub.Name);
+                ins.Parameters.AddWithValue("$col", string.IsNullOrEmpty(remoteSub.Color) ? "#C8362B" : remoteSub.Color);
+                ins.Parameters.AddWithValue("$lf", (object?)remoteSub.LastFetchedAt ?? DBNull.Value);
+                ins.Parameters.AddWithValue("$le", (object?)remoteSub.LastError ?? DBNull.Value);
+                ins.Parameters.AddWithValue("$cr", remoteSub.CreatedAt ?? nowIso);
+                ins.Parameters.AddWithValue("$up", nowIso);
+                ins.ExecuteNonQuery();
+            }
+        }
+
         private void UpsertListInTx(SqliteTransaction tx, TaskList list, string nowIso)
         {
             using var cmd = _conn.CreateCommand();
@@ -2657,6 +2762,26 @@ namespace GuoQianDesk.Core.Storage
                 DeferredCount = deferredCount,
                 UpdatedAt = nowIso
             };
+        }
+
+        public void AddFocusMinutes(string dayYmd, int minutes)
+        {
+            if (minutes <= 0) return;
+            var nowIso = TimeZoneHelper.FormatIso(DateTimeOffset.UtcNow);
+            lock (_lock)
+            {
+                using var cmd = _conn.CreateCommand();
+                cmd.CommandText = @"
+                    INSERT INTO daily_reviews (day_ymd, reflection_text, completed_count, focus_minutes, deferred_count, updated_at)
+                    VALUES ($d, '', 0, $fm, 0, $up)
+                    ON CONFLICT(day_ymd) DO UPDATE SET
+                        focus_minutes = daily_reviews.focus_minutes + excluded.focus_minutes,
+                        updated_at = excluded.updated_at;";
+                cmd.Parameters.AddWithValue("$d", dayYmd);
+                cmd.Parameters.AddWithValue("$fm", minutes);
+                cmd.Parameters.AddWithValue("$up", nowIso);
+                cmd.ExecuteNonQuery();
+            }
         }
 
         public List<TaskItem> FetchDueUndeliveredReminders(TimeZoneInfo tz, DateTimeOffset? now = null)

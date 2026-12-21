@@ -11,6 +11,7 @@ public struct WindowSunlightAtmosphereLayer: View {
     public let intensity: WorkspaceCoordinator.AmbientVisualIntensity
     public let particleKind: SeasonalSealEngine.AtmosphericParticleKind
     public let timeZone: TimeZone
+    public var isSurfaceVisible: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -19,17 +20,19 @@ public struct WindowSunlightAtmosphereLayer: View {
         themeStyle: WorkspaceCoordinator.ThemeStyle,
         intensity: WorkspaceCoordinator.AmbientVisualIntensity = .full,
         particleKind: SeasonalSealEngine.AtmosphericParticleKind = .winterSnow,
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        isSurfaceVisible: Bool = true
     ) {
         self.palette = palette
         self.themeStyle = themeStyle
         self.intensity = intensity
         self.particleKind = particleKind
         self.timeZone = timeZone
+        self.isSurfaceVisible = isSurfaceVisible
     }
 
     public var body: some View {
-        let paused = reduceMotion || intensity == .subtle
+        let paused = reduceMotion || intensity == .subtle || !isSurfaceVisible
         TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: paused)) { timeline in
             let now = timeline.date
             let t = paused ? 0.0 : now.timeIntervalSinceReferenceDate

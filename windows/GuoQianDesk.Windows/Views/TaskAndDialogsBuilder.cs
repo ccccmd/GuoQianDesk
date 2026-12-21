@@ -11,6 +11,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using GuoQianDesk.Core.Models;
 using GuoQianDesk.Core.Store;
 using GuoQianDesk.Core.Sync;
@@ -106,7 +107,7 @@ namespace GuoQianDesk.Windows.Views
                         task.FruitKind,
                         overdueDays > 0,
                         palette));
-                    await Task.Delay(115);
+                    await Task.Delay(320);
                     onToggleComplete(task);
                 });
             checkBtn.IsEnabled = !task.VirtualOccurrence;
@@ -118,6 +119,7 @@ namespace GuoQianDesk.Windows.Views
             // 2. 标题 + 子任务迷你竹签串 + 面包出炉 / 网球连打徽标 + 标签副行
             var centerCol = new StackPanel
             {
+                Tag = isSyntheticLog ? null : "GQ_Interactive",
                 Orientation = Orientation.Vertical,
                 VerticalAlignment = VerticalAlignment.Center,
                 Background = Brushes.Transparent,
@@ -484,6 +486,7 @@ namespace GuoQianDesk.Windows.Views
 
                 var subBox = new TextBox
                 {
+                    Tag = $"GQ_SubtaskInput:{task.Id}",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 11,
                     Foreground = OrchardTheme.Brush(palette.Ink),
@@ -497,7 +500,7 @@ namespace GuoQianDesk.Windows.Views
                 };
                 subBox.PreviewKeyDown += (_, e) =>
                 {
-                    if (e.Key == Key.Enter)
+                    if (e.Key == Key.Enter && e.ImeProcessedKey == Key.None)
                     {
                         e.Handled = true;
                         string t = subBox.Text.Trim();
@@ -592,19 +595,22 @@ namespace GuoQianDesk.Windows.Views
             }
             else
             {
-                var toToday = new MenuItem { Header = "改期至今天" };
-                toToday.Click += (_, _) => onReschedule(0);
-                ctxMenu.Items.Add(toToday);
+                if (task.Recur == null && !task.VirtualOccurrence)
+                {
+                    var toToday = new MenuItem { Header = "改期至今天" };
+                    toToday.Click += (_, _) => onReschedule(0);
+                    ctxMenu.Items.Add(toToday);
 
-                var toTmr = new MenuItem { Header = "顺延至明天" };
-                toTmr.Click += (_, _) => onReschedule(1);
-                ctxMenu.Items.Add(toTmr);
+                    var toTmr = new MenuItem { Header = "顺延至明天" };
+                    toTmr.Click += (_, _) => onReschedule(1);
+                    ctxMenu.Items.Add(toTmr);
 
-                var toNextWk = new MenuItem { Header = "顺延至 7 天后" };
-                toNextWk.Click += (_, _) => onReschedule(7);
-                ctxMenu.Items.Add(toNextWk);
+                    var toNextWk = new MenuItem { Header = "顺延至 7 天后" };
+                    toNextWk.Click += (_, _) => onReschedule(7);
+                    ctxMenu.Items.Add(toNextWk);
 
-                ctxMenu.Items.Add(new Separator());
+                    ctxMenu.Items.Add(new Separator());
+                }
 
                 var moveSubMenu = new MenuItem { Header = "移入清单" };
                 foreach (var lst in lists)
@@ -797,7 +803,8 @@ namespace GuoQianDesk.Windows.Views
         private readonly Action _onErase;
         private readonly Func<string, string, Task<List<DecomposeStepItem>>>? _onAiDecompose;
         private readonly Action<List<DecomposeStepItem>>? _onCommitDecomposedSteps;
-        private readonly Action? _onPinAsCountdown;
+        private readonly Action<string, string, int?>? _onPinAsCountdown;
+        private readonly DispatcherTimer _discardResetTimer;
 
         private string _titleValue;
         private string _notesValue;
@@ -819,7 +826,7 @@ namespace GuoQianDesk.Windows.Views
             Action onErase,
             Func<string, string, Task<List<DecomposeStepItem>>>? onAiDecompose = null,
             Action<List<DecomposeStepItem>>? onCommitDecomposedSteps = null,
-            Action? onPinAsCountdown = null)
+            Action<string, string, int?>? onPinAsCountdown = null)
         {
             Owner = owner;
             _task = task;
@@ -839,6 +846,18 @@ namespace GuoQianDesk.Windows.Views
             _priorityValue = task.Priority;
             _selectedListId = task.ListId;
 
+            _discardResetTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            _discardResetTimer.Tick += (_, _) =>
+            {
+                _discardResetTimer.Stop();
+                if (_confirmDiscard)
+                {
+                    _confirmDiscard = false;
+                    RebuildUi();
+                }
+            };
+            Closed += (_, _) => _discardResetTimer.Stop();
+
             Title = "编辑果签";
             Width = 316;
             SizeToContent = SizeToContent.Height;
@@ -855,10 +874,15 @@ namespace GuoQianDesk.Windows.Views
                 var hwnd = new WindowInteropHelper(this).Handle;
                 TrayAndWin32Controller.HideFromAltTab(hwnd);
             };
+            OrchardTheme.AttachSubWindowWorkAreaClamp(this, owner);
 
             PreviewKeyDown += (_, e) =>
             {
-                if (e.IsRepeat) return; // 严守 AGENTS.md：拦截系统长按连发 keydown 跳过二次确认
+                if (e.IsRepeat)
+                {
+                    e.Handled = true;
+                    return;
+                }
                 if (e.Key == Key.Escape)
                 {
                     e.Handled = true;
@@ -872,36 +896,55 @@ namespace GuoQianDesk.Windows.Views
         private bool IsDirty =>
             _titleValue != _task.Title ||
             _notesValue != _task.Notes ||
-            _priorityValue != _task.Priority;
+            _priorityValue != _task.Priority ||
+            _selectedListId != _task.ListId;
 
         private void RequestSafeClose()
         {
             if (IsDirty && !_confirmDiscard)
             {
                 _confirmDiscard = true;
+                _discardResetTimer.Stop();
+                _discardResetTimer.Start();
                 RebuildUi();
                 return;
             }
+            _discardResetTimer.Stop();
             _confirmDiscard = false;
             Close();
         }
 
-        private void SaveIfDirty()
+        private bool SaveIfDirty()
         {
-            if (!IsDirty) return;
             string clean = _titleValue.Trim();
-            if (!string.IsNullOrEmpty(clean))
+            if (string.IsNullOrEmpty(clean)) return false;
+            if (!IsDirty) return true;
+
+            if (_selectedListId != _task.ListId)
+            {
+                _onMoveList(_selectedListId);
+            }
+            if (clean != _task.Title || _notesValue != _task.Notes || _priorityValue != _task.Priority)
             {
                 _onSave(clean, _notesValue, _priorityValue);
             }
+            return true;
         }
 
         private void RebuildUi()
         {
             var col = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(12) };
 
-            // 顶栏：编辑果签 + 二次确认关闭钮
-            var topGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            // 顶栏：编辑果签（可拖拽）+ 二次确认关闭钮
+            var topGrid = new Grid { Margin = new Thickness(0, 0, 0, 8), Background = Brushes.Transparent };
+            topGrid.MouseLeftButtonDown += (_, e) =>
+            {
+                if (e.ButtonState == MouseButtonState.Pressed &&
+                    !OrchardTheme.IsInteractiveElement(e.OriginalSource as DependencyObject))
+                {
+                    try { DragMove(); } catch { }
+                }
+            };
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -1035,7 +1078,7 @@ namespace GuoQianDesk.Windows.Views
             listRow.Children.Add(OrchardTheme.CreateBareButton(inboxBorder, "移回收集箱", onClick: () =>
             {
                 _selectedListId = null;
-                _onMoveList(null);
+                _confirmDiscard = false;
                 RebuildUi();
             }));
 
@@ -1087,7 +1130,7 @@ namespace GuoQianDesk.Windows.Views
                 listRow.Children.Add(OrchardTheme.CreateBareButton(lstBorder, capturedList.Name, onClick: () =>
                 {
                     _selectedListId = capturedList.Id;
-                    _onMoveList(capturedList.Id);
+                    _confirmDiscard = false;
                     RebuildUi();
                 }));
             }
@@ -1137,23 +1180,26 @@ namespace GuoQianDesk.Windows.Views
             Grid.SetColumn(prioLeft, 0);
             prioGrid.Children.Add(prioLeft);
 
-            var dateRight = new StackPanel { Orientation = Orientation.Horizontal };
-            dateRight.Children.Add(CreateSmallOutlineAction("今天", _palette, () =>
+            if (_task.Recur == null && !_task.VirtualOccurrence)
             {
-                SaveIfDirty();
-                _onReschedule(0);
-                Close();
-            }));
-            var tmrBtn = CreateSmallOutlineAction("明天", _palette, () =>
-            {
-                SaveIfDirty();
-                _onReschedule(1);
-                Close();
-            });
-            tmrBtn.Margin = new Thickness(4, 0, 0, 0);
-            dateRight.Children.Add(tmrBtn);
-            Grid.SetColumn(dateRight, 1);
-            prioGrid.Children.Add(dateRight);
+                var dateRight = new StackPanel { Orientation = Orientation.Horizontal };
+                dateRight.Children.Add(CreateSmallOutlineAction("今天", _palette, () =>
+                {
+                    if (!SaveIfDirty()) return;
+                    _onReschedule(0);
+                    Close();
+                }));
+                var tmrBtn = CreateSmallOutlineAction("明天", _palette, () =>
+                {
+                    if (!SaveIfDirty()) return;
+                    _onReschedule(1);
+                    Close();
+                });
+                tmrBtn.Margin = new Thickness(4, 0, 0, 0);
+                dateRight.Children.Add(tmrBtn);
+                Grid.SetColumn(dateRight, 1);
+                prioGrid.Children.Add(dateRight);
+            }
             col.Children.Add(prioGrid);
 
             // 灵犀拆解步骤 & 设为吉日倒数签快捷行
@@ -1194,8 +1240,8 @@ namespace GuoQianDesk.Windows.Views
                 {
                     smartTools.Children.Add(CreateSmallOutlineAction("设为倒数签", _palette, () =>
                     {
-                        SaveIfDirty();
-                        _onPinAsCountdown();
+                        if (!SaveIfDirty()) return;
+                        _onPinAsCountdown(_titleValue.Trim(), _notesValue, _selectedListId);
                         Close();
                     }));
                 }
@@ -1314,10 +1360,8 @@ namespace GuoQianDesk.Windows.Views
             };
             footerRow.Children.Add(OrchardTheme.CreateBareButton(saveCard, "保存修改", onClick: () =>
             {
-                string clean = _titleValue.Trim();
-                if (!string.IsNullOrEmpty(clean))
+                if (SaveIfDirty())
                 {
-                    _onSave(clean, _notesValue, _priorityValue);
                     Close();
                 }
             }));
@@ -1362,7 +1406,20 @@ namespace GuoQianDesk.Windows.Views
     // =========================================================================
     public sealed class SpotlightQuickCaptureWindow : Window
     {
-        public SpotlightQuickCaptureWindow(WorkspaceCoordinator store, Rect monitorWorkArea)
+        private bool _isClosing;
+
+        public SpotlightQuickCaptureWindow(
+            WorkspaceCoordinator store,
+            Rect monitorWorkArea,
+            Action? onOpenSealCabinet = null,
+            Action? onOpenDayPoster = null,
+            Action<TaskItem>? onSelectTask = null,
+            Action<string>? onOpenAiComposer = null,
+            Action? onOpenCountdowns = null,
+            Action? onOpenDailyPlan = null,
+            Action? onOpenEveningReview = null,
+            Action? onEnsureExpandedStage = null,
+            Action? onToggleDesktopVisibility = null)
         {
             var palette = OrchardPalette.Resolve(store.CurrentTheme);
 
@@ -1385,24 +1442,40 @@ namespace GuoQianDesk.Windows.Views
                 var hwnd = new WindowInteropHelper(this).Handle;
                 TrayAndWin32Controller.HideFromAltTab(hwnd);
             };
+            OrchardTheme.AttachSubWindowWorkAreaClamp(this, null);
+
+            void SafeClose()
+            {
+                if (_isClosing) return;
+                _isClosing = true;
+                try { Close(); } catch { }
+            }
 
             Deactivated += (_, _) =>
             {
-                if (IsVisible) Close();
+                if (!_isClosing && IsVisible) SafeClose();
             };
 
             var paletteCtrl = VisualSpectaclesBuilder.CreateCommandPaletteControl(
                 store,
                 palette,
-                onOpenSealCabinet: Close,
-                onOpenDayPoster: Close,
+                onOpenSealCabinet: () => { SafeClose(); onOpenSealCabinet?.Invoke(); },
+                onOpenDayPoster: () => { SafeClose(); onOpenDayPoster?.Invoke(); },
                 onSelectTask: tapped =>
                 {
-                    if (TimeZoneHelper.Ymd(tapped.EffectiveIso, store.ActiveTimeZone) is string ymd)
+                    SafeClose();
+                    if (onSelectTask != null)
+                        onSelectTask(tapped);
+                    else if (TimeZoneHelper.Ymd(tapped.EffectiveIso, store.ActiveTimeZone) is string ymd)
                         store.SelectDay(ymd);
-                    Close();
                 },
-                onClose: Close);
+                onClose: SafeClose,
+                onOpenAiComposer: () => { SafeClose(); onOpenAiComposer?.Invoke(""); },
+                onOpenCountdowns: () => { SafeClose(); onOpenCountdowns?.Invoke(); },
+                onOpenDailyPlan: () => { SafeClose(); onOpenDailyPlan?.Invoke(); },
+                onOpenEveningReview: () => { SafeClose(); onOpenEveningReview?.Invoke(); },
+                onEnsureExpandedStage: onEnsureExpandedStage,
+                onToggleDesktopVisibility: onToggleDesktopVisibility);
             paletteCtrl.Margin = new Thickness(16);
             Content = paletteCtrl;
         }
@@ -1444,6 +1517,7 @@ namespace GuoQianDesk.Windows.Views
         private string _icsNameInput = "";
         private string? _icsStatusMessage;
         private bool _isFetchingIcs;
+        private ScrollViewer? _activeScroller;
 
         public StorageSettingsWindow(Window owner, WorkspaceCoordinator store)
         {
@@ -1475,6 +1549,7 @@ namespace GuoQianDesk.Windows.Views
                 var hwnd = new WindowInteropHelper(this).Handle;
                 TrayAndWin32Controller.HideFromAltTab(hwnd);
             };
+            OrchardTheme.AttachSubWindowWorkAreaClamp(this, owner);
 
             PreviewKeyDown += (_, e) =>
             {
@@ -1490,6 +1565,7 @@ namespace GuoQianDesk.Windows.Views
 
         private void RebuildUi()
         {
+            double savedScroll = _activeScroller?.VerticalOffset ?? 0.0;
             var palette = OrchardPalette.Resolve(_store.CurrentTheme);
             var rootGrid = new Grid { Margin = new Thickness(14) };
             rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -1540,6 +1616,11 @@ namespace GuoQianDesk.Windows.Views
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             };
+            _activeScroller = scroller;
+            if (savedScroll > 0.5)
+            {
+                scroller.Loaded += (_, _) => scroller.ScrollToVerticalOffset(savedScroll);
+            }
             var bodyCol = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 0, 4, 0) };
 
             if (!string.IsNullOrEmpty(_store.SyncErrorBanner))
@@ -2341,7 +2422,7 @@ namespace GuoQianDesk.Windows.Views
 
             sec3.Children.Add(new TextBlock
             {
-                Text = "窗口内快捷键：Ctrl+E 展卷/折叠月历  ·  Ctrl+, 打开设置",
+                Text = "窗口内快捷键：Ctrl+E 展卷/折叠月历  ·  Ctrl+H / Ctrl+W 隐藏至托盘  ·  Ctrl+, 设置",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 10,
                 Foreground = OrchardTheme.Brush(palette.InkFaint),

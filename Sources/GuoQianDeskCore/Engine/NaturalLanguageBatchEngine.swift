@@ -346,14 +346,20 @@ public enum NaturalLanguageBatchEngine {
             return a.sort_order < b.sort_order
         }
 
-        // 计算起始排布分钟（若为今天，从当前时刻向上取整 15m 起排，且不早于 08:30）
+        // 计算起始排布分钟（若为今天，从当前时刻向上取整 15m 起排，且不早于 08:30；深夜 >=22:45 回落全天排布以免夜间打开空白）
         var cursorMin = 9 * 60
+        var dayLimitMin = 21 * 60 + 30
         if dateYMD == todayYMD {
             let wp = TimeZoneHelper.wallParts(of: now, in: tz)
             let roundedNow = ((wp.hour * 60 + wp.minute + 14) / 15) * 15
-            cursorMin = max(8 * 60 + 30, roundedNow)
+            if roundedNow >= 22 * 60 + 45 {
+                cursorMin = 9 * 60
+                dayLimitMin = 23 * 60 + 30
+            } else {
+                cursorMin = max(8 * 60 + 30, roundedNow)
+                dayLimitMin = max(21 * 60 + 30, min(23 * 60 + 45, cursorMin + 180))
+            }
         }
-        let dayLimitMin = 21 * 60 + 30
         var continuousPackedMin = 0
         var proposed: [DailyPlanSlot] = []
 

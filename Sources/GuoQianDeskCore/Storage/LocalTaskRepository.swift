@@ -738,13 +738,13 @@ public final class LocalTaskRepository: @unchecked Sendable {
             let sql: String
             if assignedID != nil {
                 sql = """
-                INSERT INTO tasks (id, client_temp_id, list_id, parent_id, title, notes, priority, due_at, plan_at, reminder_at, duration_min, bucket, recur_json, status, sort_order, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?);
+                INSERT INTO tasks (id, client_temp_id, list_id, parent_id, title, notes, priority, due_at, plan_at, reminder_at, remind_offset_min, duration_min, bucket, recur_json, status, sort_order, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?);
                 """
             } else {
                 sql = """
-                INSERT INTO tasks (client_temp_id, list_id, parent_id, title, notes, priority, due_at, plan_at, reminder_at, duration_min, bucket, recur_json, status, sort_order, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?);
+                INSERT INTO tasks (client_temp_id, list_id, parent_id, title, notes, priority, due_at, plan_at, reminder_at, remind_offset_min, duration_min, bucket, recur_json, status, sort_order, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?);
                 """
             }
 
@@ -763,6 +763,7 @@ public final class LocalTaskRepository: @unchecked Sendable {
             SQLiteDatabase.bindText(ins, index: idx, finalDue); idx += 1
             SQLiteDatabase.bindText(ins, index: idx, draft.plan_at); idx += 1
             SQLiteDatabase.bindText(ins, index: idx, draft.reminder_at); idx += 1
+            SQLiteDatabase.bindInt(ins, index: idx, draft.remind_offset_min); idx += 1
             SQLiteDatabase.bindInt(ins, index: idx, draft.duration_min); idx += 1
             SQLiteDatabase.bindText(ins, index: idx, finalBucket.rawValue); idx += 1
             SQLiteDatabase.bindText(ins, index: idx, recurStr); idx += 1
@@ -804,6 +805,7 @@ public final class LocalTaskRepository: @unchecked Sendable {
         public var due_at: String??
         public var plan_at: String??
         public var reminder_at: String??
+        public var remind_offset_min: Int??
         public var duration_min: Int??
         public var bucket: TaskBucket?
         public var recur: RecurRule??
@@ -816,6 +818,7 @@ public final class LocalTaskRepository: @unchecked Sendable {
             due_at: String?? = nil,
             plan_at: String?? = nil,
             reminder_at: String?? = nil,
+            remind_offset_min: Int?? = nil,
             duration_min: Int?? = nil,
             bucket: TaskBucket? = nil,
             recur: RecurRule?? = nil
@@ -827,6 +830,7 @@ public final class LocalTaskRepository: @unchecked Sendable {
             self.due_at = due_at
             self.plan_at = plan_at
             self.reminder_at = reminder_at
+            self.remind_offset_min = remind_offset_min
             self.duration_min = duration_min
             self.bucket = bucket
             self.recur = recur
@@ -844,6 +848,7 @@ public final class LocalTaskRepository: @unchecked Sendable {
         let nextDue = patch.due_at ?? cur.due_at
         let nextPlan = patch.plan_at ?? cur.plan_at
         let nextReminder = patch.reminder_at ?? cur.reminder_at
+        let nextRemindOff = patch.remind_offset_min ?? cur.remind_offset_min
         let nextDuration = patch.duration_min ?? cur.duration_min
         var nextBucket = patch.bucket ?? cur.bucket
         var nextRecur = patch.recur ?? cur.recur
@@ -862,7 +867,7 @@ public final class LocalTaskRepository: @unchecked Sendable {
                 sql: """
                 UPDATE tasks
                 SET title = ?, notes = ?, list_id = ?, priority = ?, due_at = ?, plan_at = ?,
-                    reminder_at = ?, duration_min = ?, bucket = ?, recur_json = ?, updated_at = ?
+                    reminder_at = ?, remind_offset_min = ?, duration_min = ?, bucket = ?, recur_json = ?, updated_at = ?
                 WHERE id = ?;
                 """
             )
@@ -874,11 +879,12 @@ public final class LocalTaskRepository: @unchecked Sendable {
             SQLiteDatabase.bindText(stmt, index: 5, nextDue)
             SQLiteDatabase.bindText(stmt, index: 6, nextPlan)
             SQLiteDatabase.bindText(stmt, index: 7, nextReminder)
-            SQLiteDatabase.bindInt(stmt, index: 8, nextDuration)
-            SQLiteDatabase.bindText(stmt, index: 9, nextBucket.rawValue)
-            SQLiteDatabase.bindText(stmt, index: 10, recurStr)
-            SQLiteDatabase.bindText(stmt, index: 11, nowISO)
-            SQLiteDatabase.bindInt(stmt, index: 12, id)
+            SQLiteDatabase.bindInt(stmt, index: 8, nextRemindOff)
+            SQLiteDatabase.bindInt(stmt, index: 9, nextDuration)
+            SQLiteDatabase.bindText(stmt, index: 10, nextBucket.rawValue)
+            SQLiteDatabase.bindText(stmt, index: 11, recurStr)
+            SQLiteDatabase.bindText(stmt, index: 12, nowISO)
+            SQLiteDatabase.bindInt(stmt, index: 13, id)
             try SQLiteDatabase.stepDone(stmt, conn, context: "更新任务 #\(id)")
         }
 
@@ -1376,6 +1382,21 @@ public final class LocalTaskRepository: @unchecked Sendable {
                     SQLiteDatabase.bindInt(updComp, index: 1, serverID)
                     SQLiteDatabase.bindInt(updComp, index: 2, negID)
                     try SQLiteDatabase.stepDone(updComp, conn, context: "更新晋升任务的完成记录")
+
+                    // 5. 同步迁移提醒已投递去重记录，防止离线新建任务触发提醒后因主键晋升重复弹窗
+                    let updRem = try SQLiteDatabase.prepare(
+                        conn,
+                        sql: "UPDATE OR IGNORE reminder_deliveries SET task_id = ? WHERE task_id = ?;"
+                    )
+                    defer { sqlite3_finalize(updRem) }
+                    SQLiteDatabase.bindInt(updRem, index: 1, serverID)
+                    SQLiteDatabase.bindInt(updRem, index: 2, negID)
+                    try SQLiteDatabase.stepDone(updRem, conn, context: "迁移晋升任务的提醒投递记录")
+
+                    let cleanRem = try SQLiteDatabase.prepare(conn, sql: "DELETE FROM reminder_deliveries WHERE task_id = ?;")
+                    defer { sqlite3_finalize(cleanRem) }
+                    SQLiteDatabase.bindInt(cleanRem, index: 1, negID)
+                    try SQLiteDatabase.stepDone(cleanRem, conn, context: "清理旧负数任务提醒投递记录")
                 }
             }
         }
@@ -1386,7 +1407,8 @@ public final class LocalTaskRepository: @unchecked Sendable {
         lists: [TaskList],
         tags: [TaskTag],
         tasks: [TaskItem],
-        todayRecurringCompletions: [CompletionLogItem] = []
+        todayRecurringCompletions: [CompletionLogItem] = [],
+        remoteCalendarSubscriptions: [RemoteCalendarSubscription]? = nil
     ) throws {
         let nowISO = TimeZoneHelper.formatISO(Date())
         try db.inTransaction { conn in
@@ -1429,6 +1451,19 @@ public final class LocalTaskRepository: @unchecked Sendable {
                     try SQLiteDatabase.stepDone(ins, conn, context: "同步远端今日循环打卡日志")
                 }
             }
+
+            if let remoteSubs = remoteCalendarSubscriptions {
+                let remoteIDs = Set(remoteSubs.map(\.id))
+                if remoteIDs.isEmpty {
+                    try SQLiteDatabase.execRaw(conn, sql: "DELETE FROM calendar_subscriptions WHERE remote_id IS NOT NULL;")
+                } else {
+                    let idList = remoteIDs.map(String.init).joined(separator: ",")
+                    try SQLiteDatabase.execRaw(conn, sql: "DELETE FROM calendar_subscriptions WHERE remote_id IS NOT NULL AND remote_id NOT IN (\(idList));")
+                }
+                for rSub in remoteSubs {
+                    try Self.upsertRemoteCalSubInTx(conn, remoteSub: rSub, nowISO: nowISO)
+                }
+            }
         }
     }
 
@@ -1444,6 +1479,9 @@ public final class LocalTaskRepository: @unchecked Sendable {
             let sortedTasks = (pull.upserts.tasks ?? []).sorted { ($0.parent_id ?? 0) < ($1.parent_id ?? 0) }
             for task in sortedTasks {
                 try Self.upsertTaskInTx(conn, task: task, nowISO: nowISO)
+            }
+            for rSub in (pull.upserts.cal_subs ?? []) {
+                try Self.upsertRemoteCalSubInTx(conn, remoteSub: rSub, nowISO: nowISO)
             }
             for del in pull.deletes {
                 switch del.entity {
@@ -1466,6 +1504,11 @@ public final class LocalTaskRepository: @unchecked Sendable {
                     defer { sqlite3_finalize(s) }
                     SQLiteDatabase.bindInt(s, index: 1, del.id)
                     try SQLiteDatabase.stepDone(s, conn, context: "增量删除标签")
+                case "cal_sub":
+                    let s = try SQLiteDatabase.prepare(conn, sql: "DELETE FROM calendar_subscriptions WHERE remote_id = ?;")
+                    defer { sqlite3_finalize(s) }
+                    SQLiteDatabase.bindInt(s, index: 1, del.id)
+                    try SQLiteDatabase.stepDone(s, conn, context: "增量删除远端日历订阅")
                 default:
                     break
                 }
@@ -1904,6 +1947,62 @@ public final class LocalTaskRepository: @unchecked Sendable {
         }
     }
 
+    private static func upsertRemoteCalSubInTx(_ conn: OpaquePointer, remoteSub: RemoteCalendarSubscription, nowISO: String) throws {
+        let find = try SQLiteDatabase.prepare(
+            conn,
+            sql: "SELECT id, url FROM calendar_subscriptions WHERE remote_id = ? OR (remote_id IS NULL AND url = ?) LIMIT 1;"
+        )
+        defer { sqlite3_finalize(find) }
+        SQLiteDatabase.bindInt(find, index: 1, remoteSub.id)
+        SQLiteDatabase.bindText(find, index: 2, remoteSub.url)
+
+        if sqlite3_step(find) == SQLITE_ROW, let localID = SQLiteDatabase.colInt(find, 0) {
+            let oldURL = SQLiteDatabase.colString(find, 1)
+            let urlChanged = (oldURL != nil && oldURL != remoteSub.url)
+            let upd = try SQLiteDatabase.prepare(
+                conn,
+                sql: """
+                UPDATE calendar_subscriptions
+                SET remote_id = ?, url = ?, name = ?, color = ?,
+                    raw_ics_cache = CASE WHEN ? = 1 THEN NULL ELSE raw_ics_cache END,
+                    last_fetched_at = COALESCE(?, last_fetched_at),
+                    last_error = ?, updated_at = ?
+                WHERE id = ?;
+                """
+            )
+            defer { sqlite3_finalize(upd) }
+            SQLiteDatabase.bindInt(upd, index: 1, remoteSub.id)
+            SQLiteDatabase.bindText(upd, index: 2, remoteSub.url)
+            SQLiteDatabase.bindText(upd, index: 3, remoteSub.name)
+            SQLiteDatabase.bindText(upd, index: 4, remoteSub.color)
+            SQLiteDatabase.bindInt(upd, index: 5, urlChanged ? 1 : 0)
+            SQLiteDatabase.bindText(upd, index: 6, remoteSub.last_fetched_at)
+            SQLiteDatabase.bindText(upd, index: 7, remoteSub.last_error)
+            SQLiteDatabase.bindText(upd, index: 8, nowISO)
+            SQLiteDatabase.bindInt(upd, index: 9, localID)
+            try SQLiteDatabase.stepDone(upd, conn, context: "同步更新远端日历订阅 #\(remoteSub.id)")
+        } else {
+            let ins = try SQLiteDatabase.prepare(
+                conn,
+                sql: """
+                INSERT INTO calendar_subscriptions
+                (remote_id, url, name, color, raw_ics_cache, last_fetched_at, last_error, created_at, updated_at)
+                VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?);
+                """
+            )
+            defer { sqlite3_finalize(ins) }
+            SQLiteDatabase.bindInt(ins, index: 1, remoteSub.id)
+            SQLiteDatabase.bindText(ins, index: 2, remoteSub.url)
+            SQLiteDatabase.bindText(ins, index: 3, remoteSub.name)
+            SQLiteDatabase.bindText(ins, index: 4, remoteSub.color)
+            SQLiteDatabase.bindText(ins, index: 5, remoteSub.last_fetched_at)
+            SQLiteDatabase.bindText(ins, index: 6, remoteSub.last_error)
+            SQLiteDatabase.bindText(ins, index: 7, remoteSub.created_at ?? nowISO)
+            SQLiteDatabase.bindText(ins, index: 8, nowISO)
+            try SQLiteDatabase.stepDone(ins, conn, context: "同步新建远端日历订阅 #\(remoteSub.id)")
+        }
+    }
+
     private static func upsertListInTx(_ conn: OpaquePointer, list: TaskList, nowISO: String) throws {
         let stmt = try SQLiteDatabase.prepare(
             conn,
@@ -2331,6 +2430,29 @@ public final class LocalTaskRepository: @unchecked Sendable {
             deferred_count: deferredCount,
             updated_at: nowISO
         )
+    }
+
+    /// 番茄专注自然完成时原子累加当日专注分钟数（不覆盖已写的夕拾手记文本）
+    public func addFocusMinutes(dayYMD: String, minutes: Int) throws {
+        guard minutes > 0 else { return }
+        let nowISO = TimeZoneHelper.formatISO(Date())
+        try db.performSync { conn in
+            let stmt = try SQLiteDatabase.prepare(
+                conn,
+                sql: """
+                INSERT INTO daily_reviews (day_ymd, reflection_text, completed_count, focus_minutes, deferred_count, updated_at)
+                VALUES (?, '', 0, ?, 0, ?)
+                ON CONFLICT(day_ymd) DO UPDATE SET
+                    focus_minutes = daily_reviews.focus_minutes + excluded.focus_minutes,
+                    updated_at = excluded.updated_at;
+                """
+            )
+            defer { sqlite3_finalize(stmt) }
+            SQLiteDatabase.bindText(stmt, index: 1, dayYMD)
+            SQLiteDatabase.bindInt(stmt, index: 2, minutes)
+            SQLiteDatabase.bindText(stmt, index: 3, nowISO)
+            try SQLiteDatabase.stepDone(stmt, conn, context: "累加专注时长 \(dayYMD)")
+        }
     }
 
     /// 扫描已到点（最近 24 小时内且 `<= now`）、尚未完成且尚未投递相同 `(task_id, reminder_at)` 的待触发提醒任务

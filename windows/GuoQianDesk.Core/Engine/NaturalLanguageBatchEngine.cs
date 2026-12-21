@@ -395,14 +395,22 @@ namespace GuoQianDesk.Core.Engine
             });
 
             int cursorMin = 9 * 60;
+            int dayLimitMin = 21 * 60 + 30;
             if (dateYmd == todayYmd)
             {
                 var wp = TimeZoneHelper.GetWallParts(instantNow, tz);
                 int roundedNow = ((wp.Hour * 60 + wp.Minute + 14) / 15) * 15;
-                cursorMin = Math.Max(8 * 60 + 30, roundedNow);
+                if (roundedNow >= 22 * 60 + 45)
+                {
+                    cursorMin = 9 * 60;
+                    dayLimitMin = 23 * 60 + 30;
+                }
+                else
+                {
+                    cursorMin = Math.Max(8 * 60 + 30, roundedNow);
+                    dayLimitMin = Math.Max(21 * 60 + 30, Math.Min(23 * 60 + 45, cursorMin + 180));
+                }
             }
-
-            const int dayLimitMin = 21 * 60 + 30;
             int continuousPackedMin = 0;
             var proposed = new List<DailyPlanSlot>();
 

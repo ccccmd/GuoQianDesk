@@ -4,7 +4,7 @@ $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 Set-Location $RepoRoot
 
 $VersionFile = Join-Path $RepoRoot "VERSION"
-$Version = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "2.1.0" }
+$Version = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "2.2.1" }
 
 $DistRoot = Join-Path $RepoRoot "dist"
 $PublishDir = Join-Path $DistRoot "win-x64"
@@ -48,12 +48,25 @@ if (-not (Test-Path $ExePath)) {
     throw "Published executable not found at $ExePath"
 }
 
-Write-Host "==> [4/5] Verifying WPF 3-stage window mechanics & rendering 2x Retina snapshots..." -ForegroundColor Cyan
-$mechProc = Start-Process -FilePath $ExePath -ArgumentList "--verify-window-mechanics" -Wait -PassThru -NoNewWindow
-if ($mechProc.ExitCode -ne 0) { throw "Window mechanics verification failed with exit code $($mechProc.ExitCode)" }
+Write-Host "==> [4/5] Verifying WPF 4-stage window mechanics & rendering 2x Retina snapshots..." -ForegroundColor Cyan
+$mechOut = Join-Path $DistRoot "mech-stdout.log"
+$mechErr = Join-Path $DistRoot "mech-stderr.log"
+$mechProc = Start-Process -FilePath $ExePath -ArgumentList "--verify-window-mechanics" -RedirectStandardOutput $mechOut -RedirectStandardError $mechErr -Wait -PassThru -NoNewWindow
+if (Test-Path $mechOut) { Get-Content $mechOut | ForEach-Object { if ($_) { Write-Host "    $_" } } }
+if ($mechProc.ExitCode -ne 0) {
+    if (Test-Path $mechErr) { Get-Content $mechErr | ForEach-Object { Write-Host "    [ERR] $_" -ForegroundColor Red } }
+    throw "Window mechanics verification failed with exit code $($mechProc.ExitCode)"
+}
 
-$snapProc = Start-Process -FilePath $ExePath -ArgumentList "`"--render-snapshots=$SnapDir`"" -Wait -PassThru -NoNewWindow
-if ($snapProc.ExitCode -ne 0) { throw "Headless WPF snapshot rendering failed with exit code $($snapProc.ExitCode)" }
+$snapOut = Join-Path $DistRoot "snap-stdout.log"
+$snapErr = Join-Path $DistRoot "snap-stderr.log"
+$snapProc = Start-Process -FilePath $ExePath -ArgumentList "`"--render-snapshots=$SnapDir`"" -RedirectStandardOutput $snapOut -RedirectStandardError $snapErr -Wait -PassThru -NoNewWindow
+if (Test-Path $snapOut) { Get-Content $snapOut | ForEach-Object { if ($_) { Write-Host "    $_" } } }
+if ($snapProc.ExitCode -ne 0) {
+    if (Test-Path $snapErr) { Get-Content $snapErr | ForEach-Object { Write-Host "    [ERR] $_" -ForegroundColor Red } }
+    throw "Headless WPF snapshot rendering failed with exit code $($snapProc.ExitCode)"
+}
+Remove-Item $mechOut, $mechErr, $snapOut, $snapErr -Force -ErrorAction SilentlyContinue
 
 foreach ($name in @("win-compact-sticker.png", "win-expanded-folio.png", "win-ember-night.png", "win-incense-zen.png", "win-seal-cabinet.png", "win-ai-composer.png", "win-quadrant-countdown.png")) {
     $img = Join-Path $SnapDir $name

@@ -23,6 +23,7 @@ namespace GuoQianDesk.Windows.Interop
         private readonly WorkspaceCoordinator _store;
         private readonly TrayAndWin32Controller? _trayController;
         private readonly DispatcherTimer _pollTimer;
+        private readonly System.Collections.Generic.List<(TaskItem Task, string Hm)> _pendingQueue = new();
         private FloatingReminderBannerWindow? _bannerWindow;
 
         public ReminderNotificationController(WorkspaceCoordinator store, TrayAndWin32Controller? trayController)
@@ -51,16 +52,42 @@ namespace GuoQianDesk.Windows.Interop
                     $"果签提醒 · {task.Title}",
                     $"时刻 {hm} · 可在右上角提醒浮签一键划毕或延后提醒");
 
-                ShowFloatingBanner(task, hm);
+                EnqueueOrShowFloatingBanner(task, hm);
             }));
         }
 
-        private void ShowFloatingBanner(TaskItem task, string hm)
+        private void EnqueueOrShowFloatingBanner(TaskItem task, string hm)
         {
-            _bannerWindow?.Close();
+            if (_bannerWindow != null && _bannerWindow.IsVisible)
+            {
+                if (_bannerWindow.ActiveRealTaskId == task.RealTaskId)
+                    return;
+                int existingIdx = _pendingQueue.FindIndex(q => q.Task.RealTaskId == task.RealTaskId);
+                if (existingIdx >= 0)
+                    _pendingQueue[existingIdx] = (task, hm);
+                else
+                    _pendingQueue.Add((task, hm));
+                _bannerWindow.UpdateQueuedCount(_pendingQueue.Count);
+                return;
+            }
+
+            PresentBannerNow(task, hm);
+        }
+
+        private void PresentBannerNow(TaskItem task, string hm)
+        {
             var wa = _trayController?.GetActiveMonitorWorkAreaDip() ?? SystemParameters.WorkArea;
-            _bannerWindow = new FloatingReminderBannerWindow(_store, task, hm, wa);
-            _bannerWindow.Closed += (_, _) => _bannerWindow = null;
+            _bannerWindow = new FloatingReminderBannerWindow(_store, task, hm, wa, _pendingQueue.Count);
+            _bannerWindow.Closed += (_, _) =>
+            {
+                _bannerWindow = null;
+                if (_pendingQueue.Count > 0)
+                {
+                    var next = _pendingQueue[0];
+                    _pendingQueue.RemoveAt(0);
+                    PresentBannerNow(next.Task, next.Hm);
+                }
+            };
             _bannerWindow.Show();
         }
 
@@ -68,17 +95,29 @@ namespace GuoQianDesk.Windows.Interop
         {
             _pollTimer.Stop();
             _store.ReminderFired -= OnReminderFired;
-            _bannerWindow?.Close();
+            _pendingQueue.Clear();
+            var active = _bannerWindow;
             _bannerWindow = null;
+            active?.Close();
         }
     }
 
     internal sealed class FloatingReminderBannerWindow : Window
     {
         private readonly DispatcherTimer _autoCloseTimer;
+        private readonly TextBlock _queueBadgeTb;
+        private readonly Border _queueBadgePill;
 
-        public FloatingReminderBannerWindow(WorkspaceCoordinator store, TaskItem task, string clockText, Rect workArea)
+        public int ActiveRealTaskId { get; }
+
+        public FloatingReminderBannerWindow(
+            WorkspaceCoordinator store,
+            TaskItem task,
+            string clockText,
+            Rect workArea,
+            int queuedMoreCount = 0)
         {
+            ActiveRealTaskId = task.RealTaskId;
             Title = "果签准点提醒";
             Width = 346;
             SizeToContent = SizeToContent.Height;
@@ -102,7 +141,8 @@ namespace GuoQianDesk.Windows.Interop
 
             MouseLeftButtonDown += (_, e) =>
             {
-                if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not ButtonBase)
+                if (e.ButtonState == MouseButtonState.Pressed &&
+                    !OrchardTheme.IsInteractiveElement(e.OriginalSource as DependencyObject))
                 {
                     try { DragMove(); } catch { }
                 }
@@ -120,7 +160,7 @@ namespace GuoQianDesk.Windows.Interop
             var palette = OrchardPalette.Resolve(store.CurrentTheme);
             var col = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(12, 10, 12, 10) };
 
-            // 顶行：提醒标签 + 钟点 + 关闭
+            // 顶行：提醒标签 + 钟点 + 队列徽标 + 关闭
             var head = new Grid { Margin = new Thickness(0, 0, 0, 5) };
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -137,6 +177,25 @@ namespace GuoQianDesk.Windows.Interop
                 Foreground = OrchardTheme.Brush(palette.Brand),
                 Margin = new Thickness(4, 0, 0, 0)
             });
+
+            _queueBadgeTb = new TextBlock
+            {
+                FontFamily = OrchardTheme.MonoFont,
+                FontSize = 9,
+                FontWeight = FontWeights.Bold,
+                Foreground = OrchardTheme.Brush(palette.OnBrand)
+            };
+            _queueBadgePill = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                Background = OrchardTheme.Brush(palette.Brand),
+                Padding = new Thickness(5, 1, 5, 1),
+                Margin = new Thickness(6, 0, 0, 0),
+                Child = _queueBadgeTb
+            };
+            UpdateQueuedCount(queuedMoreCount);
+            badgeRow.Children.Add(_queueBadgePill);
+
             Grid.SetColumn(badgeRow, 0);
             head.Children.Add(badgeRow);
 
@@ -212,6 +271,19 @@ namespace GuoQianDesk.Windows.Interop
             card.BorderBrush = OrchardTheme.Brush(palette.Brand, 0.65);
             card.Margin = new Thickness(8);
             Content = card;
+        }
+
+        public void UpdateQueuedCount(int count)
+        {
+            if (count > 0)
+            {
+                _queueBadgeTb.Text = $"+{count} 待阅";
+                _queueBadgePill.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                _queueBadgePill.Visibility = Visibility.Collapsed;
+            }
         }
 
         private static FrameworkElement CreateReminderActionPill(string text, OrchardPalette palette, bool isPrimary, Action onClick)

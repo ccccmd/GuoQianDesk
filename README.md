@@ -55,18 +55,18 @@
 
 ```text
 GuoQianDesk/
-├── VERSION                          # 双平台唯一语义化版本真源（当前 2.2.0）
+├── VERSION                          # 双平台唯一语义化版本真源（当前 2.2.1）
 ├── CHANGELOG.md                     # 双平台统一版本演进日志
 ├── Package.swift                    # macOS Swift 6 工程清单
 ├── Sources/
 │   ├── GuoQianDeskCore/             # macOS 领域引擎、灵犀批量分词/AI客户端、ICS解析、SQLite v3、Keychain 与同步
-│   ├── GuoQianDesk/                 # macOS NSPanel 四阶贴纸、灵犀拟签台、四象限、双车道光轴、提醒浮签与拟物控件
-│   └── GuoQianDeskTestRunner/       # macOS 177 项自动化断言测试套件（Suites 1–9）
+│   ├── GuoQianDesk/                 # macOS NSPanel 四阶贴纸、智能退让联动、灵犀拟签台、四象限、双车道光轴与拟物控件
+│   └── GuoQianDeskTestRunner/       # macOS 208 项自动化断言测试套件（Suites 1–10）
 ├── windows/
 │   ├── GuoQianDesk.sln              # Windows .NET 8 解决方案
 │   ├── GuoQianDesk.Core/            # C# 同构领域引擎、灵犀分词/AI客户端、ICS解析、SQLite v3、DPAPI 与增量同步
-│   ├── GuoQianDesk.Windows/         # WPF 灵犀拟签台、四象限、双车道光轴、准点提醒浮签、宋式焚香与四阶贴纸
-│   ├── GuoQianDesk.Tests/           # Windows 180+ 项自动化领域、SQLite v3、ICS、四象限与 DPAPI 测试套件
+│   ├── GuoQianDesk.Windows/         # WPF PerMonitorV2 多屏适配、灵犀拟签台、四象限、双车道光轴、宋式焚香与四阶贴纸
+│   ├── GuoQianDesk.Tests/           # Windows 210+ 项自动化领域、SQLite v3、ICS、四象限与 DPAPI 测试套件（Suites 1–10）
 │   └── scripts/build_windows.ps1    # Windows 单文件 .exe 发布、无头四阶几何自检与 7 张 2x Retina 快照脚本
 └── .github/workflows/
     └── ci-and-release.yml           # macOS-15 + Windows-Latest 并行构建测试与统一 Release 发布
@@ -87,7 +87,7 @@ GuoQianDesk/
 - **三种桌面驻留层级**：
   - **钉在桌面壁纸层**（macOS `kCGDesktopIconWindowLevel + 1` / Windows `HWND_BOTTOM`）：静卧壁纸之上绝不遮挡工作窗口；
   - **全局悬浮置顶**（macOS `.floating` / Windows `HWND_TOPMOST`）；
-  - **仅顶部菜单栏 / 系统托盘常驻**（不占用 Dock / 任务栏，不污染 `⌘+Tab` / `Alt+Tab`）。
+  - **仅顶部菜单栏 / 系统托盘常驻**（不占用 Dock / 任务栏，不污染 `⌘+Tab` / `Alt+Tab`；macOS 点击菜单栏打开签匣时桌面贴纸**自动柔和退让**、收起签匣即原位还原，杜绝双窗同屏重叠；双端内置单实例排他锁与重复启动唤醒）。
 - **局部隔离追光宣纸琉璃切边**：宣纸细纤维肌理底纹（`60%–98%` 壁纸透景无极调节）+ 亚表面金晕与 `1px` 光标追光高光切边（业务列表 `0` 重排开销，自动响应系统「减弱动态效果 / 关闭客户端动画」无障碍设置）。
 
 ### 2. 七大触感微拟物组件库（Tactile Physical-Metaphor Suite）
@@ -154,10 +154,11 @@ Start-Process dist\win-x64\GuoQianDesk.exe
 | 功能说明 | macOS 快捷键 | Windows 快捷键 |
 | :--- | :--- | :--- |
 | 全局一键显示 / 隐藏桌面果签贴纸（可在设置开关） | `⌃ + ⌥ + G` | `Ctrl + Alt + G` |
+| 将桌面果签隐藏至顶部菜单栏 / 系统托盘（保留驻留层级记忆） | `⌘ + H` / `⌘ + W`（或顶栏隐藏钮） | `Ctrl + H` / `Ctrl + W` / `Alt + F4` |
 | 在当前鼠标屏幕中央唤出「寻签令 · 一句话速记与全文检索台」 | `⌃ + ⌥ + K`（应用内 `⌘ + K`） | `Ctrl + Alt + K`（应用内 `Ctrl + K`） |
 | 在「紧凑日签贴纸」与「6×7 展卷全览笺」之间切换 | `⌘ + E` | `Ctrl + E` |
 | 打开单机/联机存储切换、目录迁移与外观设置舱 | `⌘ + ,` | `Ctrl + ,` |
-| 顶部菜单栏 / 右下角系统托盘图标 | 左键开签匣 / 右键快捷菜单 | 左键显隐贴纸 / 右键快捷菜单 |
+| 顶部菜单栏 / 右下角系统托盘图标 | 左键开签匣（桌面贴纸自动退让，收起还原）/ 右键菜单 | 左键显隐贴纸 / 右键快捷菜单 |
 
 **一句话自然语言速记示例（双端同构解析）**：
 ```text
@@ -176,7 +177,7 @@ Start-Process dist\win-x64\GuoQianDesk.exe
 仓库以根目录 [`VERSION`](VERSION) 与 [`CHANGELOG.md`](CHANGELOG.md) 作为双端唯一版本真源，推送 `vX.Y.Z` 标签后由 GitHub Actions（[`.github/workflows/ci-and-release.yml`](.github/workflows/ci-and-release.yml)）并行验证并汇总发布 macOS 与 Windows 双端安装包：
 
 ```bash
-bash scripts/release.sh 2.2.0 "灵犀理签智能日程全闭环双端同步发布"
+bash scripts/release.sh 2.2.1 "全栈审计加固与菜单栏/桌面智能退让联动双端发布"
 ```
 
 ## License

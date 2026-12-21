@@ -8,15 +8,20 @@ import SwiftUI
 /// - 左键按下（`leftMouseDown`）立即弹出与桌面贴纸同源同步、但独立持有折笺尺寸（`popoverStage`）的 `NSPopover` 签匣；
 /// - 右键按下呼出原生快捷菜单（自动先收起已打开的弹窗防遮挡）；在打开系统文件选择器期间临时锁定弹窗防意外消失。
 @MainActor
-public final class MenuBarController: NSObject {
+public final class MenuBarController: NSObject, NSPopoverDelegate {
     private let store: WorkspaceCoordinator
     private let statusItem: NSStatusItem
     private let popover: NSPopover
+    private let popoverVisibilityBox = SurfaceVisibilityBox(isSurfaceVisible: false, ownsGlobalSheets: false)
     private weak var stickerPanel: FloatingStickerPanel?
     private weak var quickCapturePanel: SpotlightQuickCapturePanel?
     private var cancellables = Set<AnyCancellable>()
     private nonisolated(unsafe) var beginModalObserver: NSObjectProtocol?
     private nonisolated(unsafe) var endModalObserver: NSObjectProtocol?
+
+    public var isPopoverShown: Bool {
+        popover.isShown
+    }
 
     public init(
         store: WorkspaceCoordinator,
@@ -32,16 +37,10 @@ public final class MenuBarController: NSObject {
 
         popover.behavior = .transient
         popover.animates = true
+        popover.delegate = self
         updatePopoverSize(for: store.popoverStage)
-
-        let root = StickerRootView(
-            store: store,
-            isMenuBarPopover: true,
-            onRequestStageResize: { [weak self] next in
-                self?.updatePopoverSize(for: next)
-            }
-        )
-        popover.contentViewController = NSHostingController(rootView: root)
+        // 空占位：仅当点击菜单栏真正打开弹窗时才挂载 `StickerRootView`，彻底消除后台双视图并发与 `.sheet` 冲突
+        popover.contentViewController = NSViewController()
 
         if let btn = statusItem.button {
             btn.image = Self.makeHawthornSkewerIcon()
@@ -123,16 +122,47 @@ public final class MenuBarController: NSObject {
         }
     }
 
+    public func closePopover(_ sender: Any? = nil) {
+        if popover.isShown {
+            popover.performClose(sender)
+        }
+    }
+
     public func togglePopover(_ sender: Any?) {
         guard let btn = statusItem.button else { return }
         if popover.isShown {
             popover.performClose(sender)
         } else {
+            // 智能礼让（Smart Auto-Yield）：若桌面贴纸正在屏幕显示，先让其临时隐去并交出 Sheet 宿主权，绝不出现双窗口并列！
+            stickerPanel?.yieldToMenuBarPopover()
+            popoverVisibilityBox.isSurfaceVisible = true
+            popoverVisibilityBox.ownsGlobalSheets = true
+
+            let root = StickerRootView(
+                store: store,
+                isMenuBarPopover: true,
+                visibilityBox: popoverVisibilityBox,
+                onRequestStageResize: { [weak self] next in
+                    self?.updatePopoverSize(for: next)
+                },
+                onRequestClosePopover: { [weak self] in
+                    self?.closePopover()
+                }
+            )
+            popover.contentViewController = NSHostingController(rootView: root)
             updatePopoverSize(for: store.popoverStage)
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: btn.bounds, of: btn, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
+    }
+
+    public func popoverDidClose(_ notification: Notification) {
+        popoverVisibilityBox.isSurfaceVisible = false
+        popoverVisibilityBox.ownsGlobalSheets = false
+        // 卸载弹窗承载视图树，令隐藏期间保持 0% 渲染开销并把 Sheet 宿主权与桌面可见态平滑归还给桌面贴纸
+        popover.contentViewController = NSViewController()
+        stickerPanel?.restoreAfterMenuBarPopover()
     }
 
     private func presentContextMenu(from button: NSStatusBarButton) {
@@ -144,7 +174,7 @@ public final class MenuBarController: NSObject {
         let hkToggleHint = store.globalHotkeysEnabled ? " (⌃⌥G)" : ""
         let hkQuickHint = store.globalHotkeysEnabled ? " (⌃⌥K)" : ""
 
-        let toggleStickerTitle = (stickerPanel?.isVisible == true)
+        let toggleStickerTitle = (!store.isDesktopStickerHidden)
             ? "隐藏桌面贴纸\(hkToggleHint)"
             : "显示桌面贴纸\(hkToggleHint)"
         let itemToggle = NSMenuItem(title: toggleStickerTitle, action: #selector(menuToggleSticker), keyEquivalent: "")
@@ -193,7 +223,11 @@ public final class MenuBarController: NSObject {
     }
 
     @objc private func menuToggleSticker() {
-        stickerPanel?.toggleVisibility()
+        if store.isDesktopStickerHidden {
+            stickerPanel?.revealAndActivate()
+        } else {
+            store.hideDesktopSticker()
+        }
     }
 
     @objc private func menuOpenQuickCapture() {

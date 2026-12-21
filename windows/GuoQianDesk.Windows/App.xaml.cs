@@ -17,7 +17,12 @@ namespace GuoQianDesk.Windows
 {
     public partial class App : Application
     {
+        private const string SingleInstanceMutexName = @"Local\GuoQianDesk_SingleInstance_v2";
+        private const string WakeupEventName = @"Local\GuoQianDesk_Wakeup_v2";
+
         private Mutex? _singleInstanceMutex;
+        private EventWaitHandle? _wakeupEvent;
+        private RegisteredWaitHandle? _wakeupRegistration;
         private WorkspaceCoordinator? _store;
 
         protected override void OnStartup(StartupEventArgs e)
@@ -27,7 +32,7 @@ namespace GuoQianDesk.Windows
             string appVersion = Assembly.GetExecutingAssembly()
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
                 ?.Split('+')[0]
-                ?? "2.1.0";
+                ?? "2.2.1";
 
             // 1. CI 无头窗口几何与磁吸贴边自检模式
             if (e.Args.Any(a => string.Equals(a, "--verify-window-mechanics", StringComparison.OrdinalIgnoreCase)))
@@ -46,13 +51,40 @@ namespace GuoQianDesk.Windows
                 return;
             }
 
-            // 3. 常规桌面常驻启动（单实例互斥保护）
-            _singleInstanceMutex = new Mutex(true, @"Local\GuoQianDesk_SingleInstance_v2", out bool createdNew);
+            // 3. 常规桌面常驻启动（单实例互斥保护 + 二次启动自动唤醒已驻留主实例）
+            _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out bool createdNew);
             if (!createdNew)
             {
+                try
+                {
+                    using var signal = new EventWaitHandle(false, EventResetMode.AutoReset, WakeupEventName);
+                    signal.Set();
+                }
+                catch { }
                 Shutdown(0);
                 return;
             }
+
+            try
+            {
+                _wakeupEvent = new EventWaitHandle(false, EventResetMode.AutoReset, WakeupEventName);
+                _wakeupRegistration = ThreadPool.RegisterWaitForSingleObject(
+                    _wakeupEvent,
+                    (_, timedOut) =>
+                    {
+                        if (!timedOut)
+                        {
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                (MainWindow as MainWindow)?.RevealAndActivateFromExternalWakeup();
+                            }));
+                        }
+                    },
+                    null,
+                    -1,
+                    executeOnlyOnce: false);
+            }
+            catch { }
 
             _store = new WorkspaceCoordinator(appVersion: appVersion);
             var mainWin = new MainWindow(_store, headlessMode: false);
@@ -62,6 +94,16 @@ namespace GuoQianDesk.Windows
 
         protected override void OnExit(ExitEventArgs e)
         {
+            if (_wakeupRegistration != null)
+            {
+                try { _wakeupRegistration.Unregister(null); } catch { }
+                _wakeupRegistration = null;
+            }
+            if (_wakeupEvent != null)
+            {
+                try { _wakeupEvent.Dispose(); } catch { }
+                _wakeupEvent = null;
+            }
             _store?.Dispose();
             if (_singleInstanceMutex != null)
             {
@@ -153,7 +195,19 @@ namespace GuoQianDesk.Windows
                 if (clampedCardH > shortScreen.Height - 24 + 0.5)
                     throw new InvalidOperationException($"低分辨率屏幕未正确钳制高度：{clampedCardH}");
 
-                Console.WriteLine("[PASS] Windows 四阶折笺（含 186x38 燃香浮囊）、磁吸贴边、居中解绑与低分屏防截断自检全部通过。");
+                // (7) 桌面贴纸显式隐藏与唤回保留原驻留层级（DesktopWallpaper / FloatingTop）及坐标持久化校验
+                store.SetPinMode(WorkspaceCoordinator.WindowPinMode.DesktopWallpaper);
+                store.SaveWindowPosition(312, 148);
+                store.HideDesktopSticker();
+                if (store.PinMode != WorkspaceCoordinator.WindowPinMode.TrayOnly)
+                    throw new InvalidOperationException("HideDesktopSticker 未进入 TrayOnly 状态");
+                store.ShowDesktopSticker();
+                if (store.PinMode != WorkspaceCoordinator.WindowPinMode.DesktopWallpaper)
+                    throw new InvalidOperationException($"ShowDesktopSticker 未恢复原壁纸驻留层级：{store.PinMode}");
+                AssertClose(store.SavedWindowLeft ?? -1, 312, "SavedWindowLeft 未正确保留");
+                AssertClose(store.SavedWindowTop ?? -1, 148, "SavedWindowTop 未正确保留");
+
+                Console.WriteLine("[PASS] Windows 四阶折笺（含 186x38 燃香浮囊）、磁吸贴边、显隐层级记忆与低分屏防截断自检全部通过。");
                 return 0;
             }
             catch (Exception ex)

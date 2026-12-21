@@ -534,11 +534,23 @@ namespace GuoQianDesk.Core.Models
         [JsonPropertyName("id")] public int Id { get; set; }
     }
 
+    public sealed class RemoteCalendarSubscription
+    {
+        [JsonPropertyName("id")] public int Id { get; set; }
+        [JsonPropertyName("url")] public string Url { get; set; } = "";
+        [JsonPropertyName("name")] public string Name { get; set; } = "";
+        [JsonPropertyName("color")] public string Color { get; set; } = "#C8362B";
+        [JsonPropertyName("last_fetched_at")] public string? LastFetchedAt { get; set; }
+        [JsonPropertyName("last_error")] public string? LastError { get; set; }
+        [JsonPropertyName("created_at")] public string? CreatedAt { get; set; }
+    }
+
     public sealed class SyncUpsertPayload
     {
         [JsonPropertyName("tasks")] public List<TaskItem>? Tasks { get; set; }
         [JsonPropertyName("lists")] public List<TaskList>? Lists { get; set; }
         [JsonPropertyName("tags")] public List<TaskTag>? Tags { get; set; }
+        [JsonPropertyName("cal_subs")] public List<RemoteCalendarSubscription>? CalSubs { get; set; }
     }
 
     public sealed class SyncPullResponse

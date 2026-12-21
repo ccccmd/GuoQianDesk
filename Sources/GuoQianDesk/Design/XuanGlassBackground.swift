@@ -46,6 +46,7 @@ public struct XuanGlassCardSurface: View {
     public var visualIntensity: WorkspaceCoordinator.AmbientVisualIntensity
     public var particleKind: SeasonalSealEngine.AtmosphericParticleKind
     public var timeZone: TimeZone
+    public var isSurfaceVisible: Bool
 
     public init(
         palette: OrchardPalette,
@@ -55,7 +56,8 @@ public struct XuanGlassCardSurface: View {
         trackHoverRim: Bool = true,
         visualIntensity: WorkspaceCoordinator.AmbientVisualIntensity = .full,
         particleKind: SeasonalSealEngine.AtmosphericParticleKind = .winterSnow,
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        isSurfaceVisible: Bool = true
     ) {
         self.palette = palette
         self.themeStyle = themeStyle
@@ -65,6 +67,7 @@ public struct XuanGlassCardSurface: View {
         self.visualIntensity = visualIntensity
         self.particleKind = particleKind
         self.timeZone = timeZone
+        self.isSurfaceVisible = isSurfaceVisible
     }
 
     private var effectivePaperAlpha: Double {
@@ -126,7 +129,8 @@ public struct XuanGlassCardSurface: View {
                 themeStyle: themeStyle,
                 intensity: visualIntensity,
                 particleKind: particleKind,
-                timeZone: timeZone
+                timeZone: timeZone,
+                isSurfaceVisible: isSurfaceVisible
             )
 
             // 5. 宣纸细纤维微肌理（静态光栅化缓存）

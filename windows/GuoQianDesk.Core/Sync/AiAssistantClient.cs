@@ -86,17 +86,21 @@ namespace GuoQianDesk.Core.Sync
             string todayYmd,
             TimeZoneInfo tz)
         {
+            string? serverFallbackReason = null;
             if (!preferOfflineOnly)
             {
                 if (onlineSession != null)
                 {
                     try
                     {
-                        var srv = await CallServerParseBatchAsync(onlineSession, rawText, lists, tz);
+                        var srv = await CallServerParseBatchAsync(onlineSession, rawText, lists, tags, tz);
                         if (srv is { Count: > 0 })
                             return new BatchGenerationResult(srv, EngineSource.ServerCloud, null);
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        serverFallbackReason = ex.Message;
+                    }
                 }
 
                 if (CanUseDirectLlm(directConfig, directApiKey))
@@ -123,7 +127,8 @@ namespace GuoQianDesk.Core.Sync
             }
 
             var offline = NaturalLanguageBatchEngine.ParseBatch(rawText, lists, tags, tz);
-            return new BatchGenerationResult(offline, EngineSource.OfflineRule, null);
+            string? notice = serverFallbackReason != null ? $"云端灵犀未启用或暂不可用（{serverFallbackReason}），已切换离线多句分词" : null;
+            return new BatchGenerationResult(offline, EngineSource.OfflineRule, notice);
         }
 
         public async Task<DecomposeResult> DecomposeTaskGoalAsync(
@@ -134,6 +139,7 @@ namespace GuoQianDesk.Core.Sync
             AiProviderConfig directConfig,
             string? directApiKey)
         {
+            string? serverFallbackReason = null;
             if (onlineSession != null)
             {
                 try
@@ -142,7 +148,10 @@ namespace GuoQianDesk.Core.Sync
                     if (srv is { Count: > 0 })
                         return new DecomposeResult(srv, EngineSource.ServerCloud, null);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    serverFallbackReason = ex.Message;
+                }
             }
 
             if (CanUseDirectLlm(directConfig, directApiKey))
@@ -165,7 +174,8 @@ namespace GuoQianDesk.Core.Sync
                 }
             }
 
-            return new DecomposeResult(NaturalLanguageBatchEngine.HeuristicDecompose(title, notes), EngineSource.OfflineRule, null);
+            string? decNotice = serverFallbackReason != null ? $"云端灵犀暂不可用（{serverFallbackReason}），已生成本地启发式拆解草稿" : null;
+            return new DecomposeResult(NaturalLanguageBatchEngine.HeuristicDecompose(title, notes), EngineSource.OfflineRule, decNotice);
         }
 
         public async Task<DailyPlanResult> PlanDailyScheduleAsync(
@@ -178,6 +188,7 @@ namespace GuoQianDesk.Core.Sync
             string? directApiKey,
             TimeZoneInfo tz)
         {
+            string? serverFallbackReason = null;
             if (onlineSession != null)
             {
                 try
@@ -186,7 +197,10 @@ namespace GuoQianDesk.Core.Sync
                     if (srv is { Count: > 0 })
                         return new DailyPlanResult(srv, EngineSource.ServerCloud, null);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    serverFallbackReason = ex.Message;
+                }
             }
 
             if (CanUseDirectLlm(directConfig, directApiKey))
@@ -231,7 +245,8 @@ namespace GuoQianDesk.Core.Sync
             }
 
             var packed = NaturalLanguageBatchEngine.PackSmartDailySlots(dateYmd, tasks, icsEvents, todayYmd, tz);
-            return new DailyPlanResult(packed, EngineSource.OfflineRule, null);
+            string? planNotice = serverFallbackReason != null ? $"云端排程暂不可用（{serverFallbackReason}），已采用本地时间盒算法排布" : null;
+            return new DailyPlanResult(packed, EngineSource.OfflineRule, planNotice);
         }
 
         public static List<ProposedTaskDraft>? DecodeLlmTasksJson(
@@ -546,15 +561,101 @@ namespace GuoQianDesk.Core.Sync
             throw new InvalidOperationException("模型未返回有效文本内容");
         }
 
+        public static List<ProposedTaskDraft> EnrichServerDraftsWithLocalTokens(
+            List<ProposedTaskDraft> serverDrafts,
+            string rawText,
+            IReadOnlyList<TaskList> lists,
+            IReadOnlyList<TaskTag> tags,
+            TimeZoneInfo tz)
+        {
+            if (serverDrafts.Count == 0) return serverDrafts;
+            var localClauses = NaturalLanguageBatchEngine.ParseBatch(rawText, lists, tags, tz);
+            if (localClauses.Count == 0) return serverDrafts;
+
+            var usedLocal = new HashSet<int>();
+            for (int idx = 0; idx < serverDrafts.Count; idx++)
+            {
+                var draft = serverDrafts[idx];
+                var srvChars = new HashSet<char>(draft.Title.ToLowerInvariant().Where(c => !char.IsWhiteSpace(c)));
+                int? bestIdx = null;
+                int bestScore = 0;
+
+                for (int lIdx = 0; lIdx < localClauses.Count; lIdx++)
+                {
+                    if (usedLocal.Contains(lIdx)) continue;
+                    var lDraft = localClauses[lIdx];
+                    var locChars = new HashSet<char>(lDraft.Title.ToLowerInvariant().Where(c => !char.IsWhiteSpace(c)));
+                    int overlap = srvChars.Count(c => locChars.Contains(c));
+                    string? srvDay = TimeZoneHelper.Ymd(draft.PlanIso ?? draft.DueIso, tz);
+                    string? locDay = TimeZoneHelper.Ymd(lDraft.PlanIso ?? lDraft.DueIso, tz);
+                    bool sameDay = srvDay != null && srvDay == locDay;
+                    int score = overlap * 3 + (sameDay ? 4 : 0) + (lIdx == idx ? 2 : 0);
+                    if (score > bestScore && (overlap >= 2 || (serverDrafts.Count == localClauses.Count && lIdx == idx)))
+                    {
+                        bestScore = score;
+                        bestIdx = lIdx;
+                    }
+                }
+
+                if (!bestIdx.HasValue) continue;
+                usedLocal.Add(bestIdx.Value);
+                var local = localClauses[bestIdx.Value];
+
+                if (TimeZoneHelper.ParseIso(local.PlanIso ?? local.DueIso, tz) is DateTimeOffset locDt)
+                {
+                    var lwp = TimeZoneHelper.GetWallParts(locDt, tz);
+                    bool hasExplicitLocalClock = !(lwp.Hour == 0 && lwp.Minute == 0);
+                    if (hasExplicitLocalClock)
+                    {
+                        if (draft.PlanIso != null &&
+                            TimeZoneHelper.Ymd(draft.PlanIso, tz) is string pYmd &&
+                            TimeZoneHelper.ParseYmd(pYmd) is var (py, pm, pd) &&
+                            TimeZoneHelper.Hm(draft.PlanIso, tz) == "09:00")
+                        {
+                            draft.PlanIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(py, pm, pd, lwp.Hour, lwp.Minute, 0, tz));
+                        }
+                        else if (draft.DueIso != null &&
+                                 TimeZoneHelper.Ymd(draft.DueIso, tz) is string dYmd &&
+                                 TimeZoneHelper.ParseYmd(dYmd) is var (dy, dm, dd) &&
+                                 TimeZoneHelper.Hm(draft.DueIso, tz) == "18:00")
+                        {
+                            draft.DueIso = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(dy, dm, dd, lwp.Hour, lwp.Minute, 0, tz));
+                        }
+                        else if (draft.PlanIso == null && draft.DueIso == null)
+                        {
+                            draft.PlanIso = local.PlanIso ?? local.DueIso;
+                        }
+                    }
+                }
+
+                if (!draft.RemindOffsetMin.HasValue && local.RemindOffsetMin.HasValue)
+                {
+                    draft.RemindOffsetMin = local.RemindOffsetMin;
+                    if (TimeZoneHelper.ParseIso(draft.PlanIso ?? draft.DueIso, tz) is DateTimeOffset anchorDt)
+                        draft.ReminderIso = TimeZoneHelper.FormatIso(anchorDt.AddMinutes(-local.RemindOffsetMin.Value));
+                    else
+                        draft.ReminderIso = local.ReminderIso;
+                }
+                else if (draft.ReminderIso == null && local.ReminderIso != null)
+                {
+                    draft.ReminderIso = local.ReminderIso;
+                }
+            }
+
+            return serverDrafts;
+        }
+
         private async Task<List<ProposedTaskDraft>?> CallServerParseBatchAsync(
             AuthSession session,
             string rawText,
             IReadOnlyList<TaskList> lists,
+            IReadOnlyList<TaskTag> tags,
             TimeZoneInfo tz)
         {
             var payload = new JsonObject { ["text"] = rawText };
             string body = await PostToGuoQianServerAsync(session, "/ai/parse-batch", payload);
-            return DecodeLlmTasksJson(body, lists, tz);
+            var decoded = DecodeLlmTasksJson(body, lists, tz);
+            return decoded != null ? EnrichServerDraftsWithLocalTokens(decoded, rawText, lists, tags, tz) : null;
         }
 
         private async Task<List<DecomposeStepItem>?> CallServerDecomposeAsync(
@@ -600,9 +701,23 @@ namespace GuoQianDesk.Core.Sync
             req.Headers.TryAddWithoutValidation("x-gq-user", session.User.Id.ToString());
             req.Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
             using var resp = await _http.SendAsync(req);
+            string respBody = await resp.Content.ReadAsStringAsync();
+            int status = (int)resp.StatusCode;
+            if (status is >= 300 and <= 399)
+                throw new InvalidOperationException($"拒绝重定向 HTTP {status}");
             if (!resp.IsSuccessStatusCode)
-                throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}");
-            return await resp.Content.ReadAsStringAsync();
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(respBody);
+                    if (doc.RootElement.TryGetProperty("error", out var errEl) && errEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errEl.GetString()))
+                        throw new InvalidOperationException(RedactSecrets(errEl.GetString()!));
+                }
+                catch (InvalidOperationException) { throw; }
+                catch { }
+                throw new InvalidOperationException($"HTTP {status}");
+            }
+            return respBody;
         }
     }
 }

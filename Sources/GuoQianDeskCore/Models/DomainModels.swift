@@ -656,12 +656,58 @@ public struct SyncPushResponse: Codable, Equatable, Sendable {
 public struct SyncDeleteRecord: Codable, Equatable, Sendable {
     public var entity: String
     public var id: Int
+
+    public init(entity: String, id: Int) {
+        self.entity = entity
+        self.id = id
+    }
+}
+
+public struct RemoteCalendarSubscription: Codable, Equatable, Identifiable, Sendable {
+    public var id: Int
+    public var url: String
+    public var name: String
+    public var color: String
+    public var last_fetched_at: String?
+    public var last_error: String?
+    public var created_at: String?
+
+    public init(
+        id: Int,
+        url: String,
+        name: String,
+        color: String = "#C8362B",
+        last_fetched_at: String? = nil,
+        last_error: String? = nil,
+        created_at: String? = nil
+    ) {
+        self.id = id
+        self.url = url
+        self.name = name
+        self.color = color
+        self.last_fetched_at = last_fetched_at
+        self.last_error = last_error
+        self.created_at = created_at
+    }
 }
 
 public struct SyncUpsertPayload: Codable, Equatable, Sendable {
     public var tasks: [TaskItem]?
     public var lists: [TaskList]?
     public var tags: [TaskTag]?
+    public var cal_subs: [RemoteCalendarSubscription]?
+
+    public init(
+        tasks: [TaskItem]? = nil,
+        lists: [TaskList]? = nil,
+        tags: [TaskTag]? = nil,
+        cal_subs: [RemoteCalendarSubscription]? = nil
+    ) {
+        self.tasks = tasks
+        self.lists = lists
+        self.tags = tags
+        self.cal_subs = cal_subs
+    }
 }
 
 public struct SyncPullResponse: Codable, Equatable, Sendable {
@@ -673,6 +719,26 @@ public struct SyncPullResponse: Codable, Equatable, Sendable {
     public var revisions: [String: Int]
     public var upserts: SyncUpsertPayload
     public var deletes: [SyncDeleteRecord]
+
+    public init(
+        epoch: Int = 1,
+        next_seq: Int = 0,
+        has_more: Bool = false,
+        full_reset: Bool = false,
+        today: String = "",
+        revisions: [String: Int] = [:],
+        upserts: SyncUpsertPayload = SyncUpsertPayload(),
+        deletes: [SyncDeleteRecord] = []
+    ) {
+        self.epoch = epoch
+        self.next_seq = next_seq
+        self.has_more = has_more
+        self.full_reset = full_reset
+        self.today = today
+        self.revisions = revisions
+        self.upserts = upserts
+        self.deletes = deletes
+    }
 }
 
 // MARK: - 单机快照与服务端 `guoqian-backup-v1` 双向兼容备份模型

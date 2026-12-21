@@ -8,10 +8,12 @@ using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Media3D;
 using System.Windows.Shapes;
 using GuoQianDesk.Core.Models;
 using GuoQianDesk.Core.Store;
 using GuoQianDesk.Core.Time;
+using GuoQianDesk.Windows.Interop;
 
 namespace GuoQianDesk.Windows.Views
 {
@@ -215,10 +217,16 @@ namespace GuoQianDesk.Windows.Views
         public const double L = 16.0;
     }
 
+    public interface IFocusTickUpdatable
+    {
+        void UpdateFocusTick(int remainingSeconds, int durationMinutes, string? boundTaskTitle);
+    }
+
     public enum VectorIconKind
     {
         PinFilled,
         PinSlashed,
+        EyeSlash,
         DockSidebar,
         ExpandDiagonal,
         CollapseDiagonal,
@@ -254,8 +262,61 @@ namespace GuoQianDesk.Windows.Views
         public static readonly FontFamily SerifFont = new("KaiTi, STKaiti, FangSong, SimSun, Georgia, Microsoft YaHei UI");
 
         private static ControlTemplate? _bareButtonTemplate;
+        private static Style? _darkSleekScrollBarStyle;
+        private static Style? _lightSleekScrollBarStyle;
 
         public static bool ReduceMotion => !SystemParameters.ClientAreaAnimation;
+
+        public static DependencyObject? GetSafeParent(DependencyObject? cur)
+        {
+            if (cur == null) return null;
+            if (cur is ContentElement ce)
+                return ContentOperations.GetParent(ce) ?? (ce is FrameworkContentElement fce ? fce.Parent : null);
+            if (cur is Visual || cur is Visual3D)
+                return VisualTreeHelper.GetParent(cur) ?? LogicalTreeHelper.GetParent(cur);
+            return LogicalTreeHelper.GetParent(cur);
+        }
+
+        public static bool IsInteractiveElement(DependencyObject? source)
+        {
+            var cur = source;
+            while (cur != null)
+            {
+                if (cur is ButtonBase or TextBoxBase or PasswordBox or Slider or ScrollBar or Thumb or MenuItem)
+                    return true;
+                if (cur is FrameworkElement fe)
+                {
+                    if (fe.Tag is string tag && tag.StartsWith("GQ_Interactive", StringComparison.Ordinal))
+                        return true;
+                    if (fe.Cursor == Cursors.Hand || fe.Cursor == Cursors.SizeAll ||
+                        fe.Cursor == Cursors.SizeNS || fe.Cursor == Cursors.IBeam)
+                        return true;
+                }
+                cur = GetSafeParent(cur);
+            }
+            return false;
+        }
+
+        public static void AttachSubWindowWorkAreaClamp(Window subWin, Window? owner)
+        {
+            void ClampNow()
+            {
+                if (!subWin.IsLoaded || subWin.ActualWidth <= 1 || subWin.ActualHeight <= 1) return;
+                double refX = (owner != null && owner.IsVisible && !double.IsNaN(owner.Left))
+                    ? owner.Left + owner.ActualWidth * 0.5
+                    : (double.IsNaN(subWin.Left) ? 240 : subWin.Left + subWin.ActualWidth * 0.5);
+                double refY = (owner != null && owner.IsVisible && !double.IsNaN(owner.Top))
+                    ? owner.Top + owner.ActualHeight * 0.5
+                    : (double.IsNaN(subWin.Top) ? 240 : subWin.Top + subWin.ActualHeight * 0.5);
+                Rect wa = TrayAndWin32Controller.GetMonitorWorkAreaDipForPoint(subWin, refX, refY);
+                double maxL = Math.Max(wa.Left + 4, wa.Right - subWin.ActualWidth - 4);
+                double maxT = Math.Max(wa.Top + 4, wa.Bottom - subWin.ActualHeight - 4);
+                subWin.Left = Math.Clamp(subWin.Left, wa.Left + 4, maxL);
+                subWin.Top = Math.Clamp(subWin.Top, wa.Top + 4, maxT);
+            }
+            subWin.Loaded += (_, _) => ClampNow();
+            subWin.SizeChanged += (_, _) => ClampNow();
+        }
 
         public static Color Hex(string? hex, double opacity = 1.0)
         {
@@ -289,41 +350,54 @@ namespace GuoQianDesk.Windows.Views
             => Brush(Hex(hex, opacity));
 
         /// <summary>
-        /// 为 ScrollViewer 应用极简宣纸细竹滚动条样式（消除 Windows 原生粗白灰 Aero 滚动条色块，深浅主题自适应）。
+        /// 为 ScrollViewer 应用极简宣纸细竹滚动条样式（静态冻结缓存，消除重复 XamlReader.Parse 开销）。
         /// </summary>
         public static void ApplySleekScrollViewerStyle(ScrollViewer sv, OrchardPalette palette)
         {
-            string thumbHex = palette.IsDark ? "#9E746958" : "#B5C9BFA9";
-            string xaml =
-                "<Style xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
-                "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" TargetType=\"ScrollBar\">" +
-                "<Setter Property=\"Width\" Value=\"6\"/>" +
-                "<Setter Property=\"MinWidth\" Value=\"6\"/>" +
-                "<Setter Property=\"Background\" Value=\"Transparent\"/>" +
-                "<Setter Property=\"Template\">" +
-                "<Setter.Value>" +
-                "<ControlTemplate TargetType=\"ScrollBar\">" +
-                "<Grid Background=\"Transparent\" Width=\"6\">" +
-                "<Track x:Name=\"PART_Track\" IsDirectionReversed=\"True\">" +
-                "<Track.Thumb>" +
-                "<Thumb>" +
-                "<Thumb.Template>" +
-                "<ControlTemplate TargetType=\"Thumb\">" +
-                $"<Border CornerRadius=\"2.5\" Background=\"{thumbHex}\" Margin=\"1,2,1,2\"/>" +
-                "</ControlTemplate>" +
-                "</Thumb.Template>" +
-                "</Thumb>" +
-                "</Track.Thumb>" +
-                "</Track>" +
-                "</Grid>" +
-                "</ControlTemplate>" +
-                "</Setter.Value>" +
-                "</Setter>" +
-                "</Style>";
-
-            if (XamlReader.Parse(xaml) is Style sbStyle)
+            Style? cached = palette.IsDark ? _darkSleekScrollBarStyle : _lightSleekScrollBarStyle;
+            if (cached == null)
             {
-                sv.Resources[typeof(ScrollBar)] = sbStyle;
+                string thumbHex = palette.IsDark ? "#9E746958" : "#B5C9BFA9";
+                string xaml =
+                    "<Style xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
+                    "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" TargetType=\"ScrollBar\">" +
+                    "<Setter Property=\"Width\" Value=\"6\"/>" +
+                    "<Setter Property=\"MinWidth\" Value=\"6\"/>" +
+                    "<Setter Property=\"Background\" Value=\"Transparent\"/>" +
+                    "<Setter Property=\"Template\">" +
+                    "<Setter.Value>" +
+                    "<ControlTemplate TargetType=\"ScrollBar\">" +
+                    "<Grid Background=\"Transparent\" Width=\"6\">" +
+                    "<Track x:Name=\"PART_Track\" IsDirectionReversed=\"True\">" +
+                    "<Track.Thumb>" +
+                    "<Thumb>" +
+                    "<Thumb.Template>" +
+                    "<ControlTemplate TargetType=\"Thumb\">" +
+                    $"<Border CornerRadius=\"2.5\" Background=\"{thumbHex}\" Margin=\"1,2,1,2\"/>" +
+                    "</ControlTemplate>" +
+                    "</Thumb.Template>" +
+                    "</Thumb>" +
+                    "</Track.Thumb>" +
+                    "</Track>" +
+                    "</Grid>" +
+                    "</ControlTemplate>" +
+                    "</Setter.Value>" +
+                    "</Setter>" +
+                    "</Style>";
+
+                if (XamlReader.Parse(xaml) is Style sbStyle)
+                {
+                    sbStyle.Seal();
+                    cached = sbStyle;
+                    if (palette.IsDark)
+                        _darkSleekScrollBarStyle = cached;
+                    else
+                        _lightSleekScrollBarStyle = cached;
+                }
+            }
+            if (cached != null)
+            {
+                sv.Resources[typeof(ScrollBar)] = cached;
             }
         }
 
@@ -545,6 +619,7 @@ namespace GuoQianDesk.Windows.Views
             {
                 VectorIconKind.PinFilled => "M 6,2.5 L 10,2.5 L 10.5,7 L 12.5,9 L 12.5,10.2 L 8.7,10.2 L 8.7,14.2 L 7.3,14.2 L 7.3,10.2 L 3.5,10.2 L 3.5,9 L 5.5,7 Z",
                 VectorIconKind.PinSlashed => "M 6,2.5 L 10,2.5 L 10.4,6.8 L 12.2,8.8 L 3.8,8.8 L 5.6,6.8 Z M 8,9.4 L 8,14 M 2.5,2.5 L 13.5,13.5",
+                VectorIconKind.EyeSlash => "M 1.8,8.0 C 3.6,4.7 5.8,3.5 8.0,3.5 C 10.2,3.5 12.4,4.7 14.2,8.0 C 12.4,11.3 10.2,12.5 8.0,12.5 C 5.8,12.5 3.6,11.3 1.8,8.0 Z M 8.0,6.2 A 1.8,1.8 0 1 1 7.99,6.2 Z M 2.6,2.6 L 13.4,13.4",
                 VectorIconKind.DockSidebar => "M 2.5,3.2 L 13.5,3.2 L 13.5,12.8 L 2.5,12.8 Z M 10.2,3.2 L 10.2,12.8",
                 VectorIconKind.ExpandDiagonal => "M 9.5,2.5 L 13.5,2.5 L 13.5,6.5 M 13.3,2.7 L 9.0,7.0 M 6.5,13.5 L 2.5,13.5 L 2.5,9.5 M 2.7,13.3 L 7.0,9.0",
                 VectorIconKind.CollapseDiagonal => "M 13.5,6.5 L 9.5,6.5 L 9.5,2.5 M 9.7,6.3 L 13.6,2.4 M 2.5,9.5 L 6.5,9.5 L 6.5,13.5 M 6.3,9.7 L 2.4,13.6",

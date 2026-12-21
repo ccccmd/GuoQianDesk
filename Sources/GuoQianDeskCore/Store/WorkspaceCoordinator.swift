@@ -85,10 +85,31 @@ public final class WorkspaceCoordinator: ObservableObject {
         public var taskID: Int
         public let prevPlanAt: String?
         public let prevDueAt: String?
+        public let prevReminderAt: String?
         public let prevBucket: TaskBucket
         public let prevPriority: Int
         public let prevListID: Int?
         public let prevDurationMin: Int?
+
+        public init(
+            taskID: Int,
+            prevPlanAt: String?,
+            prevDueAt: String?,
+            prevReminderAt: String? = nil,
+            prevBucket: TaskBucket,
+            prevPriority: Int,
+            prevListID: Int?,
+            prevDurationMin: Int?
+        ) {
+            self.taskID = taskID
+            self.prevPlanAt = prevPlanAt
+            self.prevDueAt = prevDueAt
+            self.prevReminderAt = prevReminderAt
+            self.prevBucket = prevBucket
+            self.prevPriority = prevPriority
+            self.prevListID = prevListID
+            self.prevDurationMin = prevDurationMin
+        }
     }
 
     public enum TriageDecision: String, CaseIterable, Sendable {
@@ -133,7 +154,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             case completed(taskID: Int, prevDueAt: String?, completionRowID: Int?)
             case softDeleted(taskIDs: [Int], deletedStamp: String, onlineTargets: [TargetRef])
             case foldedCompleted(dayYMD: String, previousKeys: Set<String>)
-            case rescheduled(taskID: Int, prevPlanAt: String?, prevDueAt: String?, prevBucket: TaskBucket)
+            case rescheduled(taskID: Int, prevPlanAt: String?, prevDueAt: String?, prevReminderAt: String?, prevBucket: TaskBucket)
             case batchCreated(taskIDs: [Int])
             case batchMutated(snapshots: [TaskMutationSnapshot])
 
@@ -146,8 +167,8 @@ public final class WorkspaceCoordinator: ObservableObject {
                     return .softDeleted(taskIDs: mappedIDs, deletedStamp: stamp, onlineTargets: targets)
                 case .foldedCompleted:
                     return self
-                case .rescheduled(let tid, let prevPlan, let prevDue, let prevBucket):
-                    return .rescheduled(taskID: idMap[tid] ?? tid, prevPlanAt: prevPlan, prevDueAt: prevDue, prevBucket: prevBucket)
+                case .rescheduled(let tid, let prevPlan, let prevDue, let prevRem, let prevBucket):
+                    return .rescheduled(taskID: idMap[tid] ?? tid, prevPlanAt: prevPlan, prevDueAt: prevDue, prevReminderAt: prevRem, prevBucket: prevBucket)
                 case .batchCreated(let tids):
                     return .batchCreated(taskIDs: tids.map { idMap[$0] ?? $0 })
                 case .batchMutated(let snaps):
@@ -183,8 +204,16 @@ public final class WorkspaceCoordinator: ObservableObject {
         didSet { defaults.set(paperOpacity, forKey: Keys.paperOpacity) }
     }
     @Published public var pinMode: WindowPinMode {
-        didSet { defaults.set(pinMode.rawValue, forKey: Keys.pinMode) }
+        didSet {
+            defaults.set(pinMode.rawValue, forKey: Keys.pinMode)
+            if pinMode != .menuBarOnly {
+                lastVisiblePinMode = pinMode
+                defaults.set(pinMode.rawValue, forKey: Keys.lastVisiblePinMode)
+            }
+        }
     }
+    /// 用户隐藏桌面贴纸前最后一次使用的桌面层级（`desktopWallpaper` 或 `floatingTop`），唤回桌面时原样恢复
+    @Published public private(set) var lastVisiblePinMode: WindowPinMode = .desktopWallpaper
     @Published public var globalHotkeysEnabled: Bool {
         didSet { defaults.set(globalHotkeysEnabled, forKey: Keys.globalHotkeysEnabled) }
     }
@@ -206,9 +235,20 @@ public final class WorkspaceCoordinator: ObservableObject {
     }
 
     /// 桌面悬浮贴纸与菜单栏弹窗各自独立持有折笺阶段，避免菜单栏切换导致桌面贴纸尺寸错位
-    @Published public var desktopStage: CardStage = .compact
+    @Published public var desktopStage: CardStage = .compact {
+        didSet {
+            if desktopStage != .focusPill {
+                defaults.set(desktopStage.rawValue, forKey: Keys.desktopStage)
+            }
+        }
+    }
     @Published public var popoverStage: CardStage = .compact
+    @Published public var dockedEdgeRaw: String = "right" {
+        didSet { defaults.set(dockedEdgeRaw, forKey: Keys.dockedSide) }
+    }
     public private(set) var stageBeforeFocusPill: CardStage = .compact
+    /// 供 `⌃⌥K` 或菜单跳转定位并高亮目标任务
+    @Published public var highlightedTaskID: Int?
 
     public var cardStage: CardStage {
         get { desktopStage }
@@ -297,6 +337,8 @@ public final class WorkspaceCoordinator: ObservableObject {
     private var reminderTimer: Timer?
     private var focusTimer: Timer?
     private var lastKnownRemoteTaskRev: Int?
+    private var lastKnownRemoteCalendarRev: Int?
+    private var lastIcsCacheKey: String?
 
     private enum Keys {
         static let storageMode = "gq.desk.storageMode"
@@ -304,6 +346,11 @@ public final class WorkspaceCoordinator: ObservableObject {
         static let themeStyle = "gq.desk.themeStyle"
         static let paperOpacity = "gq.desk.paperOpacity"
         static let pinMode = "gq.desk.pinMode"
+        static let lastVisiblePinMode = "gq.desk.lastVisiblePinMode"
+        static let desktopStage = "gq.desk.desktopStage"
+        static let dockedSide = "gq.desk.dockedSide"
+        static let windowOriginX = "gq.desk.windowOriginX"
+        static let windowOriginY = "gq.desk.windowOriginY"
         static let globalHotkeysEnabled = "gq.desk.globalHotkeysEnabled"
         static let ambientVisualIntensity = "gq.desk.ambientVisualIntensity"
         static let calendarDisplayMode = "gq.desk.calendarDisplayMode"
@@ -314,7 +361,7 @@ public final class WorkspaceCoordinator: ObservableObject {
     public init(
         appSupportRoot: URL? = nil,
         defaults: UserDefaults = .standard,
-        appVersion: String = "2.2.0"
+        appVersion: String = "2.2.1"
     ) {
         self.defaults = defaults
         self.appVersion = appVersion
@@ -332,6 +379,22 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         let savedPin = defaults.string(forKey: Keys.pinMode).flatMap(WindowPinMode.init(rawValue:)) ?? .desktopWallpaper
         self.pinMode = savedPin
+        let savedLastVis = defaults.string(forKey: Keys.lastVisiblePinMode).flatMap(WindowPinMode.init(rawValue:))
+        if let lv = savedLastVis, lv != .menuBarOnly {
+            self.lastVisiblePinMode = lv
+        } else if savedPin != .menuBarOnly {
+            self.lastVisiblePinMode = savedPin
+        } else {
+            self.lastVisiblePinMode = .desktopWallpaper
+        }
+
+        if let savedStage = defaults.string(forKey: Keys.desktopStage).flatMap(CardStage.init(rawValue:)),
+           savedStage != .focusPill {
+            self.desktopStage = savedStage
+        }
+        if let savedSide = defaults.string(forKey: Keys.dockedSide), (savedSide == "left" || savedSide == "right") {
+            self.dockedEdgeRaw = savedSide
+        }
 
         if defaults.object(forKey: Keys.globalHotkeysEnabled) == nil {
             self.globalHotkeysEnabled = true
@@ -726,6 +789,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             if let due = created.due_at { payload["due_at"] = .string(due) }
             if let plan = created.plan_at { payload["plan_at"] = .string(plan) }
             if let rem = created.reminder_at { payload["reminder_at"] = .string(rem) }
+            if let rOff = created.remind_offset_min { payload["remind_offset_min"] = .int(rOff) }
             if let dur = created.duration_min { payload["duration_min"] = .int(dur) }
             if var r = created.recur {
                 r.anchor = nil
@@ -844,6 +908,7 @@ public final class WorkspaceCoordinator: ObservableObject {
         planAt: String?? = nil,
         dueAt: String?? = nil,
         reminderAt: String?? = nil,
+        remindOffsetMin: Int?? = nil,
         durationMin: Int?? = nil,
         bucket: TaskBucket? = nil
     ) {
@@ -857,6 +922,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             due_at: dueAt,
             plan_at: planAt,
             reminder_at: reminderAt,
+            remind_offset_min: remindOffsetMin,
             duration_min: durationMin,
             bucket: bucket
         )
@@ -878,6 +944,9 @@ public final class WorkspaceCoordinator: ObservableObject {
             }
             if let rOpt = reminderAt {
                 payload["reminder_at"] = rOpt.map { .string($0) } ?? .null
+            }
+            if let roOpt = remindOffsetMin {
+                payload["remind_offset_min"] = roOpt.map { .int($0) } ?? .null
             }
             if let durOpt = durationMin {
                 payload["duration_min"] = durOpt.map { .int($0) } ?? .null
@@ -954,6 +1023,85 @@ public final class WorkspaceCoordinator: ObservableObject {
         desktopStage = (stageBeforeFocusPill == .expanded) ? .expanded : .compact
     }
 
+    // MARK: - 桌面可见性与窗口位置持久化
+
+    public var isDesktopStickerHidden: Bool {
+        pinMode == .menuBarOnly
+    }
+
+    public func hideDesktopSticker() {
+        if pinMode != .menuBarOnly {
+            lastVisiblePinMode = pinMode
+            defaults.set(pinMode.rawValue, forKey: Keys.lastVisiblePinMode)
+        }
+        pinMode = .menuBarOnly
+    }
+
+    public func showDesktopSticker() {
+        if pinMode == .menuBarOnly {
+            pinMode = (lastVisiblePinMode == .menuBarOnly) ? .desktopWallpaper : lastVisiblePinMode
+        }
+    }
+
+    public func toggleDesktopStickerVisibility() {
+        if isDesktopStickerHidden {
+            showDesktopSticker()
+        } else {
+            hideDesktopSticker()
+        }
+    }
+
+    public var savedWindowOrigin: (x: Double, y: Double)? {
+        guard defaults.object(forKey: Keys.windowOriginX) != nil,
+              defaults.object(forKey: Keys.windowOriginY) != nil else { return nil }
+        let x = defaults.double(forKey: Keys.windowOriginX)
+        let y = defaults.double(forKey: Keys.windowOriginY)
+        guard x.isFinite && y.isFinite else { return nil }
+        return (x, y)
+    }
+
+    public func saveWindowOrigin(x: Double, y: Double) {
+        guard x.isFinite && y.isFinite else { return }
+        defaults.set(x, forKey: Keys.windowOriginX)
+        defaults.set(y, forKey: Keys.windowOriginY)
+    }
+
+    public func focusAndHighlightTask(_ task: TaskItem) {
+        let tz = activeTimeZone
+        if let ymd = TimeZoneHelper.ymd(of: task.effectiveISO, in: tz) {
+            selectDay(ymd)
+        }
+        basketFilter = .all
+        highlightedTaskID = task.realTaskID
+        let targetID = task.realTaskID
+        Task {
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            if self.highlightedTaskID == targetID {
+                self.highlightedTaskID = nil
+            }
+        }
+    }
+
+    /// 当任务改期/拖拽至新时刻时，按 `remind_offset_min` 或原相对偏移量自动顺延 `reminder_at`
+    private func computeShiftedReminderISO(for task: TaskItem, nextEffectiveISO: String?, in tz: TimeZone) -> String?? {
+        guard task.remind_offset_min != nil || task.reminder_at != nil else { return nil }
+        guard let nextISO = nextEffectiveISO,
+              let nextDt = TimeZoneHelper.parseISO(nextISO, defaultTimeZone: tz) else {
+            return .some(nil)
+        }
+        if let off = task.remind_offset_min {
+            return .some(TimeZoneHelper.formatISO(nextDt.addingTimeInterval(Double(-off * 60))))
+        }
+        if let oldRem = task.reminder_at,
+           let oldRemDt = TimeZoneHelper.parseISO(oldRem, defaultTimeZone: tz),
+           let oldEff = task.effectiveISO,
+           let oldEffDt = TimeZoneHelper.parseISO(oldEff, defaultTimeZone: tz) {
+            let delta = nextDt.timeIntervalSince(oldEffDt)
+            return .some(TimeZoneHelper.formatISO(oldRemDt.addingTimeInterval(delta)))
+        }
+        return nil
+    }
+
     /// 跨区拖拽果签入指定日期格（保留原时刻，严守 `AGENTS.md`：循环任务不经拖拽挪锚点，全程可一键撤销）
     @discardableResult
     public func scheduleTaskOnDate(_ task: TaskItem, targetYMD: String) -> Bool {
@@ -970,18 +1118,20 @@ public final class WorkspaceCoordinator: ObservableObject {
         let nextISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: hh, minute: mm, in: tz))
         let prevPlan = task.plan_at
         let prevDue = task.due_at
+        let prevRem = task.reminder_at
         let prevBucket = task.bucket
+        let shiftedRem = computeShiftedReminderISO(for: task, nextEffectiveISO: nextISO, in: tz)
 
         if task.due_at != nil {
-            updateTask(task, dueAt: .some(nextISO), bucket: .active)
+            updateTask(task, dueAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
         } else {
-            updateTask(task, planAt: .some(nextISO), bucket: .active)
+            updateTask(task, planAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
         }
 
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
             message: "已排入 \(targetYMD) · \(task.title)",
-            kind: .rescheduled(taskID: task.realTaskID, prevPlanAt: prevPlan, prevDueAt: prevDue, prevBucket: prevBucket),
+            kind: .rescheduled(taskID: task.realTaskID, prevPlanAt: prevPlan, prevDueAt: prevDue, prevReminderAt: prevRem, prevBucket: prevBucket),
             createdAt: Date()
         ))
         return true
@@ -1000,18 +1150,20 @@ public final class WorkspaceCoordinator: ObservableObject {
         )
         let prevPlan = task.plan_at
         let prevDue = task.due_at
+        let prevRem = task.reminder_at
         let prevBucket = task.bucket
+        let shiftedRem = computeShiftedReminderISO(for: task, nextEffectiveISO: nextISO, in: tz)
 
         if task.due_at != nil {
-            updateTask(task, dueAt: .some(nextISO), bucket: .active)
+            updateTask(task, dueAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
         } else {
-            updateTask(task, planAt: .some(nextISO), bucket: .active)
+            updateTask(task, planAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
         }
 
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
             message: String(format: "已定于 %02d:%02d · %@", clampedHour, snappedQuarter, task.title),
-            kind: .rescheduled(taskID: task.realTaskID, prevPlanAt: prevPlan, prevDueAt: prevDue, prevBucket: prevBucket),
+            kind: .rescheduled(taskID: task.realTaskID, prevPlanAt: prevPlan, prevDueAt: prevDue, prevReminderAt: prevRem, prevBucket: prevBucket),
             createdAt: Date()
         ))
         return true
@@ -1029,12 +1181,14 @@ public final class WorkspaceCoordinator: ObservableObject {
             if task.isSyntheticCompletionRow || task.recur != nil { return }
             let prevPlan = task.plan_at
             let prevDue = task.due_at
+            let prevRem = task.reminder_at
             let prevBucket = task.bucket
-            updateTask(task, planAt: .some(nil), dueAt: .some(nil), bucket: .someday)
+            let shiftedRem = computeShiftedReminderISO(for: task, nextEffectiveISO: nil, in: tzOrDefault())
+            updateTask(task, planAt: .some(nil), dueAt: .some(nil), reminderAt: shiftedRem, bucket: .someday)
             pushUndoTicket(UndoTicket(
                 id: UUID().uuidString,
                 message: "已收入择日再议 · \(task.title)",
-                kind: .rescheduled(taskID: task.realTaskID, prevPlanAt: prevPlan, prevDueAt: prevDue, prevBucket: prevBucket),
+                kind: .rescheduled(taskID: task.realTaskID, prevPlanAt: prevPlan, prevDueAt: prevDue, prevReminderAt: prevRem, prevBucket: prevBucket),
                 createdAt: Date()
             ))
         case .completeNow:
@@ -1042,13 +1196,15 @@ public final class WorkspaceCoordinator: ObservableObject {
         }
     }
 
+    private func tzOrDefault() -> TimeZone { activeTimeZone }
+
     /// 「寻签令」双栖命令与任务检索
     public func searchTasks(query: String, limit: Int = 16) -> [TaskItem] {
         (try? activeRepo.searchTasks(query: query, todayYMD: todayYMD, in: activeTimeZone, limit: limit)) ?? []
     }
 
     public func rescheduleTask(_ task: TaskItem, dayOffsetFromToday: Int) {
-        if task.isSyntheticCompletionRow { return }
+        if task.isSyntheticCompletionRow || task.recur != nil { return }
         let tz = activeTimeZone
         let targetYMD = TimeZoneHelper.shiftYMD(todayYMD, days: dayOffsetFromToday)
         guard let (y, m, d) = TimeZoneHelper.parseYMD(targetYMD) else { return }
@@ -1060,11 +1216,23 @@ public final class WorkspaceCoordinator: ObservableObject {
             mm = wp.minute
         }
         let nextISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: hh, minute: mm, in: tz))
+        let prevPlan = task.plan_at
+        let prevDue = task.due_at
+        let prevRem = task.reminder_at
+        let prevBucket = task.bucket
+        let shiftedRem = computeShiftedReminderISO(for: task, nextEffectiveISO: nextISO, in: tz)
+
         if task.due_at != nil {
-            updateTask(task, dueAt: .some(nextISO))
+            updateTask(task, dueAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
         } else {
-            updateTask(task, planAt: .some(nextISO))
+            updateTask(task, planAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
         }
+        pushUndoTicket(UndoTicket(
+            id: UUID().uuidString,
+            message: "已改期至 \(targetYMD) · \(task.title)",
+            kind: .rescheduled(taskID: task.realTaskID, prevPlanAt: prevPlan, prevDueAt: prevDue, prevReminderAt: prevRem, prevBucket: prevBucket),
+            createdAt: Date()
+        ))
     }
 
     public func deleteTaskWithEraser(_ task: TaskItem) {
@@ -1166,12 +1334,13 @@ public final class WorkspaceCoordinator: ObservableObject {
             isShowingFoldedCompleted = false
             reloadAllFromActiveRepo()
 
-        case .rescheduled(let taskID, let prevPlanAt, let prevDueAt, let prevBucket):
+        case .rescheduled(let taskID, let prevPlanAt, let prevDueAt, let prevReminderAt, let prevBucket):
             if let existing = try? repo.fetchTask(byID: taskID) {
                 updateTask(
                     existing,
                     planAt: .some(prevPlanAt),
                     dueAt: .some(prevDueAt),
+                    reminderAt: .some(prevReminderAt),
                     bucket: prevBucket
                 )
             }
@@ -1200,6 +1369,7 @@ public final class WorkspaceCoordinator: ObservableObject {
                         priority: snap.prevPriority,
                         planAt: .some(snap.prevPlanAt),
                         dueAt: .some(snap.prevDueAt),
+                        reminderAt: .some(snap.prevReminderAt),
                         durationMin: .some(snap.prevDurationMin),
                         bucket: snap.prevBucket
                     )
@@ -1374,12 +1544,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             focusRemainingSeconds = max(60, focusDurationMinutes * 60)
             focusTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self = self, self.isFocusLocked else { return }
-                    if self.focusRemainingSeconds > 1 {
-                        self.focusRemainingSeconds -= 1
-                    } else {
-                        self.completeFocusSessionNaturally()
-                    }
+                    self?.stepFocusSecond()
                 }
             }
         } else {
@@ -1387,6 +1552,15 @@ public final class WorkspaceCoordinator: ObservableObject {
             if desktopStage == .focusPill {
                 exitFocusPill()
             }
+        }
+    }
+
+    public func stepFocusSecond() {
+        guard isFocusLocked else { return }
+        if focusRemainingSeconds > 1 {
+            focusRemainingSeconds -= 1
+        } else {
+            completeFocusSessionNaturally()
         }
     }
 
@@ -1402,6 +1576,7 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         let completedDay = TimeZoneHelper.todayKey(in: activeTimeZone)
         let durMin = max(1, min(240, focusDurationMinutes))
+        try? activeRepo.addFocusMinutes(dayYMD: completedDay, minutes: durMin)
         if storageMode == .online && authSession != nil {
             var payload: [String: JSONValue] = [
                 "duration_min": .int(durMin),
@@ -1414,9 +1589,9 @@ public final class WorkspaceCoordinator: ObservableObject {
                 payload["task_id"] = .int(tid)
             }
             try? activeRepo.enqueueMutation(MutationItem(op: .focusCreate, payload: payload))
-            reloadAllFromActiveRepo()
             Task { await flushOutboxAndPull() }
         }
+        reloadAllFromActiveRepo()
 
         celebrationSealVisible = true
         Task {
@@ -1588,6 +1763,12 @@ public final class WorkspaceCoordinator: ObservableObject {
         isOverdueTriageOpen = false
         isCommandPaletteOpen = false
         isIncenseCurtainOpen = false
+        isAiComposerOpen = false
+        isDailyPlanSheetOpen = false
+        isDailyReviewSheetOpen = false
+        isCountdownCabinetOpen = false
+        activeReminderAlerts.removeAll()
+        lastIcsCacheKey = nil
         expandedSubtaskParentIDs.removeAll()
         isShowingFoldedCompleted = false
         basketFilter = .all
@@ -1662,7 +1843,8 @@ public final class WorkspaceCoordinator: ObservableObject {
                         lists: baseline.lists,
                         tags: baseline.tags,
                         tasks: baseline.tasks,
-                        todayRecurringCompletions: baseline.todayRecurringCompletions
+                        todayRecurringCompletions: baseline.todayRecurringCompletions,
+                        remoteCalendarSubscriptions: baseline.calendarSubscriptions
                     )
                     reapplyUnsentNotesPatchesLocally(repo: repo)
                     break
@@ -1673,12 +1855,21 @@ public final class WorkspaceCoordinator: ObservableObject {
                 }
             }
 
+            // 对尚未缓存 `.ics` 正文的远端订阅自动拉取日程内容
+            let subsNeedingFetch = ((try? repo.fetchCalendarSubscriptions()) ?? []).filter {
+                !$0.url.hasPrefix("local://") && ($0.raw_ics_cache ?? "").isEmpty
+            }
+            for sub in subsNeedingFetch {
+                _ = await fetchSingleSubscriptionIcs(sub, targetRepo: repo)
+            }
+
             lastKnownRemoteTaskRev = state.revisions["tasks"]
-            let fmt = DateFormatter()
-            fmt.dateFormat = "HH:mm:ss"
+            lastKnownRemoteCalendarRev = state.revisions["calendar"]
+            let syncWP = TimeZoneHelper.wallParts(of: Date(), in: activeTimeZone)
+            let timeStamp = String(format: "%02d:%02d:%02d", syncWP.hour, syncWP.minute, syncWP.second)
             lastSyncText = baselineTruncated
-                ? "已同步 \(fmt.string(from: Date()))（活跃待办超 500 条已截断显示）"
-                : "已同步 \(fmt.string(from: Date()))"
+                ? "已同步 \(timeStamp)（活跃待办超 500 条已截断显示）"
+                : "已同步 \(timeStamp)"
 
             let permErrors = (try? repo.loadPermanentErrorOutbox()) ?? []
             if let firstPerm = permErrors.first {
@@ -1763,7 +1954,9 @@ public final class WorkspaceCoordinator: ObservableObject {
                     return
                 }
                 if let state = try? await self.apiClient.fetchWorkspaceState(session: session) {
-                    if state.revisions["tasks"] != self.lastKnownRemoteTaskRev || state.today != self.todayYMD {
+                    if state.revisions["tasks"] != self.lastKnownRemoteTaskRev
+                        || state.revisions["calendar"] != self.lastKnownRemoteCalendarRev
+                        || state.today != self.todayYMD {
                         await self.triggerSyncNow()
                     }
                 }
@@ -1994,6 +2187,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             taskID: task.realTaskID,
             prevPlanAt: task.plan_at,
             prevDueAt: task.due_at,
+            prevReminderAt: task.reminder_at,
             prevBucket: task.bucket,
             prevPriority: task.priority,
             prevListID: task.list_id,
@@ -2039,7 +2233,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             }
         case .urgentNotImportant:
             nextPriority = 0
-            if task.fruitKind == .tanghulu {
+            if task.recur == nil && task.fruitKind == .tanghulu {
                 nextListID = lists.first(where: { $0.kind == .bread })?.id ?? nextListID
             }
             if task.recur == nil, let iso = makeISO(forYMD: todayYMD) {
@@ -2047,7 +2241,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             }
         case .routine:
             nextPriority = 0
-            if task.fruitKind == .tanghulu {
+            if task.recur == nil && task.fruitKind == .tanghulu {
                 nextListID = lists.first(where: { $0.kind == .bread })?.id ?? nextListID
             }
             if task.recur == nil {
@@ -2061,12 +2255,18 @@ public final class WorkspaceCoordinator: ObservableObject {
             }
         }
 
+        let nextEff = nextPlan ?? nextDue
+        let shiftedRem: String?? = (nextEff != task.effectiveISO)
+            ? computeShiftedReminderISO(for: task, nextEffectiveISO: nextEff, in: tz)
+            : nil
+
         updateTask(
             task,
             listID: .some(nextListID),
             priority: nextPriority,
             planAt: .some(nextPlan),
             dueAt: .some(nextDue),
+            reminderAt: shiftedRem,
             bucket: .active
         )
         pushUndoTicket(UndoTicket(
@@ -2086,6 +2286,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             taskID: task.realTaskID,
             prevPlanAt: task.plan_at,
             prevDueAt: task.due_at,
+            prevReminderAt: task.reminder_at,
             prevBucket: task.bucket,
             prevPriority: task.priority,
             prevListID: task.list_id,
@@ -2106,10 +2307,24 @@ public final class WorkspaceCoordinator: ObservableObject {
         guard !calendarSubscriptions.isEmpty else {
             selectedDayIcsEvents = []
             monthIcsEventsByDay = [:]
+            lastIcsCacheKey = nil
             return
         }
         let firstGridDay = monthGridDays.first ?? TimeZoneHelper.shiftYMD(selectedDayYMD, days: -15)
         let lastGridDay = monthGridDays.last ?? TimeZoneHelper.shiftYMD(selectedDayYMD, days: 30)
+        let subStamp = calendarSubscriptions.map { s in
+            "\(s.id):\(s.color):\(s.name):\(s.last_fetched_at ?? ""):\(s.raw_ics_cache?.count ?? 0):\(s.raw_ics_cache?.hashValue ?? 0)"
+        }.joined(separator: ";")
+        let nextCacheKey = "\(tz.identifier)|\(firstGridDay)|\(lastGridDay)|\(subStamp)"
+
+        if nextCacheKey == lastIcsCacheKey {
+            selectedDayIcsEvents = (monthIcsEventsByDay[selectedDayYMD] ?? []).sorted { a, b in
+                if a.all_day != b.all_day { return a.all_day }
+                return a.start_iso < b.start_iso
+            }
+            return
+        }
+
         guard let (fy, fm, fd) = TimeZoneHelper.parseYMD(firstGridDay),
               let (ly, lm, ld) = TimeZoneHelper.parseYMD(lastGridDay) else { return }
         let winStart = TimeZoneHelper.instant(year: fy, month: fm, day: fd, hour: 0, minute: 0, in: tz).addingTimeInterval(-86400)
@@ -2156,6 +2371,7 @@ public final class WorkspaceCoordinator: ObservableObject {
                 }
             }
         }
+        lastIcsCacheKey = nextCacheKey
         monthIcsEventsByDay = byDay
         selectedDayIcsEvents = (byDay[selectedDayYMD] ?? []).sorted { a, b in
             if a.all_day != b.all_day { return a.all_day }
@@ -2182,7 +2398,13 @@ public final class WorkspaceCoordinator: ObservableObject {
             return "请输入合法的 https:// 或 webcal:// 日历订阅链接"
         }
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (url.host ?? "订阅日历") : name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let sub = try? activeRepo.upsertCalendarSubscription(url: normURL, name: cleanName, color: color) else {
+        var remoteSubID: Int?
+        if storageMode == .online, let session = authSession {
+            if let createdRemote = try? await apiClient.createCalendarSubscription(session: session, url: normURL, name: cleanName, color: color) {
+                remoteSubID = createdRemote.id
+            }
+        }
+        guard let sub = try? activeRepo.upsertCalendarSubscription(remoteID: remoteSubID, url: normURL, name: cleanName, color: color) else {
             return "保存日历订阅失败"
         }
         let err = await fetchSingleSubscriptionIcs(sub)
@@ -2198,7 +2420,8 @@ public final class WorkspaceCoordinator: ObservableObject {
         reloadAllFromActiveRepo()
     }
 
-    private func fetchSingleSubscriptionIcs(_ sub: CalendarSubscription) async -> String? {
+    private func fetchSingleSubscriptionIcs(_ sub: CalendarSubscription, targetRepo: LocalTaskRepository? = nil) async -> String? {
+        let repo = targetRepo ?? activeRepo
         guard let url = URL(string: sub.url) else { return "无效链接" }
         var req = URLRequest(url: url)
         req.timeoutInterval = 12
@@ -2206,13 +2429,14 @@ public final class WorkspaceCoordinator: ObservableObject {
             let (data, resp) = try await URLSession.shared.data(for: req)
             if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 let err = "拉取失败（HTTP \(http.statusCode)）"
-                _ = try? activeRepo.upsertCalendarSubscription(id: sub.id, url: sub.url, name: sub.name, color: sub.color, lastError: err)
+                _ = try? repo.upsertCalendarSubscription(id: sub.id, remoteID: sub.remote_id, url: sub.url, name: sub.name, color: sub.color, lastError: err)
                 return err
             }
             let capped = data.prefix(5 * 1024 * 1024)
             let text = String(data: capped, encoding: .utf8) ?? String(decoding: capped, as: UTF8.self)
-            _ = try? activeRepo.upsertCalendarSubscription(
+            _ = try? repo.upsertCalendarSubscription(
                 id: sub.id,
+                remoteID: sub.remote_id,
                 url: sub.url,
                 name: sub.name,
                 color: sub.color,
@@ -2223,13 +2447,17 @@ public final class WorkspaceCoordinator: ObservableObject {
             return nil
         } catch {
             let err = "拉取异常：\(error.localizedDescription)"
-            _ = try? activeRepo.upsertCalendarSubscription(id: sub.id, url: sub.url, name: sub.name, color: sub.color, lastError: err)
+            _ = try? repo.upsertCalendarSubscription(id: sub.id, remoteID: sub.remote_id, url: sub.url, name: sub.name, color: sub.color, lastError: err)
             return err
         }
     }
 
     public func removeCalendarSubscription(id: Int) {
+        let existing = (try? activeRepo.fetchCalendarSubscriptions())?.first(where: { $0.id == id })
         try? activeRepo.deleteCalendarSubscription(id: id)
+        if storageMode == .online, let session = authSession, let rid = existing?.remote_id {
+            Task { try? await self.apiClient.deleteCalendarSubscription(session: session, remoteID: rid) }
+        }
         reloadAllFromActiveRepo()
     }
 
@@ -2260,6 +2488,7 @@ public final class WorkspaceCoordinator: ObservableObject {
                 taskID: task.realTaskID,
                 prevPlanAt: task.plan_at,
                 prevDueAt: task.due_at,
+                prevReminderAt: task.reminder_at,
                 prevBucket: task.bucket,
                 prevPriority: task.priority,
                 prevListID: task.list_id,
@@ -2267,10 +2496,11 @@ public final class WorkspaceCoordinator: ObservableObject {
             ))
 
             let nextISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: sh, minute: sm, in: tz))
+            let shiftedRem = computeShiftedReminderISO(for: task, nextEffectiveISO: nextISO, in: tz)
             if task.due_at != nil {
-                updateTask(task, dueAt: .some(nextISO), durationMin: .some(dur), bucket: .active)
+                updateTask(task, dueAt: .some(nextISO), reminderAt: shiftedRem, durationMin: .some(dur), bucket: .active)
             } else {
-                updateTask(task, planAt: .some(nextISO), durationMin: .some(dur), bucket: .active)
+                updateTask(task, planAt: .some(nextISO), reminderAt: shiftedRem, durationMin: .some(dur), bucket: .active)
             }
         }
 
@@ -2305,6 +2535,7 @@ public final class WorkspaceCoordinator: ObservableObject {
                     taskID: task.realTaskID,
                     prevPlanAt: task.plan_at,
                     prevDueAt: task.due_at,
+                    prevReminderAt: task.reminder_at,
                     prevBucket: task.bucket,
                     prevPriority: task.priority,
                     prevListID: task.list_id,
@@ -2317,10 +2548,11 @@ public final class WorkspaceCoordinator: ObservableObject {
                     mm = wp.minute
                 }
                 let nextISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: hh, minute: mm, in: tz))
+                let shiftedRem = computeShiftedReminderISO(for: task, nextEffectiveISO: nextISO, in: tz)
                 if task.due_at != nil {
-                    updateTask(task, dueAt: .some(nextISO), bucket: .active)
+                    updateTask(task, dueAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
                 } else {
-                    updateTask(task, planAt: .some(nextISO), bucket: .active)
+                    updateTask(task, planAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
                 }
             }
             if !snapshots.isEmpty {
@@ -2334,11 +2566,15 @@ public final class WorkspaceCoordinator: ObservableObject {
         }
 
         let doneCount = selectedDayTasks.filter { $0.status == .done }.count
+        let savedFocus = (try? activeRepo.fetchDailyReview(for: dayYMD))?.focus_minutes ?? 0
+        let activeElapsed = (dayYMD == todayYMD && isFocusLocked)
+            ? max(0, focusDurationMinutes - focusRemainingSeconds / 60)
+            : 0
         _ = try? activeRepo.saveDailyReview(
             dayYMD: dayYMD,
             reflectionText: reflectionText.trimmingCharacters(in: .whitespacesAndNewlines),
             completedCount: doneCount,
-            focusMinutes: isFocusLocked ? max(0, focusDurationMinutes - focusRemainingSeconds / 60) : 0,
+            focusMinutes: max(savedFocus, savedFocus + (savedFocus == 0 ? activeElapsed : 0)),
             deferredCount: snapshots.count
         )
         reloadAllFromActiveRepo()

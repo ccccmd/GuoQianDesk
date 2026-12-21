@@ -355,7 +355,10 @@ namespace GuoQianDesk.Windows.Views
             Action<TaskItem> onInkBloom,
             Action<TaskItem, EisenhowerQuadrant> onMoveToQuadrant,
             Action<TaskItem> onPinAsCountdown,
-            Action<TaskItem> onFocusTask)
+            Action<TaskItem> onFocusTask,
+            Action<TaskItem>? onOpenEditor = null,
+            Action<TaskItem, int>? onReschedule = null,
+            Action<TaskItem>? onEraseDelete = null)
         {
             var grouped = new Dictionary<EisenhowerQuadrant, List<TaskItem>>();
             foreach (var q in EisenhowerQuadrantExtensions.All)
@@ -393,7 +396,10 @@ namespace GuoQianDesk.Windows.Views
                     onInkBloom,
                     onMoveToQuadrant,
                     onPinAsCountdown,
-                    onFocusTask);
+                    onFocusTask,
+                    onOpenEditor,
+                    onReschedule,
+                    onEraseDelete);
 
                 cell.Margin = new Thickness(c == 0 ? 0 : 3.5, r == 0 ? 0 : 3.5, c == 0 ? 3.5 : 0, r == 0 ? 3.5 : 0);
                 Grid.SetRow(cell, r);
@@ -418,7 +424,10 @@ namespace GuoQianDesk.Windows.Views
             Action<TaskItem> onInkBloom,
             Action<TaskItem, EisenhowerQuadrant> onMoveToQuadrant,
             Action<TaskItem> onPinAsCountdown,
-            Action<TaskItem> onFocusTask)
+            Action<TaskItem> onFocusTask,
+            Action<TaskItem>? onOpenEditor,
+            Action<TaskItem, int>? onReschedule,
+            Action<TaskItem>? onEraseDelete)
         {
             int pendingCount = items.Count(t => t.Status == TaskStatus.Pending);
             Color accent = quadrant switch
@@ -554,7 +563,10 @@ namespace GuoQianDesk.Windows.Views
                         onInkBloom,
                         onMoveToQuadrant,
                         onPinAsCountdown,
-                        onFocusTask));
+                        onFocusTask,
+                        onOpenEditor,
+                        onReschedule,
+                        onEraseDelete));
                 }
 
                 var sv = new ScrollViewer
@@ -596,7 +608,10 @@ namespace GuoQianDesk.Windows.Views
             Action<TaskItem> onInkBloom,
             Action<TaskItem, EisenhowerQuadrant> onMoveToQuadrant,
             Action<TaskItem> onPinAsCountdown,
-            Action<TaskItem> onFocusTask)
+            Action<TaskItem> onFocusTask,
+            Action<TaskItem>? onOpenEditor,
+            Action<TaskItem, int>? onReschedule,
+            Action<TaskItem>? onEraseDelete)
         {
             bool isDone = task.Status == TaskStatus.Done;
             bool blockedFutureRecurring = task.Recur != null &&
@@ -629,6 +644,7 @@ namespace GuoQianDesk.Windows.Views
 
             var titleTb = new TextBlock
             {
+                Tag = (!task.IsSyntheticCompletionRow && onOpenEditor != null) ? "GQ_Interactive" : null,
                 Text = task.Title,
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 10.5,
@@ -636,8 +652,17 @@ namespace GuoQianDesk.Windows.Views
                 Foreground = OrchardTheme.Brush(isDone ? palette.InkFaint : palette.Ink),
                 TextDecorations = isDone ? TextDecorations.Strikethrough : null,
                 VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Cursor = (!task.IsSyntheticCompletionRow && onOpenEditor != null) ? Cursors.Hand : Cursors.Arrow
             };
+            if (!task.IsSyntheticCompletionRow && onOpenEditor != null)
+            {
+                titleTb.MouseLeftButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    onOpenEditor(task);
+                };
+            }
             Grid.SetColumn(titleTb, 1);
             row.Children.Add(titleTb);
 
@@ -673,8 +698,9 @@ namespace GuoQianDesk.Windows.Views
                 row.Children.Add(clockTb);
             }
 
-            // 未做任务右侧拖拽手把（严守 AGENTS.md：已完成项不可拖）
-            if (!isDone && !task.IsSyntheticCompletionRow && dragSession != null && dragCardRoot != null)
+            // 未做非循环任务右侧拖拽手把（严守 AGENTS.md：已完成项与循环锚点不可拖）
+            if (!isDone && !task.IsSyntheticCompletionRow && task.Recur == null && !task.VirtualOccurrence &&
+                dragSession != null && dragCardRoot != null)
             {
                 var grip = new Border
                 {
@@ -728,21 +754,55 @@ namespace GuoQianDesk.Windows.Views
             rowCard.MouseLeave += (_, _) => rowCard.Background = OrchardTheme.Brush(palette.CardRaised, 0.58);
 
             var ctx = new ContextMenu();
-            foreach (var targetQ in EisenhowerQuadrantExtensions.All.Where(q => q != currentQuadrant))
+            if (task.IsSyntheticCompletionRow)
             {
-                var capturedQ = targetQ;
-                var mi = new MenuItem { Header = $"移入「{capturedQ.Title()}」（{capturedQ.Subtitle()}）" };
-                mi.Click += (_, _) => onMoveToQuadrant(task, capturedQ);
-                ctx.Items.Add(mi);
+                var undoMi = new MenuItem { Header = "撤回此次完成打卡" };
+                undoMi.Click += (_, _) => onToggleComplete(task);
+                ctx.Items.Add(undoMi);
             }
-            ctx.Items.Add(new Separator());
-            var focusMi = new MenuItem { Header = "开启宋式焚香专注" };
-            focusMi.Click += (_, _) => onFocusTask(task);
-            ctx.Items.Add(focusMi);
+            else
+            {
+                if (onOpenEditor != null)
+                {
+                    var editMi = new MenuItem { Header = "编辑详情…" };
+                    editMi.Click += (_, _) => onOpenEditor(task);
+                    ctx.Items.Add(editMi);
+                    ctx.Items.Add(new Separator());
+                }
+                foreach (var targetQ in EisenhowerQuadrantExtensions.All.Where(q => q != currentQuadrant))
+                {
+                    var capturedQ = targetQ;
+                    var mi = new MenuItem { Header = $"移入「{capturedQ.Title()}」（{capturedQ.Subtitle()}）" };
+                    mi.Click += (_, _) => onMoveToQuadrant(task, capturedQ);
+                    ctx.Items.Add(mi);
+                }
+                if (onReschedule != null && task.Recur == null && !task.VirtualOccurrence)
+                {
+                    ctx.Items.Add(new Separator());
+                    var todayMi = new MenuItem { Header = "改期至今天" };
+                    todayMi.Click += (_, _) => onReschedule(task, 0);
+                    ctx.Items.Add(todayMi);
+                    var tmrMi = new MenuItem { Header = "顺延至明天" };
+                    tmrMi.Click += (_, _) => onReschedule(task, 1);
+                    ctx.Items.Add(tmrMi);
+                }
+                ctx.Items.Add(new Separator());
+                var focusMi = new MenuItem { Header = "开启宋式焚香专注" };
+                focusMi.Click += (_, _) => onFocusTask(task);
+                ctx.Items.Add(focusMi);
 
-            var pinMi = new MenuItem { Header = "设为置顶吉日倒数签" };
-            pinMi.Click += (_, _) => onPinAsCountdown(task);
-            ctx.Items.Add(pinMi);
+                var pinMi = new MenuItem { Header = "设为置顶吉日倒数签" };
+                pinMi.Click += (_, _) => onPinAsCountdown(task);
+                ctx.Items.Add(pinMi);
+
+                if (onEraseDelete != null)
+                {
+                    ctx.Items.Add(new Separator());
+                    var delMi = new MenuItem { Header = "抹去任务（可摘回）" };
+                    delMi.Click += (_, _) => onEraseDelete(task);
+                    ctx.Items.Add(delMi);
+                }
+            }
 
             rowCard.ContextMenu = ctx;
             return rowCard;
@@ -1310,13 +1370,15 @@ namespace GuoQianDesk.Windows.Views
                 var hwnd = new WindowInteropHelper(this).Handle;
                 TrayAndWin32Controller.HideFromAltTab(hwnd);
             };
+            OrchardTheme.AttachSubWindowWorkAreaClamp(this, owner);
             PreviewKeyDown += (_, e) =>
             {
                 if (e.Key == Key.Escape) { e.Handled = true; Close(); }
             };
             MouseLeftButtonDown += (_, e) =>
             {
-                if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not ButtonBase and not TextBoxBase)
+                if (e.ButtonState == MouseButtonState.Pressed &&
+                    !OrchardTheme.IsInteractiveElement(e.OriginalSource as DependencyObject))
                 {
                     try { DragMove(); } catch { }
                 }
@@ -1369,13 +1431,15 @@ namespace GuoQianDesk.Windows.Views
                 var hwnd = new WindowInteropHelper(this).Handle;
                 TrayAndWin32Controller.HideFromAltTab(hwnd);
             };
+            OrchardTheme.AttachSubWindowWorkAreaClamp(this, owner);
             PreviewKeyDown += (_, e) =>
             {
                 if (e.Key == Key.Escape) { e.Handled = true; Close(); }
             };
             MouseLeftButtonDown += (_, e) =>
             {
-                if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not ButtonBase and not TextBoxBase)
+                if (e.ButtonState == MouseButtonState.Pressed &&
+                    !OrchardTheme.IsInteractiveElement(e.OriginalSource as DependencyObject))
                 {
                     try { DragMove(); } catch { }
                 }
@@ -1764,9 +1828,11 @@ namespace GuoQianDesk.Windows.Views
             {
                 if (e.Key == Key.Escape) { e.Handled = true; Close(); }
             };
+            OrchardTheme.AttachSubWindowWorkAreaClamp(this, owner);
             MouseLeftButtonDown += (_, e) =>
             {
-                if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not ButtonBase)
+                if (e.ButtonState == MouseButtonState.Pressed &&
+                    !OrchardTheme.IsInteractiveElement(e.OriginalSource as DependencyObject))
                 {
                     try { DragMove(); } catch { }
                 }
@@ -2177,13 +2243,15 @@ namespace GuoQianDesk.Windows.Views
                 var hwnd = new WindowInteropHelper(this).Handle;
                 TrayAndWin32Controller.HideFromAltTab(hwnd);
             };
+            OrchardTheme.AttachSubWindowWorkAreaClamp(this, owner);
             PreviewKeyDown += (_, e) =>
             {
                 if (e.Key == Key.Escape) { e.Handled = true; Close(); }
             };
             MouseLeftButtonDown += (_, e) =>
             {
-                if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not ButtonBase and not TextBoxBase)
+                if (e.ButtonState == MouseButtonState.Pressed &&
+                    !OrchardTheme.IsInteractiveElement(e.OriginalSource as DependencyObject))
                 {
                     try { DragMove(); } catch { }
                 }

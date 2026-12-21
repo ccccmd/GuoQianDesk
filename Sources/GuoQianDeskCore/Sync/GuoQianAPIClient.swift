@@ -53,6 +53,14 @@ public final class GuoQianAPIClient: Sendable {
         public let task: TaskItem
     }
 
+    public struct CalSubsEnvelope: Codable, Sendable {
+        public let subs: [RemoteCalendarSubscription]
+    }
+
+    public struct CalSubCreatedEnvelope: Codable, Sendable {
+        public let sub: RemoteCalendarSubscription
+    }
+
     private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
         func urlSession(
             _ session: URLSession,
@@ -170,6 +178,7 @@ public final class GuoQianAPIClient: Sendable {
         public let tags: [TaskTag]
         public let tasks: [TaskItem]
         public let todayRecurringCompletions: [CompletionLogItem]
+        public let calendarSubscriptions: [RemoteCalendarSubscription]?
         public let truncated: Bool
     }
 
@@ -181,6 +190,7 @@ public final class GuoQianAPIClient: Sendable {
         async let todayTasksReq: TasksEnvelope = request(origin: session.origin, path: "/tasks?scope=today", token: session.token, userID: session.user.id)
 
         let (listsEnv, tagsEnv, allEnv, pendingEnv, todayEnv) = try await (listsReq, tagsReq, allTasksReq, pendingTasksReq, todayTasksReq)
+        let calSubsEnv: CalSubsEnvelope? = try? await request(origin: session.origin, path: "/cal-subs", token: session.token, userID: session.user.id)
 
         var mergedByID: [Int: TaskItem] = [:]
         for t in allEnv.tasks { mergedByID[t.id] = t }
@@ -238,7 +248,36 @@ public final class GuoQianAPIClient: Sendable {
             tags: tagsEnv.tags,
             tasks: Array(mergedByID.values),
             todayRecurringCompletions: todayRecurringCompletions,
+            calendarSubscriptions: calSubsEnv?.subs,
             truncated: (pendingEnv.truncated == true)
+        )
+    }
+
+    public func createCalendarSubscription(
+        session: AuthSession,
+        url: String,
+        name: String,
+        color: String
+    ) async throws -> RemoteCalendarSubscription {
+        let env: CalSubCreatedEnvelope = try await request(
+            origin: session.origin,
+            path: "/cal-subs",
+            method: "POST",
+            body: ["url": url, "name": name, "color": color],
+            token: session.token,
+            userID: session.user.id
+        )
+        return env.sub
+    }
+
+    public func deleteCalendarSubscription(session: AuthSession, remoteID: Int) async throws {
+        struct EmptyOk: Decodable {}
+        _ = try? await executeRawNoContent(
+            origin: session.origin,
+            path: "/cal-subs/\(remoteID)",
+            method: "DELETE",
+            token: session.token,
+            userID: session.user.id
         )
     }
 
@@ -310,6 +349,37 @@ public final class GuoQianAPIClient: Sendable {
     private struct ErrorEnvelope: Decodable {
         let error: String?
         let code: String?
+    }
+
+    private func executeRawNoContent(
+        origin: String,
+        path: String,
+        method: String,
+        token: String?,
+        userID: Int?
+    ) async throws {
+        guard let url = URL(string: origin + "/api/v1" + path) else {
+            throw APIError(message: "无效的接口地址：\(origin + path)", status: 0)
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        if let token = token {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        if let uid = userID {
+            req.setValue(String(uid), forHTTPHeaderField: "x-gq-user")
+        }
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError(message: "服务响应无效", status: 502)
+        }
+        if (300...399).contains(http.statusCode) {
+            throw APIError(message: "安全拦截：拒绝服务端重定向响应（HTTP \(http.statusCode)）", status: http.statusCode)
+        }
+        if !(200...299).contains(http.statusCode) {
+            let errEnv = try? JSONDecoder().decode(ErrorEnvelope.self, from: data)
+            throw APIError(message: errEnv?.error ?? "请求失败（HTTP \(http.statusCode)）", status: http.statusCode, code: errEnv?.code)
+        }
     }
 
     private func request<T: Decodable>(

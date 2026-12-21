@@ -626,7 +626,7 @@ namespace GuoQianDesk.Windows.Views
             return new ZipperFocusControl(isLocked, remainingSeconds, durationMinutes, palette, onToggleLock, onOpenIncenseCurtain, onShrinkToPill);
         }
 
-        private sealed class ZipperFocusControl : Grid
+        private sealed class ZipperFocusControl : Grid, IFocusTickUpdatable
         {
             private const double PullWidth = 28.0;
             private const double CapsuleHeight = 30.0;
@@ -634,6 +634,7 @@ namespace GuoQianDesk.Windows.Views
             private readonly Border _closedLinenOverlay;
             private readonly Canvas _teethCanvas;
             private readonly Border _badgeClipHost;
+            private readonly TextBlock _countdownTb;
             private readonly FrameworkElement _pullKnob;
             private readonly TranslateTransform _pullTranslate = new(0, 0);
             private readonly OrchardPalette _palette;
@@ -727,7 +728,7 @@ namespace GuoQianDesk.Windows.Views
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 5, 0)
                 });
-                badgeRow.Children.Add(new TextBlock
+                _countdownTb = new TextBlock
                 {
                     Text = $"专注 · {countdown}",
                     FontFamily = OrchardTheme.MonoFont,
@@ -735,7 +736,8 @@ namespace GuoQianDesk.Windows.Views
                     FontWeight = FontWeights.Bold,
                     Foreground = OrchardTheme.HexBrush("#F8F5EC"),
                     VerticalAlignment = VerticalAlignment.Center
-                });
+                };
+                badgeRow.Children.Add(_countdownTb);
 
                 var leatherBadge = new Border
                 {
@@ -826,6 +828,17 @@ namespace GuoQianDesk.Windows.Views
                 _pullKnob.MouseMove += OnPullMove;
                 _pullKnob.MouseLeftButtonUp += OnPullUp;
                 Children.Add(_pullKnob);
+            }
+
+            public void UpdateFocusTick(int remainingSeconds, int durationMinutes, string? boundTaskTitle)
+            {
+                string countdown = $"{remainingSeconds / 60:D2}:{remainingSeconds % 60:D2}";
+                _countdownTb.Text = $"专注 · {countdown}";
+                AutomationProperties.SetName(
+                    this,
+                    _isLocked
+                        ? $"番茄专注封签中，剩余 {countdown}，点击结束"
+                        : $"拉上黄铜封签，开启 {durationMinutes} 分钟番茄专注");
             }
 
             protected override Size ArrangeOverride(Size finalSize)
@@ -1434,11 +1447,12 @@ namespace GuoQianDesk.Windows.Views
             int dow = TimeZoneHelper.Weekday0Sun(dayYmd);
             string monthWeekText = $"{cnMonths[Math.Clamp(monthIdx - 1, 0, 11)]} · {cnWeeks[Math.Clamp(dow, 0, 6)]}";
 
-            var rootRow = new StackPanel
+            var rootRow = new Grid
             {
-                Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            rootRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            rootRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             // 左侧 40x35 双孔手撕台历牌
             var calPageStack = new StackPanel { Orientation = Orientation.Vertical };
@@ -1500,6 +1514,7 @@ namespace GuoQianDesk.Windows.Views
                 isToday ? "今日台历签" : "点击撕回今天",
                 $"{monthWeekText} {dayNum} 日",
                 onTapToday);
+            Grid.SetColumn(calBtn, 0);
             rootRow.Children.Add(calBtn);
 
             // 右侧月份星期 + 节气七十二候篆印
@@ -1507,7 +1522,7 @@ namespace GuoQianDesk.Windows.Views
             {
                 Orientation = Orientation.Vertical,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(8.5, 0, 0, 0)
+                Margin = new Thickness(8.5, 0, 4, 0)
             };
 
             var topLine = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -1544,12 +1559,12 @@ namespace GuoQianDesk.Windows.Views
 
             if (almanac != null)
             {
-                var almRow = new StackPanel
+                var almRow = new Grid
                 {
-                    Orientation = Orientation.Horizontal,
-                    VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 2, 0, 0)
                 };
+                almRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                almRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
                 string sealLabel = unlockedSealCount > 0
                     ? $"{almanac.CurrentTerm}·{almanac.PentadOrder} 印{unlockedSealCount}"
@@ -1574,17 +1589,20 @@ namespace GuoQianDesk.Windows.Views
 
                 if (onTapSolarTerm != null)
                 {
-                    almRow.Children.Add(OrchardTheme.CreateBareButton(
+                    var termBtn = OrchardTheme.CreateBareButton(
                         sealChip,
                         $"掀开「四时印谱 · 二十四节气藏印匣」（已解锁 {unlockedSealCount}/24 枚）",
-                        onClick: onTapSolarTerm));
+                        onClick: onTapSolarTerm);
+                    Grid.SetColumn(termBtn, 0);
+                    almRow.Children.Add(termBtn);
                 }
                 else
                 {
+                    Grid.SetColumn(sealChip, 0);
                     almRow.Children.Add(sealChip);
                 }
 
-                almRow.Children.Add(new TextBlock
+                var phenoTb = new TextBlock
                 {
                     Text = almanac.Phenology,
                     FontFamily = OrchardTheme.PrimaryFont,
@@ -1592,11 +1610,15 @@ namespace GuoQianDesk.Windows.Views
                     FontWeight = FontWeights.Medium,
                     Foreground = OrchardTheme.Brush(palette.InkFaint),
                     Margin = new Thickness(4.5, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                };
+                Grid.SetColumn(phenoTb, 1);
+                almRow.Children.Add(phenoTb);
                 infoCol.Children.Add(almRow);
             }
 
+            Grid.SetColumn(infoCol, 1);
             rootRow.Children.Add(infoCol);
             return rootRow;
         }

@@ -36,6 +36,33 @@ namespace GuoQianDesk.Windows.Interop
         private const uint SWP_NOSIZE = 0x0001;
         private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+        private const int MDT_EFFECTIVE_DPI = 0;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT
+        {
+            public int X;
+            public int Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MONITORINFO
+        {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -51,6 +78,15 @@ namespace GuoQianDesk.Windows.Interop
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+        [DllImport("shcore.dll")]
+        private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
 
         private readonly Window _window;
         private readonly WorkspaceCoordinator _store;
@@ -172,38 +208,86 @@ namespace GuoQianDesk.Windows.Interop
         }
 
         /// <summary>
-        /// 获取当前鼠标所在显示器的工作区（WPF DIP 逻辑像素坐标），支持多显示器高分屏。
+        /// 获取当前鼠标所在显示器的工作区（WPF DIP 逻辑像素坐标），支持 Per-Monitor V2 混合缩放多显示器。
         /// </summary>
         public Rect GetActiveMonitorWorkAreaDip()
         {
             var cursorPt = WinForms.Cursor.Position;
-            var screen = WinForms.Screen.FromPoint(cursorPt);
-            var wa = screen.WorkingArea;
-
-            double scaleX = 1.0, scaleY = 1.0;
-            if (_hwndSource?.CompositionTarget != null)
-            {
-                var m = _hwndSource.CompositionTarget.TransformFromDevice;
-                scaleX = m.M11;
-                scaleY = m.M22;
-            }
-            return new Rect(wa.Left * scaleX, wa.Top * scaleY, wa.Width * scaleX, wa.Height * scaleY);
+            return GetMonitorWorkAreaDipFromDevicePoint(_window, cursorPt.X, cursorPt.Y);
         }
 
         public Rect GetWindowMonitorWorkAreaDip(double windowCenterX, double windowCenterY)
         {
-            double scaleX = 1.0, scaleY = 1.0;
-            if (_hwndSource?.CompositionTarget != null)
-            {
-                var m = _hwndSource.CompositionTarget.TransformtoDeviceSafe(out double sx, out double sy);
-                scaleX = sx;
-                scaleY = sy;
-            }
+            return GetMonitorWorkAreaDipForPoint(_window, windowCenterX, windowCenterY);
+        }
 
-            var ptPx = new Drawing.Point((int)Math.Round(windowCenterX * scaleX), (int)Math.Round(windowCenterY * scaleY));
-            var screen = WinForms.Screen.FromPoint(ptPx);
+        public static Rect GetMonitorWorkAreaDipForPoint(Visual referenceVisual, double dipX, double dipY)
+        {
+            double curScaleX = 1.0, curScaleY = 1.0;
+            try
+            {
+                var dpi = VisualTreeHelper.GetDpi(referenceVisual);
+                if (dpi.DpiScaleX > 0) curScaleX = dpi.DpiScaleX;
+                if (dpi.DpiScaleY > 0) curScaleY = dpi.DpiScaleY;
+            }
+            catch { }
+
+            int pxX = (int)Math.Round(dipX * curScaleX);
+            int pxY = (int)Math.Round(dipY * curScaleY);
+            return GetMonitorWorkAreaDipFromDevicePoint(referenceVisual, pxX, pxY);
+        }
+
+        private static Rect GetMonitorWorkAreaDipFromDevicePoint(Visual referenceVisual, int deviceX, int deviceY)
+        {
+            double fallbackScaleX = 1.0, fallbackScaleY = 1.0;
+            try
+            {
+                var dpi = VisualTreeHelper.GetDpi(referenceVisual);
+                if (dpi.DpiScaleX > 0) fallbackScaleX = dpi.DpiScaleX;
+                if (dpi.DpiScaleY > 0) fallbackScaleY = dpi.DpiScaleY;
+            }
+            catch { }
+
+            try
+            {
+                IntPtr hMon = MonitorFromPoint(new POINT { X = deviceX, Y = deviceY }, MONITOR_DEFAULTTONEAREST);
+                if (hMon != IntPtr.Zero)
+                {
+                    var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                    if (GetMonitorInfo(hMon, ref mi))
+                    {
+                        double scaleX = fallbackScaleX;
+                        double scaleY = fallbackScaleY;
+                        try
+                        {
+                            if (GetDpiForMonitor(hMon, MDT_EFFECTIVE_DPI, out uint dpiX, out uint dpiY) == 0 &&
+                                dpiX > 0 && dpiY > 0)
+                            {
+                                scaleX = dpiX / 96.0;
+                                scaleY = dpiY / 96.0;
+                            }
+                        }
+                        catch { }
+
+                        double wPx = Math.Max(320, mi.rcWork.Right - mi.rcWork.Left);
+                        double hPx = Math.Max(240, mi.rcWork.Bottom - mi.rcWork.Top);
+                        return new Rect(
+                            mi.rcWork.Left / scaleX,
+                            mi.rcWork.Top / scaleY,
+                            wPx / scaleX,
+                            hPx / scaleY);
+                    }
+                }
+            }
+            catch { }
+
+            var screen = WinForms.Screen.FromPoint(new Drawing.Point(deviceX, deviceY));
             var wa = screen.WorkingArea;
-            return new Rect(wa.Left / scaleX, wa.Top / scaleY, wa.Width / scaleX, wa.Height / scaleY);
+            return new Rect(
+                wa.Left / fallbackScaleX,
+                wa.Top / fallbackScaleY,
+                wa.Width / fallbackScaleX,
+                wa.Height / fallbackScaleY);
         }
 
         private void SetupSystemTrayIcon()
