@@ -1065,6 +1065,11 @@ namespace GuoQianDesk.Core.Store
         private async Task ClearArrivingKeyLaterAsync(string key)
         {
             await Task.Delay(420);
+            SettleArrivingKey(key);
+        }
+
+        public void SettleArrivingKey(string key)
+        {
             bool changed = ArrivingKeys.Remove(key);
             if (ActiveFlight?.TaskKey == key)
             {
