@@ -38,6 +38,7 @@ namespace GuoQianDesk.Windows.Views
 
         private readonly List<(string Ymd, Border CellBorder, Brush NormalBorder, Thickness NormalThickness)> _dayTargets = new();
         private readonly List<(EisenhowerQuadrant Quadrant, Border CellBorder, Brush NormalBorder, Thickness NormalThickness, Color Accent)> _quadrantTargets = new();
+        private readonly List<(FruitKind Fruit, Border PocketBorder, Brush NormalBorder, Thickness NormalThickness, Color Accent)> _basketTargets = new();
         private readonly List<(string Key, FrameworkElement Target, Action Trigger)> _springTargets = new();
         private string? _activeSpringKey;
         private DateTime _activeSpringEnteredUtc;
@@ -62,11 +63,13 @@ namespace GuoQianDesk.Windows.Views
         public string? HoveredDayYmd { get; private set; }
         public TimelineClockSlot? HoveredClockSlot { get; private set; }
         public EisenhowerQuadrant? HoveredQuadrant { get; private set; }
+        public FruitKind? HoveredBasketFruit { get; private set; }
 
         public void ResetTargets()
         {
             _dayTargets.Clear();
             _quadrantTargets.Clear();
+            _basketTargets.Clear();
             _springTargets.Clear();
             _activeSpringKey = null;
             _firedSpringKey = null;
@@ -95,6 +98,11 @@ namespace GuoQianDesk.Windows.Views
         public void RegisterQuadrant(EisenhowerQuadrant quadrant, Border cellBorder, Color accent)
         {
             _quadrantTargets.Add((quadrant, cellBorder, cellBorder.BorderBrush, cellBorder.BorderThickness, accent));
+        }
+
+        public void RegisterBasketPocket(FruitKind fruit, Border pocketBorder, Color accent)
+        {
+            _basketTargets.Add((fruit, pocketBorder, pocketBorder.BorderBrush, pocketBorder.BorderThickness, accent));
         }
 
         public void RegisterTimeline(string dayYmd, FrameworkElement hitBox, Border outerCard, TextBlock liveHint)
@@ -280,6 +288,59 @@ namespace GuoQianDesk.Windows.Views
                 _activeSpringKey = null;
             }
 
+            // 0b. 优先检测四大磨砂果袋落点（「拖入果袋即赋性」：转串拆果 / 一键定循环发球 / 入早午晚炉 / 切 5m 破冰）
+            FruitKind? hitBasket = null;
+            if (DraggingTask.Recur == null && DraggingTask.Status == TaskStatus.Pending)
+            {
+                foreach (var (fk, border, normalBrush, normalThick, accent) in _basketTargets)
+                {
+                    if (!border.IsLoaded || border.ActualWidth <= 8) continue;
+                    var cellOrigin = border.TranslatePoint(new Point(0, 0), cardRoot);
+                    var rect = new Rect(cellOrigin.X - 2, cellOrigin.Y - 3, border.ActualWidth + 4, border.ActualHeight + 6);
+                    if (hitBasket == null && rect.Contains(ptInCard))
+                    {
+                        hitBasket = fk;
+                        border.BorderBrush = OrchardTheme.Brush(accent);
+                        border.BorderThickness = new Thickness(1.8);
+                    }
+                    else
+                    {
+                        border.BorderBrush = normalBrush;
+                        border.BorderThickness = normalThick;
+                    }
+                }
+            }
+            else
+            {
+                ClearBasketPocketHighlights();
+            }
+
+            HoveredBasketFruit = hitBasket;
+            if (hitBasket.HasValue)
+            {
+                HoveredClockSlot = null;
+                HoveredDayYmd = null;
+                HoveredQuadrant = null;
+                ClearDayCellHighlights();
+                ClearQuadrantHighlights();
+                if (_ghostSubHint != null)
+                {
+                    _ghostSubHint.Text = hitBasket.Value switch
+                    {
+                        FruitKind.Tanghulu => "入糖葫芦篮 · 展开竹签串入子果",
+                        FruitKind.Tennis => "入网球场 · 一键设定循环发球节奏",
+                        FruitKind.Bread => "入面包炉 · 归为早/午/晚日常口粮",
+                        _ => "入鲜榨台 · 切一刀拆出 5m 破冰首步"
+                    };
+                    _ghostSubHint.Foreground = OrchardTheme.Brush(palette.FruitCat(hitBasket.Value));
+                }
+                return;
+            }
+            else if (_ghostSubHint != null)
+            {
+                _ghostSubHint.Foreground = OrchardTheme.Brush(palette.Brand);
+            }
+
             // 1. 检测十二时辰刻度轴命中
             HoveredClockSlot = null;
             if (_timelineViewport != null && _timelineCanvas != null &&
@@ -374,7 +435,7 @@ namespace GuoQianDesk.Windows.Views
             {
                 _ghostSubHint.Text = hitQuad.HasValue
                     ? $"移入四象限 · {hitQuad.Value.Title()}（{hitQuad.Value.Subtitle()}）"
-                    : "拖入日历格、时辰轴或四象限即可调排";
+                    : "拖入果袋赋性，或拖至日历/时辰/四象限调排";
             }
         }
 
@@ -396,14 +457,25 @@ namespace GuoQianDesk.Windows.Views
             }
         }
 
+        private void ClearBasketPocketHighlights()
+        {
+            foreach (var (_, border, normalBrush, normalThick, _) in _basketTargets)
+            {
+                border.BorderBrush = normalBrush;
+                border.BorderThickness = normalThick;
+            }
+        }
+
         public void EndDrag(WorkspaceCoordinator store, FrameworkElement cardRoot, Point ptInCard)
         {
             var task = DraggingTask;
+            var basket = HoveredBasketFruit;
             var slot = HoveredClockSlot;
             var day = HoveredDayYmd;
             var quad = HoveredQuadrant;
 
             DraggingTask = null;
+            HoveredBasketFruit = null;
             HoveredClockSlot = null;
             HoveredDayYmd = null;
             HoveredQuadrant = null;
@@ -411,6 +483,7 @@ namespace GuoQianDesk.Windows.Views
             _firedSpringKey = null;
             ClearDayCellHighlights();
             ClearQuadrantHighlights();
+            ClearBasketPocketHighlights();
             _ghostOverlayCanvas?.Children.Clear();
 
             if (task == null) return;
@@ -418,7 +491,12 @@ namespace GuoQianDesk.Windows.Views
             double normY = ptInCard.Y / Math.Max(1.0, cardRoot.ActualHeight);
             string colorHex = task.FruitKind?.DefaultColorHex() ?? task.List?.Color ?? "#C23A2E";
 
-            if (slot.HasValue)
+            if (basket.HasValue)
+            {
+                if (store.EndowTaskIntoFruitPocket(task, basket.Value))
+                    store.TriggerInkBloom(normX, normY, basket.Value.DefaultColorHex());
+            }
+            else if (slot.HasValue)
             {
                 if (store.ScheduleTaskAtClock(task, slot.Value.DayYmd, slot.Value.Hour, slot.Value.QuarterMinute))
                     store.TriggerInkBloom(normX, normY, colorHex);

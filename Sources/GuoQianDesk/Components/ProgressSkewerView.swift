@@ -13,6 +13,7 @@ public struct ProgressSkewerView: View {
     public var orbSize: CGFloat = 24
     public var cardSize: CGSize = CGSize(width: 368, height: 364)
     public var onSelectTask: ((TaskItem) -> Void)?
+    public var onOpenFruitAtelier: ((FruitKind) -> Void)?
     public var onTapSummaryCounter: (() -> Void)?
     public var onReportNextTailSlotNorm: ((Double, Double) -> Void)?
     public var onInteractiveHoverChanged: ((Bool) -> Void)?
@@ -28,6 +29,7 @@ public struct ProgressSkewerView: View {
         orbSize: CGFloat = 24,
         cardSize: CGSize = CGSize(width: 368, height: 364),
         onSelectTask: ((TaskItem) -> Void)? = nil,
+        onOpenFruitAtelier: ((FruitKind) -> Void)? = nil,
         onTapSummaryCounter: (() -> Void)? = nil,
         onReportNextTailSlotNorm: ((Double, Double) -> Void)? = nil,
         onInteractiveHoverChanged: ((Bool) -> Void)? = nil
@@ -39,6 +41,7 @@ public struct ProgressSkewerView: View {
         self.orbSize = orbSize
         self.cardSize = cardSize
         self.onSelectTask = onSelectTask
+        self.onOpenFruitAtelier = onOpenFruitAtelier
         self.onTapSummaryCounter = onTapSummaryCounter
         self.onReportNextTailSlotNorm = onReportNextTailSlotNorm
         self.onInteractiveHoverChanged = onInteractiveHoverChanged
@@ -135,7 +138,13 @@ public struct ProgressSkewerView: View {
                                 )
                             }
                             .buttonStyle(.plain)
-                            .help("待办：\(item.title)（点击定位）")
+                            .contextMenu {
+                                Button("定位「\(item.title)」") { onSelectTask?(item) }
+                                if let fk = item.fruitKind, let openAtelier = onOpenFruitAtelier {
+                                    Button("展卷进入「\(fk.label)」专属微工坊") { openAtelier(fk) }
+                                }
+                            }
+                            .help("待办：\(item.title)（点击定位，右键直达果袋微工坊）")
                         }
 
                         if hiddenPendingCount > 0 {
@@ -169,8 +178,14 @@ public struct ProgressSkewerView: View {
                                         )
                                     }
                                     .buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button("定位「\(item.title)」") { onSelectTask?(item) }
+                                        if let fk = item.fruitKind, let openAtelier = onOpenFruitAtelier {
+                                            Button("展卷进入「\(fk.label)」专属微工坊") { openAtelier(fk) }
+                                        }
+                                    }
                                     .onHover { onInteractiveHoverChanged?($0) }
-                                    .help("已完成：\(item.title)（点击定位）")
+                                    .help("已完成：\(item.title)（点击定位，右键直达果袋微工坊）")
                                 } else {
                                     // 签尾未亮槽位画成竹签上的立体竹节（绝不画空心圆）
                                     BambooNodeTick(palette: palette)

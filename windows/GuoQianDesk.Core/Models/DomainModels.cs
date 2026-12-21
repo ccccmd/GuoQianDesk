@@ -293,6 +293,20 @@ namespace GuoQianDesk.Core.Models
         [JsonPropertyName("total")] public int Total { get; set; }
     }
 
+    public sealed class ChainInfo
+    {
+        [JsonPropertyName("pos")] public int Pos { get; set; }
+        [JsonPropertyName("total")] public int Total { get; set; }
+        [JsonPropertyName("lit")] public List<bool> Lit { get; set; } = new List<bool>();
+
+        public ChainInfo Clone() => new ChainInfo
+        {
+            Pos = Pos,
+            Total = Total,
+            Lit = new List<bool>(Lit)
+        };
+    }
+
     public sealed class TaskItem
     {
         [JsonPropertyName("id")] public int Id { get; set; }
@@ -306,6 +320,7 @@ namespace GuoQianDesk.Core.Models
         [JsonPropertyName("list_id")] public int? ListId { get; set; }
         [JsonPropertyName("parent_id")] public int? ParentId { get; set; }
         [JsonPropertyName("prev_id")] public int? PrevId { get; set; }
+        [JsonPropertyName("chain")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ChainInfo? Chain { get; set; }
         [JsonPropertyName("title")] public string Title { get; set; } = "";
         [JsonPropertyName("notes")] public string Notes { get; set; } = "";
         [JsonPropertyName("priority")] public int Priority { get; set; }
@@ -334,6 +349,7 @@ namespace GuoQianDesk.Core.Models
             var copy = (TaskItem)MemberwiseClone();
             copy.Recur = Recur?.Clone();
             copy.List = List?.Clone();
+            copy.Chain = Chain?.Clone();
             copy.Subtasks = new SubtaskSummary { Done = Subtasks.Done, Total = Subtasks.Total };
             copy.Tags = new List<TaskTag>(Tags);
             return copy;
@@ -346,6 +362,7 @@ namespace GuoQianDesk.Core.Models
         public string? Notes { get; set; }
         public int? ListId { get; set; }
         public int? ParentId { get; set; }
+        public int? PrevId { get; set; }
         public string? DueAt { get; set; }
         public string? PlanAt { get; set; }
         public string? ReminderAt { get; set; }
@@ -864,5 +881,194 @@ namespace GuoQianDesk.Core.Models
         public string StartHm { get; set; } = "";
         public string EndHm { get; set; } = "";
         public string Reason { get; set; } = "";
+    }
+
+    // MARK: - v2.3.0 「四果百戏 · 专属微工坊」跨端领域模型
+
+    public sealed class SealedSkewerRecord
+    {
+        public int Id { get; set; }
+        public string Title { get; set; } = "";
+        public string SealedYmd { get; set; } = "";
+        public int BerryCount { get; set; } = 1;
+        public bool IsChain { get; set; }
+    }
+
+    public enum VolleyCellState
+    {
+        Returned,     // 当日已挥拍回球（实色小网球）
+        PendingToday, // 今日待接发球（线稿网球）
+        Missed,       // 过往排期漏球（淡墨虚环）
+        Rest          // 非发球休息日（球场细点）
+    }
+
+    public enum TennisServePreset
+    {
+        Daily,
+        WeekdayMonFri,
+        CnWorkday,
+        WeeklySameDay
+    }
+
+    public static class TennisServePresetExtensions
+    {
+        public static readonly TennisServePreset[] All =
+        {
+            TennisServePreset.Daily,
+            TennisServePreset.WeekdayMonFri,
+            TennisServePreset.CnWorkday,
+            TennisServePreset.WeeklySameDay
+        };
+
+        public static string Label(this TennisServePreset p) => p switch
+        {
+            TennisServePreset.Daily => "每天",
+            TennisServePreset.WeekdayMonFri => "工作日",
+            TennisServePreset.CnWorkday => "法定工作日",
+            _ => "每周"
+        };
+
+        public static RecurRule MakeRule(this TennisServePreset p, string referenceYmd) => p switch
+        {
+            TennisServePreset.Daily => new RecurRule { Freq = Freq.Daily, Interval = 1 },
+            TennisServePreset.WeekdayMonFri => new RecurRule
+            {
+                Freq = Freq.Weekly,
+                Interval = 1,
+                ByWeekday = new List<int> { 1, 2, 3, 4, 5 }
+            },
+            TennisServePreset.CnWorkday => new RecurRule
+            {
+                Freq = Freq.Daily,
+                Interval = 1,
+                CalendarPolicy = CalendarPolicy.CnWorkday
+            },
+            _ => new RecurRule
+            {
+                Freq = Freq.Weekly,
+                Interval = 1,
+                ByWeekday = new List<int>
+                {
+                    TimeZoneHelper.DaysFromYmd(referenceYmd) is int d ? TimeZoneHelper.Weekday0Sun(d) : 1
+                }
+            }
+        };
+    }
+
+    public sealed class TennisCourtItemSnapshot
+    {
+        public int Id => Task.RealTaskId;
+        public TaskItem Task { get; set; } = new TaskItem();
+        public List<VolleyCellState> Cells14Days { get; set; } = new List<VolleyCellState>();
+        public List<string> DayYmds14 { get; set; } = new List<string>();
+        public string NextServeLabel { get; set; } = "";
+        public int CurrentRally { get; set; }
+        public bool IsReturnedToday { get; set; }
+    }
+
+    public enum BreadOvenBatch
+    {
+        MorningOven,
+        NoonOven,
+        EveningOven
+    }
+
+    public static class BreadOvenBatchExtensions
+    {
+        public static readonly BreadOvenBatch[] All =
+        {
+            BreadOvenBatch.MorningOven,
+            BreadOvenBatch.NoonOven,
+            BreadOvenBatch.EveningOven
+        };
+
+        public static string Title(this BreadOvenBatch b) => b switch
+        {
+            BreadOvenBatch.MorningOven => "早炉 · 朝",
+            BreadOvenBatch.NoonOven => "午炉 · 昼",
+            _ => "晚炉 · 夕"
+        };
+
+        public static string Subtitle(this BreadOvenBatch b) => b switch
+        {
+            BreadOvenBatch.MorningOven => "05:00–11:59 晨间口粮",
+            BreadOvenBatch.NoonOven => "12:00–17:59 午间续航",
+            _ => "18:00–23:59 及全天日常"
+        };
+
+        public static BreadOvenBatch Classify(TaskItem task, TimeZoneInfo tz)
+        {
+            if (string.IsNullOrEmpty(task.EffectiveIso) ||
+                TimeZoneHelper.ParseIso(task.EffectiveIso, tz) is not DateTimeOffset dt)
+            {
+                return BreadOvenBatch.EveningOven;
+            }
+            var wp = TimeZoneHelper.GetWallParts(dt, tz);
+            if (wp.Hour == 0 && wp.Minute == 0)
+                return BreadOvenBatch.EveningOven;
+            if (wp.Hour >= 5 && wp.Hour < 12)
+                return BreadOvenBatch.MorningOven;
+            if (wp.Hour >= 12 && wp.Hour < 18)
+                return BreadOvenBatch.NoonOven;
+            return BreadOvenBatch.EveningOven;
+        }
+    }
+
+    public enum BreadStaplePreset
+    {
+        MorningWater,
+        NoonEyeRest,
+        EveningDeskZero
+    }
+
+    public static class BreadStaplePresetExtensions
+    {
+        public static readonly BreadStaplePreset[] All =
+        {
+            BreadStaplePreset.MorningWater,
+            BreadStaplePreset.NoonEyeRest,
+            BreadStaplePreset.EveningDeskZero
+        };
+
+        public static string Title(this BreadStaplePreset p) => p switch
+        {
+            BreadStaplePreset.MorningWater => "晨间温水与理签",
+            BreadStaplePreset.NoonEyeRest => "午后护眼远眺 5m",
+            _ => "晚间桌面归零"
+        };
+
+        public static (int Hour, int Minute) DefaultClock(this BreadStaplePreset p) => p switch
+        {
+            BreadStaplePreset.MorningWater => (8, 30),
+            BreadStaplePreset.NoonEyeRest => (14, 30),
+            _ => (21, 30)
+        };
+
+        public static string BatchLabel(this BreadStaplePreset p) => p switch
+        {
+            BreadStaplePreset.MorningWater => "早炉 08:30",
+            BreadStaplePreset.NoonEyeRest => "午炉 14:30",
+            _ => "晚炉 21:30"
+        };
+    }
+
+    public sealed class BreadBakerySnapshot
+    {
+        public int MaxDailyStreak { get; set; }
+        public int SliceLitCount { get; set; }
+        public int TotalBakedLoaves { get; set; }
+        public List<TaskItem> MorningTasks { get; set; } = new List<TaskItem>();
+        public List<TaskItem> NoonTasks { get; set; } = new List<TaskItem>();
+        public List<TaskItem> EveningTasks { get; set; } = new List<TaskItem>();
+    }
+
+    public sealed class LemonAciditySnapshot
+    {
+        public int TotalAcidDegrees { get; set; }
+        public int SourTaskCount { get; set; }
+        public string? OldestSourTaskTitle { get; set; }
+        public int OldestOverdueDays { get; set; }
+        public string LevelLabel { get; set; } = "0° 清甜回甘";
+        public List<TaskItem> SortedSourTasks { get; set; } = new List<TaskItem>();
     }
 }

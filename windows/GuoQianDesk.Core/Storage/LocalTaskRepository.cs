@@ -40,6 +40,8 @@ namespace GuoQianDesk.Core.Storage
             public string? Notes { get; init; }
             public bool UpdateListId { get; init; }
             public int? ListId { get; init; }
+            public bool UpdatePrevId { get; init; }
+            public int? PrevId { get; init; }
             public int? Priority { get; init; }
             public bool UpdateDueAt { get; init; }
             public string? DueAt { get; init; }
@@ -957,17 +959,46 @@ namespace GuoQianDesk.Core.Storage
                 maxOrderCmd.CommandText = "SELECT COALESCE(MAX(sort_order), 0) FROM tasks;";
                 int nextSort = Convert.ToInt32(maxOrderCmd.ExecuteScalar(), CultureInfo.InvariantCulture) + 1;
 
+                int? validPrevId = null;
+                if (!draft.ParentId.HasValue && draft.PrevId is int reqPrev)
+                {
+                    int? prevListId = null;
+                    bool prevFound = false;
+                    using (var pChk = _conn.CreateCommand())
+                    {
+                        pChk.Transaction = tx;
+                        pChk.CommandText = "SELECT list_id FROM tasks WHERE id = $pid AND deleted_at IS NULL AND parent_id IS NULL LIMIT 1;";
+                        pChk.Parameters.AddWithValue("$pid", reqPrev);
+                        using var r = pChk.ExecuteReader();
+                        if (r.Read())
+                        {
+                            prevFound = true;
+                            prevListId = r.IsDBNull(0) ? null : r.GetInt32(0);
+                        }
+                    }
+                    if (prevFound && prevListId == draft.ListId)
+                    {
+                        using var sChk = _conn.CreateCommand();
+                        sChk.Transaction = tx;
+                        sChk.CommandText = "SELECT 1 FROM tasks WHERE prev_id = $pid AND deleted_at IS NULL LIMIT 1;";
+                        sChk.Parameters.AddWithValue("$pid", reqPrev);
+                        if (sChk.ExecuteScalar() == null)
+                            validPrevId = reqPrev;
+                    }
+                }
+
                 using (var ins = _conn.CreateCommand())
                 {
                     ins.Transaction = tx;
                     ins.CommandText = @"
                         INSERT INTO tasks
-                        (id, client_temp_id, list_id, parent_id, title, notes, priority, due_at, plan_at, reminder_at, remind_offset_min, duration_min, bucket, recur_json, status, sort_order, updated_at)
-                        VALUES ($id, $ct, $lid, $pid, $t, $n, $p, $due, $plan, $rem, $roff, $dur, $b, $rec, 'pending', $so, $u);";
+                        (id, client_temp_id, list_id, parent_id, prev_id, title, notes, priority, due_at, plan_at, reminder_at, remind_offset_min, duration_min, bucket, recur_json, status, sort_order, updated_at)
+                        VALUES ($id, $ct, $lid, $pid, $prid, $t, $n, $p, $due, $plan, $rem, $roff, $dur, $b, $rec, 'pending', $so, $u);";
                     ins.Parameters.AddWithValue("$id", (object?)explicitId ?? DBNull.Value);
                     ins.Parameters.AddWithValue("$ct", (object?)clientTempId ?? DBNull.Value);
                     ins.Parameters.AddWithValue("$lid", (object?)draft.ListId ?? DBNull.Value);
                     ins.Parameters.AddWithValue("$pid", (object?)draft.ParentId ?? DBNull.Value);
+                    ins.Parameters.AddWithValue("$prid", (object?)validPrevId ?? DBNull.Value);
                     ins.Parameters.AddWithValue("$t", draft.Title.Trim());
                     ins.Parameters.AddWithValue("$n", draft.Notes ?? "");
                     ins.Parameters.AddWithValue("$p", draft.Priority);
@@ -1029,6 +1060,8 @@ namespace GuoQianDesk.Core.Storage
                 var nextTitle = patch.Title ?? cur.Title;
                 var nextNotes = patch.Notes ?? cur.Notes;
                 var nextListId = patch.UpdateListId ? patch.ListId : cur.ListId;
+                bool listChanged = nextListId != cur.ListId;
+                int? candidatePrevId = listChanged ? null : (patch.UpdatePrevId ? patch.PrevId : cur.PrevId);
                 var nextPriority = patch.Priority ?? cur.Priority;
                 var nextDue = patch.UpdateDueAt ? patch.DueAt : cur.DueAt;
                 var nextPlan = patch.UpdatePlanAt ? patch.PlanAt : cur.PlanAt;
@@ -1039,7 +1072,7 @@ namespace GuoQianDesk.Core.Storage
                 var nextRecur = patch.UpdateRecur ? patch.Recur : cur.Recur;
                 if (nextRecur != null)
                 {
-                    nextRecur = RecurrenceEngine.WithAnchor(nextRecur, nextDue ?? nextPlan, reset: patch.UpdateDueAt);
+                    nextRecur = RecurrenceEngine.WithAnchor(nextRecur, nextDue ?? nextPlan, reset: patch.UpdateDueAt || cur.Recur == null);
                     nextBucket = TaskBucket.Active;
                 }
 
@@ -1047,18 +1080,81 @@ namespace GuoQianDesk.Core.Storage
                 var recurJson = nextRecur != null ? JsonSerializer.Serialize(nextRecur) : null;
 
                 using var tx = _conn.BeginTransaction();
+
+                if (listChanged)
+                {
+                    using var detachSucc = _conn.CreateCommand();
+                    detachSucc.Transaction = tx;
+                    detachSucc.CommandText = "UPDATE tasks SET prev_id = NULL, updated_at = $u WHERE prev_id = $id AND deleted_at IS NULL;";
+                    detachSucc.Parameters.AddWithValue("$u", nowIso);
+                    detachSucc.Parameters.AddWithValue("$id", id);
+                    detachSucc.ExecuteNonQuery();
+                }
+
+                int? resolvedPrevId = candidatePrevId;
+                if (candidatePrevId is int reqPrev)
+                {
+                    bool ok = !cur.ParentId.HasValue && reqPrev != id;
+                    if (ok)
+                    {
+                        using var pChk = _conn.CreateCommand();
+                        pChk.Transaction = tx;
+                        pChk.CommandText = "SELECT list_id FROM tasks WHERE id = $pid AND deleted_at IS NULL AND parent_id IS NULL LIMIT 1;";
+                        pChk.Parameters.AddWithValue("$pid", reqPrev);
+                        using var r = pChk.ExecuteReader();
+                        if (r.Read())
+                        {
+                            int? pList = r.IsDBNull(0) ? null : r.GetInt32(0);
+                            ok = (pList == nextListId);
+                        }
+                        else
+                        {
+                            ok = false;
+                        }
+                    }
+                    if (ok)
+                    {
+                        using var sChk = _conn.CreateCommand();
+                        sChk.Transaction = tx;
+                        sChk.CommandText = "SELECT 1 FROM tasks WHERE prev_id = $pid AND id != $id AND deleted_at IS NULL LIMIT 1;";
+                        sChk.Parameters.AddWithValue("$pid", reqPrev);
+                        sChk.Parameters.AddWithValue("$id", id);
+                        if (sChk.ExecuteScalar() != null) ok = false;
+                    }
+                    if (ok)
+                    {
+                        int? walk = reqPrev;
+                        var seen = new HashSet<int> { id };
+                        while (walk is int w)
+                        {
+                            if (!seen.Add(w)) { ok = false; break; }
+                            using var wCmd = _conn.CreateCommand();
+                            wCmd.Transaction = tx;
+                            wCmd.CommandText = "SELECT prev_id FROM tasks WHERE id = $wid AND deleted_at IS NULL LIMIT 1;";
+                            wCmd.Parameters.AddWithValue("$wid", w);
+                            var res = wCmd.ExecuteScalar();
+                            walk = (res is long l) ? (int)l : (res is int iv ? iv : null);
+                        }
+                    }
+                    if (!ok)
+                    {
+                        resolvedPrevId = listChanged ? null : (cur.PrevId == reqPrev ? null : cur.PrevId);
+                    }
+                }
+
                 using (var cmd = _conn.CreateCommand())
                 {
                     cmd.Transaction = tx;
                     cmd.CommandText = @"
                         UPDATE tasks
-                        SET title = $t, notes = $n, list_id = $lid, priority = $p,
+                        SET title = $t, notes = $n, list_id = $lid, prev_id = $prid, priority = $p,
                             due_at = $due, plan_at = $plan, reminder_at = $rem, remind_offset_min = $roff, duration_min = $dur,
                             bucket = $b, recur_json = $rec, updated_at = $u
                         WHERE id = $id;";
                     cmd.Parameters.AddWithValue("$t", nextTitle.Trim());
                     cmd.Parameters.AddWithValue("$n", nextNotes);
                     cmd.Parameters.AddWithValue("$lid", (object?)nextListId ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("$prid", (object?)resolvedPrevId ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("$p", nextPriority);
                     cmd.Parameters.AddWithValue("$due", (object?)nextDue ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("$plan", (object?)nextPlan ?? DBNull.Value);
@@ -1364,11 +1460,24 @@ namespace GuoQianDesk.Core.Storage
                     return stamp;
                 }
 
-                using var cmd = _conn.CreateCommand();
-                cmd.CommandText = "UPDATE tasks SET deleted_at = $st, updated_at = $st WHERE (id = $id OR parent_id = $id) AND deleted_at IS NULL;";
-                cmd.Parameters.AddWithValue("$st", stamp);
-                cmd.Parameters.AddWithValue("$id", id);
-                cmd.ExecuteNonQuery();
+                using var tx = _conn.BeginTransaction();
+                using (var cmd = _conn.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    cmd.CommandText = "UPDATE tasks SET deleted_at = $st, updated_at = $st WHERE (id = $id OR parent_id = $id) AND deleted_at IS NULL;";
+                    cmd.Parameters.AddWithValue("$st", stamp);
+                    cmd.Parameters.AddWithValue("$id", id);
+                    cmd.ExecuteNonQuery();
+                }
+                using (var detach = _conn.CreateCommand())
+                {
+                    detach.Transaction = tx;
+                    detach.CommandText = "UPDATE tasks SET prev_id = NULL, updated_at = $st WHERE prev_id = $id AND deleted_at IS NULL;";
+                    detach.Parameters.AddWithValue("$st", stamp);
+                    detach.Parameters.AddWithValue("$id", id);
+                    detach.ExecuteNonQuery();
+                }
+                tx.Commit();
                 return stamp;
             }
         }
@@ -1378,12 +1487,71 @@ namespace GuoQianDesk.Core.Storage
             lock (_lock)
             {
                 var nowIso = TimeZoneHelper.FormatIso(DateTimeOffset.UtcNow);
-                using var cmd = _conn.CreateCommand();
-                cmd.CommandText = "UPDATE tasks SET deleted_at = NULL, updated_at = $u WHERE id = $id OR (parent_id = $id AND deleted_at = $st);";
-                cmd.Parameters.AddWithValue("$u", nowIso);
-                cmd.Parameters.AddWithValue("$id", id);
-                cmd.Parameters.AddWithValue("$st", deletedStamp);
-                cmd.ExecuteNonQuery();
+                using var tx = _conn.BeginTransaction();
+
+                int? oldPrev = null;
+                int? curList = null;
+                using (var q = _conn.CreateCommand())
+                {
+                    q.Transaction = tx;
+                    q.CommandText = "SELECT prev_id, list_id FROM tasks WHERE id = $id LIMIT 1;";
+                    q.Parameters.AddWithValue("$id", id);
+                    using var r = q.ExecuteReader();
+                    if (r.Read())
+                    {
+                        oldPrev = r.IsDBNull(0) ? null : r.GetInt32(0);
+                        curList = r.IsDBNull(1) ? null : r.GetInt32(1);
+                    }
+                }
+
+                if (oldPrev is int pId)
+                {
+                    bool clearPrev = false;
+                    using (var pChk = _conn.CreateCommand())
+                    {
+                        pChk.Transaction = tx;
+                        pChk.CommandText = "SELECT list_id FROM tasks WHERE id = $pid AND deleted_at IS NULL AND parent_id IS NULL LIMIT 1;";
+                        pChk.Parameters.AddWithValue("$pid", pId);
+                        using var pr = pChk.ExecuteReader();
+                        if (pr.Read())
+                        {
+                            int? pList = pr.IsDBNull(0) ? null : pr.GetInt32(0);
+                            if (pList != curList) clearPrev = true;
+                        }
+                        else
+                        {
+                            clearPrev = true;
+                        }
+                    }
+                    if (!clearPrev)
+                    {
+                        using var dup = _conn.CreateCommand();
+                        dup.Transaction = tx;
+                        dup.CommandText = "SELECT 1 FROM tasks WHERE prev_id = $pid AND id != $id AND deleted_at IS NULL LIMIT 1;";
+                        dup.Parameters.AddWithValue("$pid", pId);
+                        dup.Parameters.AddWithValue("$id", id);
+                        if (dup.ExecuteScalar() != null) clearPrev = true;
+                    }
+                    if (clearPrev)
+                    {
+                        using var clr = _conn.CreateCommand();
+                        clr.Transaction = tx;
+                        clr.CommandText = "UPDATE tasks SET prev_id = NULL WHERE id = $id;";
+                        clr.Parameters.AddWithValue("$id", id);
+                        clr.ExecuteNonQuery();
+                    }
+                }
+
+                using (var cmd = _conn.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    cmd.CommandText = "UPDATE tasks SET deleted_at = NULL, updated_at = $u WHERE id = $id OR (parent_id = $id AND deleted_at = $st);";
+                    cmd.Parameters.AddWithValue("$u", nowIso);
+                    cmd.Parameters.AddWithValue("$id", id);
+                    cmd.Parameters.AddWithValue("$st", deletedStamp);
+                    cmd.ExecuteNonQuery();
+                }
+                tx.Commit();
             }
         }
 
@@ -1628,6 +1796,15 @@ namespace GuoQianDesk.Core.Storage
                         updComp.Parameters.AddWithValue("$sid", serverId);
                         updComp.Parameters.AddWithValue("$nid", oldNeg);
                         updComp.ExecuteNonQuery();
+                    }
+
+                    using (var updPrev = _conn.CreateCommand())
+                    {
+                        updPrev.Transaction = tx;
+                        updPrev.CommandText = "UPDATE tasks SET prev_id = $sid WHERE prev_id = $nid;";
+                        updPrev.Parameters.AddWithValue("$sid", serverId);
+                        updPrev.Parameters.AddWithValue("$nid", oldNeg);
+                        updPrev.ExecuteNonQuery();
                     }
 
                     using (var updRem = _conn.CreateCommand())
@@ -2290,7 +2467,68 @@ namespace GuoQianDesk.Core.Storage
                     item.Subtasks = new SubtaskSummary { Done = subDone.GetValueOrDefault(item.Id), Total = tot };
                 }
             }
+
+            // 对齐 `server/src/task-chains.ts` 实时组装无环顶层延续链 `ChainInfo`
+            var topById = new Dictionary<int, TaskItem>();
+            var successorByPrevId = new Dictionary<int, int>();
+            foreach (var item in rawItems)
+            {
+                if (item.ParentId.HasValue) continue;
+                topById[item.Id] = item;
+                if (item.PrevId is int pid && !successorByPrevId.ContainsKey(pid))
+                    successorByPrevId[pid] = item.Id;
+            }
+
+            foreach (var item in rawItems)
+            {
+                if (item.ParentId.HasValue) continue;
+                bool hasValidPrev = item.PrevId is int pid && topById.ContainsKey(pid);
+                bool hasValidNext = successorByPrevId.ContainsKey(item.Id);
+                if (!hasValidPrev && !hasValidNext) continue;
+
+                var memberIds = CollectChainMemberIds(item.Id, topById, successorByPrevId);
+                if (memberIds.Count >= 2)
+                {
+                    int pos0 = memberIds.IndexOf(item.Id);
+                    if (pos0 >= 0)
+                    {
+                        item.Chain = new ChainInfo
+                        {
+                            Pos = pos0 + 1,
+                            Total = memberIds.Count,
+                            Lit = memberIds.Select(mid => topById.TryGetValue(mid, out var m) && m.Status == TaskStatus.Done).ToList()
+                        };
+                    }
+                }
+            }
             return rawItems;
+        }
+
+        private static List<int> CollectChainMemberIds(
+            int rowId,
+            IReadOnlyDictionary<int, TaskItem> topById,
+            IReadOnlyDictionary<int, int> successorByPrevId)
+        {
+            if (!topById.TryGetValue(rowId, out var start))
+                return new List<int> { rowId };
+
+            var seen = new HashSet<int> { rowId };
+            var backward = new List<int>();
+            int? prev = start.PrevId;
+            while (prev is int p && topById.TryGetValue(p, out var pItem) && seen.Add(p))
+            {
+                backward.Add(p);
+                prev = pItem.PrevId;
+            }
+            backward.Reverse();
+            var path = new List<int>(backward) { rowId };
+            int cur = rowId;
+            while (successorByPrevId.TryGetValue(cur, out int nextId) && topById.ContainsKey(nextId) && seen.Add(nextId))
+            {
+                path.Add(nextId);
+                cur = nextId;
+            }
+            return path;
         }
 
         private void UpsertRemoteCalSubInTx(SqliteTransaction tx, RemoteCalendarSubscription remoteSub, string nowIso)
@@ -2833,6 +3071,172 @@ namespace GuoQianDesk.Core.Storage
                 cmd.Parameters.AddWithValue("$rem", reminderIso);
                 cmd.Parameters.AddWithValue("$del", nowIso);
                 cmd.ExecuteNonQuery();
+            }
+        }
+
+        // MARK: - v2.3.0 「四果百戏 · 专属微工坊」延续链、子果重排、收签陈列架与近 14 日回球打卡查询
+
+        public List<TaskItem> FetchChainMembers(int taskId)
+        {
+            lock (_lock)
+            {
+                var rawItems = FetchAllActiveTasksRawInLock();
+                var topById = new Dictionary<int, TaskItem>();
+                var successorByPrevId = new Dictionary<int, int>();
+                foreach (var item in rawItems)
+                {
+                    if (item.ParentId.HasValue) continue;
+                    topById[item.Id] = item;
+                    if (item.PrevId is int pid && !successorByPrevId.ContainsKey(pid))
+                        successorByPrevId[pid] = item.Id;
+                }
+                if (!topById.ContainsKey(taskId)) return new List<TaskItem>();
+                var ids = CollectChainMemberIds(taskId, topById, successorByPrevId);
+                return ids.Where(topById.ContainsKey).Select(id => topById[id]).ToList();
+            }
+        }
+
+        public int ResolveChainTailId(int taskId)
+        {
+            var members = FetchChainMembers(taskId);
+            return members.Count > 0 ? members[^1].Id : taskId;
+        }
+
+        public List<List<TaskItem>> FetchAllChainGroups(FruitKind? fruit = null)
+        {
+            lock (_lock)
+            {
+                var rawItems = FetchAllActiveTasksRawInLock();
+                var topById = new Dictionary<int, TaskItem>();
+                var successorByPrevId = new Dictionary<int, int>();
+                foreach (var item in rawItems)
+                {
+                    if (item.ParentId.HasValue) continue;
+                    topById[item.Id] = item;
+                    if (item.PrevId is int pid && !successorByPrevId.ContainsKey(pid))
+                        successorByPrevId[pid] = item.Id;
+                }
+
+                var visitedHeads = new HashSet<int>();
+                var groups = new List<List<TaskItem>>();
+                foreach (var item in rawItems)
+                {
+                    if (item.ParentId.HasValue || item.Chain == null) continue;
+                    if (fruit.HasValue && item.FruitKind != fruit.Value) continue;
+                    var ids = CollectChainMemberIds(item.Id, topById, successorByPrevId);
+                    if (ids.Count >= 2 && visitedHeads.Add(ids[0]))
+                    {
+                        groups.Add(ids.Where(topById.ContainsKey).Select(id => topById[id]).ToList());
+                    }
+                }
+                return groups;
+            }
+        }
+
+        public List<TaskItem> FetchActiveTasksInFruitList(FruitKind fruit, string todayYmd, TimeZoneInfo tz)
+        {
+            lock (_lock)
+            {
+                var top = FetchAllActiveTasksRawInLock()
+                    .Where(t => !t.ParentId.HasValue && t.List?.Kind.ToFruit() == fruit)
+                    .ToList();
+                top.Sort((a, b) => CompareTasksForDisplay(a, b, todayYmd, tz));
+                return top;
+            }
+        }
+
+        public void ReorderSubtasks(int parentId, IReadOnlyList<int> orderedSubtaskIds)
+        {
+            if (orderedSubtaskIds == null || orderedSubtaskIds.Count == 0) return;
+            var nowIso = TimeZoneHelper.FormatIso(DateTimeOffset.UtcNow);
+            lock (_lock)
+            {
+                using var tx = _conn.BeginTransaction();
+                for (int i = 0; i < orderedSubtaskIds.Count; i++)
+                {
+                    using var upd = _conn.CreateCommand();
+                    upd.Transaction = tx;
+                    upd.CommandText = @"
+                        UPDATE tasks
+                        SET sort_order = $so, updated_at = $u
+                        WHERE id = $sid AND parent_id = $pid AND deleted_at IS NULL;";
+                    upd.Parameters.AddWithValue("$so", i + 1);
+                    upd.Parameters.AddWithValue("$u", nowIso);
+                    upd.Parameters.AddWithValue("$sid", orderedSubtaskIds[i]);
+                    upd.Parameters.AddWithValue("$pid", parentId);
+                    upd.ExecuteNonQuery();
+                }
+                tx.Commit();
+            }
+        }
+
+        public List<SealedSkewerRecord> FetchSealedSkewers(int limit, TimeZoneInfo tz)
+        {
+            string today = TimeZoneHelper.TodayKey(tz);
+            lock (_lock)
+            {
+                var topDone = FetchAllActiveTasksRawInLock()
+                    .Where(t => !t.ParentId.HasValue && t.Status == TaskStatus.Done && t.List?.Kind == ListKind.Tanghulu)
+                    .OrderByDescending(t => t.CompletedAt ?? "", StringComparer.Ordinal)
+                    .ToList();
+
+                var list = new List<SealedSkewerRecord>();
+                int cap = Math.Max(1, limit);
+                foreach (var task in topDone)
+                {
+                    if (task.Chain != null && task.Chain.Total >= 2)
+                    {
+                        if (task.Chain.Pos == task.Chain.Total && task.Chain.Lit.All(x => x))
+                        {
+                            list.Add(new SealedSkewerRecord
+                            {
+                                Id = task.Id,
+                                Title = task.Title,
+                                SealedYmd = TimeZoneHelper.Ymd(task.CompletedAt, tz) ?? today,
+                                BerryCount = task.Chain.Total,
+                                IsChain = true
+                            });
+                        }
+                    }
+                    else if (task.Subtasks.Total >= 1)
+                    {
+                        list.Add(new SealedSkewerRecord
+                        {
+                            Id = task.Id,
+                            Title = task.Title,
+                            SealedYmd = TimeZoneHelper.Ymd(task.CompletedAt, tz) ?? today,
+                            BerryCount = task.Subtasks.Total,
+                            IsChain = false
+                        });
+                    }
+                    if (list.Count >= cap) break;
+                }
+                return list;
+            }
+        }
+
+        public Dictionary<int, HashSet<string>> FetchRecentCompletionDaysByTask(string sinceYmd, TimeZoneInfo tz)
+        {
+            lock (_lock)
+            {
+                var deletedIds = FetchSoftDeletedTaskIdsInLock();
+                var logs = FetchActiveCompletionLogsInLock(deletedIds);
+                var map = new Dictionary<int, HashSet<string>>();
+                foreach (var log in logs)
+                {
+                    if (TimeZoneHelper.Ymd(log.CompletedAt, tz) is not string ymd ||
+                        string.CompareOrdinal(ymd, sinceYmd) < 0)
+                    {
+                        continue;
+                    }
+                    if (!map.TryGetValue(log.TaskId, out var set))
+                    {
+                        set = new HashSet<string>(StringComparer.Ordinal);
+                        map[log.TaskId] = set;
+                    }
+                    set.Add(ymd);
+                }
+                return map;
             }
         }
     }

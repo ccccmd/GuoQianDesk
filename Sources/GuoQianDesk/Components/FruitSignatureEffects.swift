@@ -531,3 +531,378 @@ public struct SubtaskSkewerClearedSealBadge: View {
             .shadow(color: palette.brand.opacity(0.32), radius: 3, y: 1)
     }
 }
+
+// MARK: - v2.3.0 「四果百戏」延续链 `◎●○` 徽标、竖竹签脊线、球场极淡底纹与拔签盖「收」印仪式
+
+/// 严守 `AGENTS.md` 延续链徽标规矩：
+/// - 挂在标题后面（`◎●○ 2/3`）：走到第几颗就亮几颗，当前这一颗外加朱砂细圈；
+/// - 竹签只穿果子那一段，分数接在签尖后面，不垫面板色胶囊底；
+/// - 点击弹出整串延续链浮层，支持直达任一环或在链尾一键续接。
+public struct ChainSkewerBadgeView: View {
+    public let chain: ChainInfo
+    public let currentTask: TaskItem
+    public let fruit: FruitKind
+    public let palette: OrchardPalette
+    public var chainMembersProvider: (() -> [TaskItem])?
+    public var onSelectMember: ((TaskItem) -> Void)?
+    public var onAppendToTail: ((String) -> Void)?
+    public var onUnlink: (() -> Void)?
+
+    @ViewState private var showChainPopover: Bool = false
+    @ViewState private var nextTailTitle: String = ""
+
+    public init(
+        chain: ChainInfo,
+        currentTask: TaskItem,
+        fruit: FruitKind = .tanghulu,
+        palette: OrchardPalette,
+        chainMembersProvider: (() -> [TaskItem])? = nil,
+        onSelectMember: ((TaskItem) -> Void)? = nil,
+        onAppendToTail: ((String) -> Void)? = nil,
+        onUnlink: (() -> Void)? = nil
+    ) {
+        self.chain = chain
+        self.currentTask = currentTask
+        self.fruit = fruit
+        self.palette = palette
+        self.chainMembersProvider = chainMembersProvider
+        self.onSelectMember = onSelectMember
+        self.onAppendToTail = onAppendToTail
+        self.onUnlink = onUnlink
+    }
+
+    public var body: some View {
+        let count = min(max(2, chain.total), 5)
+        let activeIdx = min(count - 1, max(0, chain.pos - 1))
+
+        Button {
+            HapticsEngine.tick()
+            showChainPopover.toggle()
+        } label: {
+            HStack(spacing: 3.5) {
+                ZStack {
+                    Capsule()
+                        .fill(palette.stickCore)
+                        .frame(width: CGFloat(count) * 10.5 + 4, height: 1.8)
+                    HStack(spacing: 2.5) {
+                        ForEach(0..<count, id: \.self) { idx in
+                            let reached = idx <= activeIdx
+                            let isCurrent = idx == activeIdx
+                            ZStack {
+                                if isCurrent {
+                                    Circle()
+                                        .strokeBorder(palette.brand, lineWidth: 1.15)
+                                        .frame(width: 10.2, height: 10.2)
+                                }
+                                Circle()
+                                    .fill(reached ? palette.fruitFill(fruit) : palette.fruitTone(fruit))
+                                    .overlay(
+                                        Circle().strokeBorder(
+                                            reached
+                                                ? (palette.isDark ? palette.fruitDeep(fruit) : palette.fruitLine)
+                                                : palette.fruitCat(fruit),
+                                            lineWidth: 1.1
+                                        )
+                                    )
+                                    .frame(width: 7.2, height: 7.2)
+                            }
+                        }
+                    }
+                }
+                Text("\(chain.pos)/\(chain.total)")
+                    .font(.system(size: 9.8, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(palette.inkSoft)
+            }
+            .padding(.horizontal, 2)
+        }
+        .buttonStyle(.plain)
+        .help("任务延续链第 \(chain.pos)/\(chain.total) 环（点击查看整串或接到链尾）")
+        .popover(isPresented: $showChainPopover, arrowEdge: .bottom) {
+            chainPopoverBody
+        }
+    }
+
+    private var chainPopoverBody: some View {
+        let members = chainMembersProvider?() ?? [currentTask]
+        let tailTask = members.last ?? currentTask
+        let isAtTail = (tailTask.realTaskID == currentTask.realTaskID)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("延续链整串 · \(members.count) 环")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(palette.ink)
+                Spacer()
+                if let unlink = onUnlink {
+                    Button("断开此环") {
+                        HapticsEngine.tick()
+                        showChainPopover = false
+                        unlink()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(palette.inkFaint)
+                }
+            }
+
+            // 左侧一根竖竹签穿起整串，不另画多余轴点（严守 `AGENTS.md`）
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(palette.stickCore)
+                    .frame(width: 2.2)
+                    .padding(.leading, 8.5)
+                    .padding(.vertical, 5)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(Array(members.enumerated()), id: \.element.id) { idx, member in
+                        let isCur = (member.realTaskID == currentTask.realTaskID)
+                        Button {
+                            showChainPopover = false
+                            onSelectMember?(member)
+                        } label: {
+                            HStack(spacing: 7) {
+                                ZStack {
+                                    if isCur {
+                                        Circle()
+                                            .strokeBorder(palette.brand, lineWidth: 1.3)
+                                            .frame(width: 19, height: 19)
+                                    }
+                                    if let fk = member.fruitKind {
+                                        FruitEmblemCanvas(
+                                            kind: fk,
+                                            size: 15,
+                                            mode: member.status == .done ? .flat : .line,
+                                            solo: true,
+                                            tiny: true,
+                                            palette: palette
+                                        )
+                                    } else {
+                                        PlainRingOrStampView(
+                                            size: 14,
+                                            isDone: member.status == .done,
+                                            customColorHex: member.list?.color,
+                                            palette: palette
+                                        )
+                                    }
+                                }
+                                .frame(width: 19, height: 19)
+
+                                Text("\(idx + 1).")
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(isCur ? palette.brand : palette.inkFaint)
+
+                                Text(member.title)
+                                    .font(.system(size: 11.5, weight: isCur ? .semibold : .regular))
+                                    .foregroundStyle(member.status == .done ? palette.inkFaint : palette.ink)
+                                    .strikethrough(member.status == .done, color: palette.inkFaint)
+                                    .lineLimit(1)
+
+                                Spacer(minLength: 4)
+                                if isCur {
+                                    Text("当前")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(palette.brand)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 1)
+                                        .background(palette.brandSoft, in: Capsule())
+                                }
+                            }
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if let appendAction = onAppendToTail {
+                Divider()
+                HStack(spacing: 5) {
+                    TextField(
+                        isAtTail ? "添加下一环延续任务…" : "接到链尾「\(tailTask.title)」后…",
+                        text: $nextTailTitle
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11))
+                    .onSubmit {
+                        let t = nextTailTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !t.isEmpty else { return }
+                        nextTailTitle = ""
+                        appendAction(t)
+                    }
+
+                    Button(isAtTail ? "添加后续" : "接到链尾") {
+                        let t = nextTailTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !t.isEmpty else { return }
+                        HapticsEngine.tick()
+                        nextTailTitle = ""
+                        appendAction(t)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(palette.onBrand)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(palette.brand, in: RoundedRectangle(cornerRadius: 5))
+                    .help("新任务永远接在链尾「\(tailTask.title)」后面")
+                }
+            }
+        }
+        .padding(11)
+        .frame(width: 256)
+    }
+}
+
+/// 卡片左缘外侧纤细竖竹签脊线（有签头签尾，不挂多余节点，严守 `AGENTS.md`）
+public struct VerticalBambooSpineAccessory: View {
+    public let palette: OrchardPalette
+
+    public init(palette: OrchardPalette) {
+        self.palette = palette
+    }
+
+    public var body: some View {
+        GeometryReader { _ in
+            Canvas { (ctx: inout GraphicsContext, size: CGSize) in
+                let x: CGFloat = 2.5
+                let topY: CGFloat = 4
+                let botY: CGFloat = max(topY + 8, size.height - 5)
+
+                var shaft = Path()
+                shaft.move(to: CGPoint(x: x, y: topY))
+                shaft.addLine(to: CGPoint(x: x, y: botY - 3))
+                ctx.stroke(shaft, with: .color(palette.stickCore), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+
+                var hi = Path()
+                hi.move(to: CGPoint(x: x - 0.5, y: topY + 1))
+                hi.addLine(to: CGPoint(x: x - 0.5, y: botY - 4))
+                ctx.stroke(hi, with: .color(palette.stickLight), style: StrokeStyle(lineWidth: 0.75, lineCap: .round))
+
+                var tip = Path()
+                tip.move(to: CGPoint(x: x - 1.2, y: botY - 3.5))
+                tip.addLine(to: CGPoint(x: x, y: botY + 1))
+                tip.addLine(to: CGPoint(x: x + 1.2, y: botY - 3.5))
+                tip.closeSubpath()
+                ctx.fill(tip, with: .color(palette.stickDeep))
+            }
+        }
+        .frame(width: 5)
+        .allowsHitTesting(false)
+    }
+}
+
+/// 网球循环卡面极淡球场中网虚线与边弧底纹（`3.5%` 低对比度，不抢墨字）
+public struct TennisCourtNetBackdrop: View {
+    public let palette: OrchardPalette
+
+    public init(palette: OrchardPalette) {
+        self.palette = palette
+    }
+
+    public var body: some View {
+        Canvas { (ctx: inout GraphicsContext, size: CGSize) in
+            let lineColor = palette.fruitCat(.tennis).opacity(palette.isDark ? 0.08 : 0.055)
+            let midX = size.width * 0.54
+            var net = Path()
+            net.move(to: CGPoint(x: midX, y: 3))
+            net.addLine(to: CGPoint(x: midX, y: size.height - 3))
+            ctx.stroke(net, with: .color(lineColor), style: StrokeStyle(lineWidth: 1.0, dash: [2.5, 2.5]))
+
+            var baseline = Path()
+            baseline.move(to: CGPoint(x: 32, y: size.height - 3.5))
+            baseline.addLine(to: CGPoint(x: size.width - 12, y: size.height - 3.5))
+            ctx.stroke(baseline, with: .color(lineColor.opacity(0.75)), lineWidth: 0.8)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// 糖葫芦满串「拔签盖『收』印」1.4s 轻量仪式弹层（单击任意处立即跳过）
+public struct TanghuluSealCeremonyOverlay: View {
+    public let projectTitle: String
+    public let palette: OrchardPalette
+    public let onDismiss: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var lifted: Bool = false
+    @ViewState private var stamped: Bool = false
+
+    public init(projectTitle: String, palette: OrchardPalette, onDismiss: @escaping () -> Void) {
+        self.projectTitle = projectTitle
+        self.palette = palette
+        self.onDismiss = onDismiss
+    }
+
+    public var body: some View {
+        ZStack {
+            Color.black.opacity(palette.isDark ? 0.34 : 0.14)
+                .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous))
+                .onTapGesture { onDismiss() }
+
+            VStack(spacing: 8) {
+                ZStack {
+                    ZStack {
+                        Capsule()
+                            .fill(palette.stickCore)
+                            .frame(width: 3.2, height: 74)
+                        VStack(spacing: 3) {
+                            ForEach(0..<3, id: \.self) { _ in
+                                FruitEmblemCanvas(kind: .tanghulu, size: 19, mode: .flat, solo: true, palette: palette)
+                            }
+                        }
+                    }
+                    .offset(y: lifted ? -6 : 6)
+
+                    Text("收")
+                        .font(.system(size: 16, weight: .bold, design: .serif))
+                        .foregroundStyle(palette.brand)
+                        .frame(width: 34, height: 34)
+                        .background(palette.card.opacity(0.97), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(palette.brand, lineWidth: 2.0)
+                                .padding(1.2)
+                        )
+                        .rotationEffect(.degrees(-8))
+                        .offset(x: 24, y: 12)
+                        .scaleEffect(stamped ? 1.0 : (reduceMotion ? 1.0 : 1.55))
+                        .opacity(stamped ? 1.0 : 0.0)
+                }
+                .frame(height: 80)
+
+                Text("拔签收印 · 挂入陈列架")
+                    .font(.system(size: 11.5, weight: .bold, design: .serif))
+                    .foregroundStyle(palette.brand)
+
+                Text("「\(projectTitle)」")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .frame(width: 228)
+            .background(palette.cardRaised.opacity(0.98), in: RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
+                    .strokeBorder(palette.brand.opacity(0.55), lineWidth: 1.2)
+            )
+            .shadow(color: Color.black.opacity(palette.isDark ? 0.45 : 0.20), radius: 14, y: 6)
+            .onTapGesture { onDismiss() }
+        }
+        .onAppear {
+            HapticsEngine.stamp()
+            if reduceMotion {
+                lifted = true
+                stamped = true
+            } else {
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.76)) {
+                    lifted = true
+                }
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.72).delay(0.14)) {
+                    stamped = true
+                }
+            }
+        }
+    }
+}

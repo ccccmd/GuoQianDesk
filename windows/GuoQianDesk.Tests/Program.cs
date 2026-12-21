@@ -60,6 +60,7 @@ namespace GuoQianDesk.Tests
                 RunShiGuangXuParityV22Suite();
                 RunAuditHardeningV221Suite();
                 RunUiVisualMotionV222Suite();
+                RunFourFruitAteliersV23Suite();
 
                 Console.WriteLine($"==> GuoQianDesk.Tests Summary: {_passed} passed, {_failed} failed.");
                 return _failed == 0 ? 0 : 1;
@@ -1070,7 +1071,7 @@ namespace GuoQianDesk.Tests
         // =====================================================================
         private static void RunUiVisualMotionV222Suite()
         {
-            Console.WriteLine("==> [11/11] Running v2.2.2 UI Interaction, Progressive Stage & Spatial Flight Suite...");
+            Console.WriteLine("==> [11/12] Running v2.2.2 UI Interaction, Progressive Stage & Spatial Flight Suite...");
             string wsDir = Path.Combine(Path.GetTempPath(), $"guoqian_v222_test_{Guid.NewGuid():N}");
             try
             {
@@ -1128,6 +1129,179 @@ namespace GuoQianDesk.Tests
                 Expect(Math.Abs((store.ActiveFlight?.StartNormY ?? 0) - 0.81) <= 0.005, "Flight launches from exact quadrant checkbox Y (0.81)");
                 Expect(Math.Abs((store.ActiveFlight?.EndNormX ?? 0) - 0.71) <= 0.005, "Flight lands at exact reported skewer tail slot X (0.71)");
                 Expect(Math.Abs((store.ActiveFlight?.EndNormY ?? 0) - 0.12) <= 0.005, "Flight lands at exact reported skewer tail slot Y (0.12)");
+            }
+            finally
+            {
+                try { if (Directory.Exists(wsDir)) Directory.Delete(wsDir, recursive: true); } catch { }
+            }
+        }
+
+        // Suite 12: v2.3.0 「四果百戏 · 专属微工坊」双端同构测试（延续链 prev_id、真串重排与拔签收印、网球14日落点、面包三炉七片、柠檬酸度计5m破冰与拖袋赋性）
+        private static void RunFourFruitAteliersV23Suite()
+        {
+            Console.WriteLine("==> [12/12] Running v2.3.0 Four-Fruit Signature Ateliers, Continuation Chains & Pocket Endowment Suite...");
+            string wsDir = Path.Combine(Path.GetTempPath(), $"guoqian_v230_{Guid.NewGuid():N}");
+            try
+            {
+                using var store = new WorkspaceCoordinator(wsDir, "2.3.0");
+                var tz = store.ActiveTimeZone;
+                string todayYmd = store.TodayYmd;
+                var (ty, tm, td) = TimeZoneHelper.ParseYmd(todayYmd)!.Value;
+
+                int hawListId = store.Lists.First(l => l.Kind == ListKind.Tanghulu).Id;
+                int tennisListId = store.Lists.First(l => l.Kind == ListKind.Tennis).Id;
+                int breadListId = store.Lists.First(l => l.Kind == ListKind.Bread).Id;
+
+                // 1. 糖葫芦线性延续链（A -> B -> C、从中间节点追加永远接在链尾、同清单保留、跨清单自动断链、软删解绑与前驱被占后的独立还原）
+                var c1 = store.CreateTask(new TaskDraft
+                {
+                    Title = "整理第三章实验方案",
+                    ListId = hawListId,
+                    PlanAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 9, 0, 0, tz))
+                })!;
+                store.ToggleComplete(c1);
+                var c2 = store.AppendContinuationTask(c1, "跑通消融对比基线")!;
+                ExpectEqual(c2.PrevId, c1.RealTaskId, "c2 links directly after c1");
+
+                var c3 = store.AppendContinuationTask(c1, "绘制显著性误差图")!;
+                ExpectEqual(c3.PrevId, c2.RealTaskId, "Appending from head c1 attaches after tail c2");
+
+                var chainSnap = store.GetChainMembers(c2);
+                ExpectEqual(chainSnap.Count, 3, "Ordered chain members [c1, c2, c3] count == 3");
+                ExpectEqual(chainSnap[0].RealTaskId, c1.RealTaskId, "Chain head is c1");
+                ExpectEqual(chainSnap[1].RealTaskId, c2.RealTaskId, "Chain middle is c2");
+                ExpectEqual(chainSnap[2].RealTaskId, c3.RealTaskId, "Chain tail is c3");
+
+                var refreshedC2 = chainSnap[1];
+                ExpectEqual(refreshedC2.Chain?.Pos ?? 0, 2, "c2 chain pos == 2");
+                ExpectEqual(refreshedC2.Chain?.Total ?? 0, 3, "c2 chain total == 3");
+                Expect(refreshedC2.Chain != null && refreshedC2.Chain.Lit.SequenceEqual(new[] { true, false, false }), "Chain lit reflects completion states");
+
+                store.UpdateTask(refreshedC2, updateListId: true, listId: hawListId);
+                ExpectEqual(store.GetChainMembers(refreshedC2).Count, 3, "Moving to same list preserves continuation chain");
+
+                var refreshedC3 = store.GetChainMembers(c1).Last();
+                store.UpdateTask(refreshedC3, updateListId: true, listId: breadListId);
+                ExpectEqual(store.GetChainMembers(c1).Count, 2, "Cross-list move detaches c3 from chain");
+
+                var c4 = store.AppendContinuationTask(c1, "补充附录超参表")!;
+                ExpectEqual(c4.PrevId, c2.RealTaskId, "c4 appended after new tail c2");
+                var latestC2 = store.GetChainMembers(c1)[1];
+                store.DeleteTaskWithEraser(latestC2);
+                var deleteC2Ticket = store.UndoStack[0];
+                ExpectEqual(store.GetChainMembers(c4).Count, 1, "Successor c4 detached cleanly when c2 soft-deleted");
+
+                var c5 = store.AppendContinuationTask(c1, "抢占 c1 后继槽位的新环")!;
+                ExpectEqual(c5.PrevId, c1.RealTaskId, "c5 lawfully claims c1 as predecessor");
+                store.PerformUndo(deleteC2Ticket);
+                var restoredC2 = store.GetChainMembers(latestC2).First();
+                Expect(restoredC2.PrevId == null, "Restored c2 becomes standalone because c1 already acquired successor c5");
+                ExpectEqual(store.GetChainMembers(c1).Count, 2, "c1 maintains single linear successor c5");
+
+                // 2. 糖葫芦项目子果重排与满串「拔签盖收印」陈列架归档
+                var proj = store.CreateTask(new TaskDraft { Title = "果签 v2.3 工坊验收", ListId = hawListId })!;
+                var subA = store.CreateTask(new TaskDraft { Title = "子果A", ListId = hawListId, ParentId = proj.RealTaskId })!;
+                var subB = store.CreateTask(new TaskDraft { Title = "子果B", ListId = hawListId, ParentId = proj.RealTaskId })!;
+                var subC = store.CreateTask(new TaskDraft { Title = "子果C", ListId = hawListId, ParentId = proj.RealTaskId })!;
+
+                store.ReorderSubtasks(proj.RealTaskId, new[] { subC.Id, subA.Id, subB.Id });
+                Expect(store.SubtasksByParent[proj.Id].Select(x => x.Id).SequenceEqual(new[] { subC.Id, subA.Id, subB.Id }), "ReorderSubtasks persists custom berry order");
+
+                store.ToggleComplete(subC);
+                store.ToggleComplete(subA);
+                store.ToggleComplete(subB);
+                ExpectEqual(store.PendingSealPromptTaskId, proj.RealTaskId, "Completing last berry arms PendingSealPromptTaskId");
+
+                var latestProj = store.TanghuluProjectTasks.First(t => t.RealTaskId == proj.RealTaskId);
+                store.SealTanghuluProject(latestProj);
+                ExpectEqual(store.ActiveSealCeremonyTitle, "果签 v2.3 工坊验收", "Seal ceremony overlay activates with project title");
+                Expect(store.SealedSkewers.Any(s => s.Id == proj.RealTaskId && s.BerryCount == 3), "Sealed project hung onto short-rail skewer rack");
+                store.DismissSealCeremony();
+                Expect(store.ActiveSealCeremonyTitle == null, "DismissSealCeremony clears ceremony overlay immediately");
+
+                // 3. 网球对打球场：发球定拍舱 + 14日落点轨迹带 + 回球推进下次发球预告
+                var unruledServe = store.CreateTask(new TaskDraft { Title = "晚间挥拍训练", ListId = tennisListId })!;
+                Expect(store.UnruledTennisTasks.Any(t => t.RealTaskId == unruledServe.RealTaskId), "Unruled tennis task listed in serve setup bay");
+                store.ApplyTennisServePreset(unruledServe, TennisServePreset.Daily);
+                Expect(!store.UnruledTennisTasks.Any(t => t.RealTaskId == unruledServe.RealTaskId), "Serve preset graduates task out of unruled bay");
+
+                var courtSnap1 = store.TennisCourtSnapshots.FirstOrDefault(s => s.Task.RealTaskId == unruledServe.RealTaskId);
+                Expect(courtSnap1 != null, "Ruled tennis task enters court snapshots");
+                ExpectEqual(courtSnap1?.Cells14Days.Count ?? 0, 14, "Tennis trajectory strip renders 14 daily cells");
+                ExpectEqual(courtSnap1!.Cells14Days[^1], VolleyCellState.PendingToday, "Today cell starts as PendingToday before volley");
+
+                store.ToggleComplete(courtSnap1.Task);
+                var courtSnap2 = store.TennisCourtSnapshots.First(s => s.Task.RealTaskId == unruledServe.RealTaskId);
+                ExpectEqual(courtSnap2.Cells14Days[^1], VolleyCellState.Returned, "Completing today's serve marks today cell as Returned");
+                Expect(courtSnap2.NextServeLabel.Contains("明日"), "Next serve toast advances to tomorrow");
+
+                // 4. 面包三炉烘焙坊：早/午/晚三炉时段分流、口粮配方幂等入炉与 7 片成条刻度
+                var water1 = store.SeedBreadStaplePreset(BreadStaplePreset.MorningWater)!;
+                var water2 = store.SeedBreadStaplePreset(BreadStaplePreset.MorningWater)!;
+                ExpectEqual(water1.RealTaskId, water2.RealTaskId, "SeedBreadStaplePreset is idempotent for active pending preset");
+                Expect(store.BreadBakerySnapshot.MorningTasks.Any(t => t.RealTaskId == water1.RealTaskId), "08:00 staple routed to morning oven");
+
+                var noonBread = store.CreateTask(new TaskDraft
+                {
+                    Title = "午饭后散步十分钟",
+                    ListId = breadListId,
+                    PlanAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 13, 15, 0, tz))
+                })!;
+                var eveBread = store.CreateTask(new TaskDraft
+                {
+                    Title = "睡前温水泡脚",
+                    ListId = breadListId,
+                    PlanAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 21, 45, 0, tz))
+                })!;
+                Expect(store.BreadBakerySnapshot.NoonTasks.Any(t => t.RealTaskId == noonBread.RealTaskId), "13:15 bread routed to noon oven");
+                Expect(store.BreadBakerySnapshot.EveningTasks.Any(t => t.RealTaskId == eveBread.RealTaskId), "21:45 bread routed to evening oven");
+                store.ToggleComplete(noonBread);
+                Expect(store.BreadBakerySnapshot.SliceLitCount >= 1, "Baking a bread tile lights loaf slices");
+
+                // 5. 柠檬鲜榨破冰台（酸度计 + 5m 破冰首步微专注）与「拖入果袋即赋性」一键撤销
+                string fiveDaysAgoYmd = TimeZoneHelper.ShiftYmd(todayYmd, -5);
+                var (oy, om, od) = TimeZoneHelper.ParseYmd(fiveDaysAgoYmd)!.Value;
+                var sourTask = store.CreateTask(new TaskDraft
+                {
+                    Title = "补齐上月实验设备采购报销单",
+                    DueAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(oy, om, od, 10, 0, 0, tz)),
+                    Priority = 2
+                })!;
+                int acidBefore = store.LemonAciditySnapshot.TotalAcidDegrees;
+                Expect(acidBefore >= 5, "5-day overdue task contributes >= 5° to LemonAciditySnapshot");
+
+                var sliceSub = store.SliceLemonIcebreaker(sourTask, startFiveMinFocus: true);
+                Expect(sliceSub != null, "SliceLemonIcebreaker generates 5-minute starter slice subtask");
+                ExpectEqual(sliceSub?.DurationMin ?? 0, 5, "Icebreaker slice DurationMin == 5");
+                ExpectEqual(store.IsFocusLocked, true, "startFiveMinFocus locks 5-minute Pomodoro");
+                ExpectEqual(store.FocusDurationMinutes, 5, "Pomodoro duration set to 5 minutes");
+                store.ToggleFocusZipper(false);
+
+                store.ToggleComplete(sourTask);
+                ExpectEqual(store.LemonAciditySnapshot.TotalAcidDegrees, acidBefore - 5, "Squeezing sour task immediately lowers global acid degrees by 5°");
+
+                var inboxTask = store.CreateTask(new TaskDraft
+                {
+                    Title = "整理桌面参考文献归档",
+                    PlanAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 16, 0, 0, tz))
+                })!;
+                Expect(inboxTask.ListId == null, "Inbox task starts with null ListId");
+                bool endowed = store.EndowTaskIntoFruitPocket(inboxTask, FruitKind.Tennis);
+                ExpectEqual(endowed, true, "EndowTaskIntoFruitPocket succeeds for non-recurring pending task");
+                ExpectEqual(store.PendingServeRuleTaskId, inboxTask.RealTaskId, "Dropping into Tennis pocket arms inline serve preset prompt");
+                var endowUndo = store.UndoStack[0];
+                store.PerformUndo(endowUndo);
+                var revertedInbox = store.SelectedDayTasks.FirstOrDefault(t => t.RealTaskId == inboxTask.RealTaskId);
+                Expect(revertedInbox?.ListId == null, "Undoing pocket endowment restores original null inbox ListId");
+
+                var recurGuardTask = store.CreateTask(new TaskDraft
+                {
+                    Title = "每日站会",
+                    ListId = tennisListId,
+                    DueAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ty, tm, td, 9, 30, 0, tz)),
+                    Recur = new RecurRule { Freq = Freq.Daily, Interval = 1 }
+                })!;
+                ExpectEqual(store.EndowTaskIntoFruitPocket(recurGuardTask, FruitKind.Bread), false, "Recurring tasks reject drag-to-pocket endowment to protect anchor");
             }
             finally
             {

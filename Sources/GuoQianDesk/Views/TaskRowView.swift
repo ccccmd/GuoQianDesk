@@ -9,6 +9,8 @@ public struct TaskRowView: View {
     public let isSubtasksExpanded: Bool
     public let isSubtasksRecentlyCleared: Bool
     public let isHighlighted: Bool
+    public var isPendingSealPrompt: Bool = false
+    public var isPendingServeSetup: Bool = false
     public let todayYMD: String
     public let timeZone: TimeZone
     public let lists: [TaskList]
@@ -19,6 +21,14 @@ public struct TaskRowView: View {
     public var onAiDecompose: ((String, String) async -> [DecomposeStepItem])?
     public var onCommitDecomposedSteps: (([DecomposeStepItem]) -> Void)?
     public var onPinAsCountdown: ((String, String, Int?) -> Void)?
+    public var chainMembersProvider: (() -> [TaskItem])?
+    public var onSelectChainMember: ((TaskItem) -> Void)?
+    public var onAppendChainContinuation: ((String) -> Void)?
+    public var onUnlinkChain: (() -> Void)?
+    public var onReorderSubtasks: (([Int]) -> Void)?
+    public var onSealProject: (() -> Void)?
+    public var onApplyServePreset: ((TennisServePreset) -> Void)?
+    public var onSliceLemonIcebreaker: ((Bool) -> Void)?
     public let onToggleComplete: (TaskItem, Double?, Double?) -> Void
     public let onToggleExpandSubtasks: () -> Void
     public let onAddSubtask: (String) -> Void
@@ -44,6 +54,8 @@ public struct TaskRowView: View {
         isSubtasksExpanded: Bool,
         isSubtasksRecentlyCleared: Bool = false,
         isHighlighted: Bool = false,
+        isPendingSealPrompt: Bool = false,
+        isPendingServeSetup: Bool = false,
         todayYMD: String,
         timeZone: TimeZone,
         lists: [TaskList],
@@ -54,6 +66,14 @@ public struct TaskRowView: View {
         onAiDecompose: ((String, String) async -> [DecomposeStepItem])? = nil,
         onCommitDecomposedSteps: (([DecomposeStepItem]) -> Void)? = nil,
         onPinAsCountdown: ((String, String, Int?) -> Void)? = nil,
+        chainMembersProvider: (() -> [TaskItem])? = nil,
+        onSelectChainMember: ((TaskItem) -> Void)? = nil,
+        onAppendChainContinuation: ((String) -> Void)? = nil,
+        onUnlinkChain: (() -> Void)? = nil,
+        onReorderSubtasks: (([Int]) -> Void)? = nil,
+        onSealProject: (() -> Void)? = nil,
+        onApplyServePreset: ((TennisServePreset) -> Void)? = nil,
+        onSliceLemonIcebreaker: ((Bool) -> Void)? = nil,
         onToggleComplete: @escaping (TaskItem, Double?, Double?) -> Void,
         onToggleExpandSubtasks: @escaping () -> Void,
         onAddSubtask: @escaping (String) -> Void,
@@ -68,6 +88,8 @@ public struct TaskRowView: View {
         self.isSubtasksExpanded = isSubtasksExpanded
         self.isSubtasksRecentlyCleared = isSubtasksRecentlyCleared
         self.isHighlighted = isHighlighted
+        self.isPendingSealPrompt = isPendingSealPrompt
+        self.isPendingServeSetup = isPendingServeSetup
         self.todayYMD = todayYMD
         self.timeZone = timeZone
         self.lists = lists
@@ -78,6 +100,14 @@ public struct TaskRowView: View {
         self.onAiDecompose = onAiDecompose
         self.onCommitDecomposedSteps = onCommitDecomposedSteps
         self.onPinAsCountdown = onPinAsCountdown
+        self.chainMembersProvider = chainMembersProvider
+        self.onSelectChainMember = onSelectChainMember
+        self.onAppendChainContinuation = onAppendChainContinuation
+        self.onUnlinkChain = onUnlinkChain
+        self.onReorderSubtasks = onReorderSubtasks
+        self.onSealProject = onSealProject
+        self.onApplyServePreset = onApplyServePreset
+        self.onSliceLemonIcebreaker = onSliceLemonIcebreaker
         self.onToggleComplete = onToggleComplete
         self.onToggleExpandSubtasks = onToggleExpandSubtasks
         self.onAddSubtask = onAddSubtask
@@ -241,6 +271,19 @@ public struct TaskRowView: View {
                             .buttonStyle(.plain)
                         }
 
+                        if let chain = task.chain, !isSyntheticLog {
+                            ChainSkewerBadgeView(
+                                chain: chain,
+                                currentTask: task,
+                                fruit: task.fruitKind ?? .tanghulu,
+                                palette: palette,
+                                chainMembersProvider: chainMembersProvider,
+                                onSelectMember: onSelectChainMember,
+                                onAppendToTail: onAppendChainContinuation,
+                                onUnlink: onUnlinkChain
+                            )
+                        }
+
                         if let streak = task.streak, streak > 0 {
                             if task.fruitKind == .bread {
                                 BreadToastRackBadge(streak: streak, palette: palette)
@@ -268,6 +311,34 @@ public struct TaskRowView: View {
                             }
                         }
                     }
+                    // 网球无循环规则任务内联「一键发球定拍条」
+                    if !isDone && !isSyntheticLog && task.fruitKind == .tennis && task.recur == nil,
+                       let applyServe = onApplyServePreset {
+                        HStack(spacing: 4) {
+                            Text("发球：")
+                                .font(.system(size: 9.2, weight: .semibold))
+                                .foregroundStyle(palette.fruitCat(.tennis))
+                            ForEach([TennisServePreset.daily, .weekdayMonFri, .weeklySameDay], id: \.rawValue) { preset in
+                                Button(preset.label) {
+                                    HapticsEngine.tick()
+                                    applyServe(preset)
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 9.2, weight: .semibold))
+                                .foregroundStyle(palette.fruitCat(.tennis))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(palette.fruitTone(.tennis), in: Capsule())
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        palette.fruitCat(.tennis).opacity(isPendingServeSetup ? 0.65 : 0.32),
+                                        lineWidth: 0.8
+                                    )
+                                )
+                            }
+                        }
+                        .padding(.top, 1)
+                    }
                 }
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -277,8 +348,44 @@ public struct TaskRowView: View {
 
                 Spacer(minLength: 4)
 
-                // 3. 行尾信息列常驻显示（绝不在悬停时抹除截止时间、优先级与逾期天数！仅在无子任务悬停时轻显子任务入口）
+                // 3. 行尾信息列常驻显示 + 四果内联专属微动作（拔签收印 / 切一刀 5m 破冰）
                 HStack(spacing: 4) {
+                    if !isDone && !isSyntheticLog && task.fruitKind == .tanghulu &&
+                        (isPendingSealPrompt || (task.subtasks.total > 0 && task.subtasks.done == task.subtasks.total)),
+                       let sealAction = onSealProject {
+                        Button {
+                            HapticsEngine.stamp()
+                            sealAction()
+                        } label: {
+                            Text("拔签收印")
+                                .font(.system(size: 9.5, weight: .bold, design: .serif))
+                                .foregroundStyle(palette.onBrand)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(palette.brand, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("子果已满 · 拔签盖下『收』字朱印并挂上陈列架")
+                    }
+
+                    if !isDone && !isSyntheticLog &&
+                        (overdueDays >= 2 || (isHovered && (overdueDays >= 1 || task.fruitKind == .lemon))),
+                       let sliceAction = onSliceLemonIcebreaker {
+                        Button {
+                            HapticsEngine.tick()
+                            sliceAction(false)
+                        } label: {
+                            Text("切一刀 5m")
+                                .font(.system(size: 9.2, weight: .bold))
+                                .foregroundStyle(palette.fruitCat(.lemon))
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(palette.fruitTone(.lemon), in: Capsule())
+                                .overlay(Capsule().strokeBorder(palette.fruitCat(.lemon).opacity(0.45), lineWidth: 0.8))
+                        }
+                        .buttonStyle(.plain)
+                        .help("拆出一小步 5 分钟即可做完的破冰子任务，专治不想动")
+                    }
                     if isHovered && !isDone && !isSyntheticLog && task.subtasks.total == 0 {
                         Button {
                             HapticsEngine.tick()
@@ -355,7 +462,7 @@ public struct TaskRowView: View {
                                 .padding(.vertical, 3)
 
                             VStack(alignment: .leading, spacing: 3) {
-                                ForEach(subtasks) { sub in
+                                ForEach(Array(subtasks.enumerated()), id: \.element.id) { subIdx, sub in
                                     HStack(spacing: 7) {
                                         Button {
                                             HapticsEngine.tick()
@@ -386,9 +493,44 @@ public struct TaskRowView: View {
                                             .foregroundStyle(sub.status == .done ? palette.inkFaint : palette.inkSoft)
                                             .strikethrough(sub.status == .done, color: palette.inkFaint)
                                             .lineLimit(1)
-                                        Spacer()
+                                        Spacer(minLength: 4)
+
+                                        if subtasks.count >= 2, let reorder = onReorderSubtasks {
+                                            HStack(spacing: 2) {
+                                                Button {
+                                                    guard subIdx > 0 else { return }
+                                                    var ids = subtasks.map(\.id)
+                                                    ids.swapAt(subIdx, subIdx - 1)
+                                                    HapticsEngine.tick()
+                                                    reorder(ids)
+                                                } label: {
+                                                    Image(systemName: "chevron.up")
+                                                        .font(.system(size: 8.5, weight: .bold))
+                                                        .foregroundStyle(subIdx > 0 ? palette.inkFaint : palette.line)
+                                                        .frame(width: 14, height: 14)
+                                                }
+                                                .buttonStyle(.plain)
+                                                .disabled(subIdx == 0)
+
+                                                Button {
+                                                    guard subIdx + 1 < subtasks.count else { return }
+                                                    var ids = subtasks.map(\.id)
+                                                    ids.swapAt(subIdx, subIdx + 1)
+                                                    HapticsEngine.tick()
+                                                    reorder(ids)
+                                                } label: {
+                                                    Image(systemName: "chevron.down")
+                                                        .font(.system(size: 8.5, weight: .bold))
+                                                        .foregroundStyle(subIdx + 1 < subtasks.count ? palette.inkFaint : palette.line)
+                                                        .frame(width: 14, height: 14)
+                                                }
+                                                .buttonStyle(.plain)
+                                                .disabled(subIdx + 1 >= subtasks.count)
+                                            }
+                                        }
                                     }
                                     .padding(.leading, 11.5)
+                                    .padding(.trailing, 8)
                                 }
                             }
                         }
@@ -434,6 +576,10 @@ public struct TaskRowView: View {
                             ? palette.brandSoft
                             : palette.card.opacity(isDone ? 0.48 : (isHovered ? 0.95 : 0.78))
                     )
+                if (task.fruitKind == .tennis || task.recur != nil) && !isDone {
+                    TennisCourtNetBackdrop(palette: palette)
+                        .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
+                }
                 if overdueDays > 0 && !isDone {
                     LinearGradient(
                         colors: [palette.fruitFill(.lemon).opacity(sourAlpha), .clear],
@@ -441,6 +587,9 @@ public struct TaskRowView: View {
                         endPoint: .center
                     )
                     .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
+                }
+                if !isSyntheticLog && task.fruitKind == .tanghulu && (task.subtasks.total > 0 || task.chain != nil) {
+                    VerticalBambooSpineAccessory(palette: palette)
                 }
             }
         )
@@ -470,6 +619,7 @@ public struct TaskRowView: View {
                 task: task,
                 lists: lists,
                 palette: palette,
+                chainMembers: chainMembersProvider?() ?? [],
                 onAiDecompose: onAiDecompose,
                 onCommitDecomposedSteps: { steps in
                     onCommitDecomposedSteps?(steps)
@@ -478,6 +628,24 @@ public struct TaskRowView: View {
                 onPinAsCountdown: onPinAsCountdown.map { action in
                     { nextTitle, nextNotes, nextListID in
                         action(nextTitle, nextNotes, nextListID)
+                        showEditPopover = false
+                    }
+                },
+                onAppendChainContinuation: onAppendChainContinuation.map { action in
+                    { nextTitle in
+                        action(nextTitle)
+                        showEditPopover = false
+                    }
+                },
+                onUnlinkChain: onUnlinkChain.map { action in
+                    {
+                        action()
+                        showEditPopover = false
+                    }
+                },
+                onApplyServePreset: onApplyServePreset.map { action in
+                    { preset in
+                        action(preset)
                         showEditPopover = false
                     }
                 },
@@ -503,6 +671,15 @@ public struct TaskRowView: View {
                 Button("撤回此次完成打卡") { onToggleComplete(task, nil, nil) }
             } else {
                 Button("编辑果签…") { showEditPopover = true }
+                if !isDone && task.fruitKind == .tanghulu && task.subtasks.total > 0 && task.subtasks.done == task.subtasks.total,
+                   let sealAction = onSealProject {
+                    Button("拔签盖「收」印（挂入陈列架）") { sealAction() }
+                }
+                if !isDone && (overdueDays >= 1 || task.fruitKind == .lemon),
+                   let sliceAction = onSliceLemonIcebreaker {
+                    Button("切一刀 · 拆出 5 分钟破冰首步") { sliceAction(false) }
+                    Button("切一刀并开启 5 分钟破冰微专注") { sliceAction(true) }
+                }
                 if task.recur == nil {
                     Button("改期至今天") { onReschedule(0) }
                     Button("顺延至明天") { onReschedule(1) }
@@ -532,9 +709,13 @@ struct TaskEditPopoverView: View {
     let task: TaskItem
     let lists: [TaskList]
     let palette: OrchardPalette
+    var chainMembers: [TaskItem] = []
     let onAiDecompose: ((String, String) async -> [DecomposeStepItem])?
     let onCommitDecomposedSteps: (([DecomposeStepItem]) -> Void)?
     let onPinAsCountdown: ((String, String, Int?) -> Void)?
+    var onAppendChainContinuation: ((String) -> Void)?
+    var onUnlinkChain: (() -> Void)?
+    var onApplyServePreset: ((TennisServePreset) -> Void)?
     let onSave: (String, String, Int, Int?) -> Void
     let onReschedule: (Int) -> Void
     let onErase: () -> Void
@@ -547,14 +728,19 @@ struct TaskEditPopoverView: View {
     @ViewState private var confirmDiscard: Bool = false
     @ViewState private var isDecomposing: Bool = false
     @ViewState private var decomposedSteps: [DecomposeStepItem] = []
+    @ViewState private var chainAppendTitle: String = ""
 
     init(
         task: TaskItem,
         lists: [TaskList],
         palette: OrchardPalette,
+        chainMembers: [TaskItem] = [],
         onAiDecompose: ((String, String) async -> [DecomposeStepItem])? = nil,
         onCommitDecomposedSteps: (([DecomposeStepItem]) -> Void)? = nil,
         onPinAsCountdown: ((String, String, Int?) -> Void)? = nil,
+        onAppendChainContinuation: ((String) -> Void)? = nil,
+        onUnlinkChain: (() -> Void)? = nil,
+        onApplyServePreset: ((TennisServePreset) -> Void)? = nil,
         onSave: @escaping (String, String, Int, Int?) -> Void,
         onReschedule: @escaping (Int) -> Void,
         onErase: @escaping () -> Void,
@@ -563,9 +749,13 @@ struct TaskEditPopoverView: View {
         self.task = task
         self.lists = lists
         self.palette = palette
+        self.chainMembers = chainMembers
         self.onAiDecompose = onAiDecompose
         self.onCommitDecomposedSteps = onCommitDecomposedSteps
         self.onPinAsCountdown = onPinAsCountdown
+        self.onAppendChainContinuation = onAppendChainContinuation
+        self.onUnlinkChain = onUnlinkChain
+        self.onApplyServePreset = onApplyServePreset
         self.onSave = onSave
         self.onReschedule = onReschedule
         self.onErase = onErase
@@ -833,6 +1023,71 @@ struct TaskEditPopoverView: View {
                 .padding(7)
                 .background(palette.card, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line, lineWidth: 1))
+            }
+
+            // v2.3.0 网球未设循环时的快捷发球定拍条 + 任务延续链（严格区分「添加后续」与「接到链尾」）
+            if let applyServe = onApplyServePreset,
+               task.recur == nil,
+               lists.first(where: { $0.id == selectedListID })?.kind == .tennis {
+                HStack(spacing: 4) {
+                    Text("网球发球：")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(palette.fruitCat(.tennis))
+                    ForEach(TennisServePreset.allCases) { preset in
+                        Button(preset.label) {
+                            saveDraftIfDirty()
+                            applyServe(preset)
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 9.8, weight: .semibold))
+                        .foregroundStyle(palette.fruitCat(.tennis))
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 2)
+                        .background(palette.fruitTone(.tennis), in: Capsule())
+                    }
+                }
+            }
+
+            if let appendChain = onAppendChainContinuation, task.parent_id == nil {
+                let tailTask = chainMembers.last ?? task
+                let isAtTail = (task.chain == nil || tailTask.realTaskID == task.realTaskID)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(task.chain != nil ? "延续链 · 第 \(task.chain!.pos)/\(task.chain!.total) 环" : "串联后续任务（延续链）")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(palette.inkSoft)
+                        Spacer()
+                        if task.chain != nil, let unlink = onUnlinkChain {
+                            Button("断开链") {
+                                saveDraftIfDirty()
+                                unlink()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 9.8, weight: .medium))
+                            .foregroundStyle(palette.inkFaint)
+                        }
+                    }
+                    HStack(spacing: 5) {
+                        TextField(
+                            isAtTail ? "下一环任务标题…" : "接在链尾「\(tailTask.title)」后…",
+                            text: $chainAppendTitle
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 10.5))
+                        Button(isAtTail ? "添加后续" : "接到链尾") {
+                            let cleanNext = chainAppendTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !cleanNext.isEmpty else { return }
+                            saveDraftIfDirty()
+                            chainAppendTitle = ""
+                            appendChain(cleanNext)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help("新任务永远接在整串最后一颗「\(tailTask.title)」后面")
+                    }
+                }
+                .padding(6.5)
+                .background(palette.trayBg.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
             }
 
             // 软胶橡皮擦掉屑软删胶囊

@@ -32,7 +32,7 @@ namespace GuoQianDesk.Windows
             string appVersion = Assembly.GetExecutingAssembly()
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
                 ?.Split('+')[0]
-                ?? "2.2.2";
+                ?? "2.3.0";
 
             // 1. CI 无头窗口几何与磁吸贴边自检模式
             if (e.Args.Any(a => string.Equals(a, "--verify-window-mechanics", StringComparison.OrdinalIgnoreCase)))
@@ -392,7 +392,131 @@ namespace GuoQianDesk.Windows
                     GuoQianDesk.Windows.MainWindow.ExpandedCardHeight,
                     Path.Combine(outputDir, "win-quadrant-countdown.png"));
 
-                Console.WriteLine($"[PASS] 已成功输出 7 张 2x Retina Windows WPF 视觉快照至: {outputDir}");
+                // 8. v2.3.0 「四果百戏 · 专属微工坊」2×2 全景展示拼图（串签坊 + 对打球场 + 三炉烘焙坊 + 鲜榨破冰台，824 x 860 @ 2x）
+                string atelierTmpDir = Path.Combine(Path.GetTempPath(), $"guoqian_win_atelier_snap_{Guid.NewGuid():N}");
+                try
+                {
+                    using var atelierStore = new WorkspaceCoordinator(atelierTmpDir, version);
+                    atelierStore.SetTheme(WorkspaceCoordinator.ThemeStyle.SolarPaper);
+                    atelierStore.SetDesktopStage(WorkspaceCoordinator.CardStage.Expanded);
+                    atelierStore.SetExpandedCalendarCollapsed(true);
+
+                    var atTz = atelierStore.ActiveTimeZone;
+                    string atToday = atelierStore.TodayYmd;
+                    int? hawId = atelierStore.Lists.FirstOrDefault(l => l.Kind == ListKind.Tanghulu)?.Id;
+                    int? tennisId = atelierStore.Lists.FirstOrDefault(l => l.Kind == ListKind.Tennis)?.Id;
+                    int? breadId = atelierStore.Lists.FirstOrDefault(l => l.Kind == ListKind.Bread)?.Id;
+                    int? lemonId = atelierStore.Lists.FirstOrDefault(l => l.Kind == ListKind.Lemon)?.Id;
+
+                    var sealedProj = atelierStore.CreateTask(new TaskDraft { Title = "果签桌面 v2.2 双端交付", ListId = hawId });
+                    if (sealedProj != null)
+                    {
+                        atelierStore.CreateTask(new TaskDraft { Title = "三时区单元测试全绿", ListId = hawId, ParentId = sealedProj.Id });
+                        atelierStore.CreateTask(new TaskDraft { Title = "发布双平台签名安装包", ListId = hawId, ParentId = sealedProj.Id });
+                        atelierStore.ToggleComplete(sealedProj);
+                    }
+                    var c1 = atelierStore.CreateTask(new TaskDraft { Title = "整理第三章消融实验数据", ListId = hawId });
+                    if (c1 != null)
+                    {
+                        atelierStore.ToggleComplete(c1);
+                        atelierStore.AppendContinuationTask(c1, "绘制主表与显著性误差线");
+                    }
+
+                    atelierStore.CreateTask(new TaskDraft { Title = "傍晚核心拉伸 15m", ListId = tennisId });
+                    if (TimeZoneHelper.ParseYmd(atToday) is var (ay, am, ad))
+                    {
+                        var rallyTask = atelierStore.CreateTask(new TaskDraft
+                        {
+                            Title = "晨间英语听力精听",
+                            ListId = tennisId,
+                            DueAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ay, am, ad, 8, 0, 0, atTz)),
+                            Recur = new RecurRule { Freq = Freq.Daily, Interval = 1 }
+                        });
+                        if (rallyTask != null)
+                            atelierStore.ToggleComplete(rallyTask);
+
+                        atelierStore.SeedBreadStaplePreset(BreadStaplePreset.MorningWater);
+                        var noonBread = atelierStore.SeedBreadStaplePreset(BreadStaplePreset.NoonEyeRest);
+                        if (noonBread != null)
+                            atelierStore.ToggleComplete(noonBread);
+                        atelierStore.CreateTask(new TaskDraft
+                        {
+                            Title = "睡前翻阅闲书十页",
+                            ListId = breadId,
+                            PlanAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(ay, am, ad, 22, 0, 0, atTz))
+                        });
+                    }
+
+                    string fourDaysAgo = TimeZoneHelper.ShiftYmd(atToday, -4);
+                    if (TimeZoneHelper.ParseYmd(fourDaysAgo) is var (oy, om, od))
+                    {
+                        var sour1 = atelierStore.CreateTask(new TaskDraft
+                        {
+                            Title = "整理季度财务报销票据与水单",
+                            ListId = lemonId,
+                            DueAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(oy, om, od, 10, 0, 0, atTz)),
+                            Priority = 1
+                        });
+                        if (sour1 != null)
+                            atelierStore.SliceLemonIcebreaker(sour1, startFiveMinFocus: false);
+                    }
+                    atelierStore.UndoStack.Clear();
+                    atelierStore.ClearActiveFlight();
+
+                    var quadGrid = new Grid
+                    {
+                        Background = OrchardTheme.Brush(solarPalette.Bg),
+                        Margin = new Thickness(0)
+                    };
+                    var innerPad = new Grid { Margin = new Thickness(12) };
+                    innerPad.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                    innerPad.RowDefinitions.Add(new RowDefinition { Height = new GridLength(12) });
+                    innerPad.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                    innerPad.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    innerPad.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+                    innerPad.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                    (FruitKind Fk, int Row, int Col)[] tiles =
+                    {
+                        (FruitKind.Tanghulu, 0, 0),
+                        (FruitKind.Tennis, 0, 2),
+                        (FruitKind.Bread, 2, 0),
+                        (FruitKind.Lemon, 2, 2)
+                    };
+                    foreach (var (fk, r, c) in tiles)
+                    {
+                        var tileBody = new Border
+                        {
+                            Padding = new Thickness(10),
+                            Child = FourFruitAteliersBuilder.CreateFourFruitAtelierView(fk, atelierStore, solarPalette, _ => { })
+                        };
+                        var tileCard = OrchardTheme.CreateXuanGlassCard(
+                            solarPalette,
+                            WorkspaceCoordinator.ThemeStyle.SolarPaper,
+                            0.97,
+                            OrchardRadius.L,
+                            tileBody,
+                            trackHoverRim: false,
+                            includeDropShadow: false,
+                            animateAtmosphere: false);
+                        Grid.SetRow(tileCard, r);
+                        Grid.SetColumn(tileCard, c);
+                        innerPad.Children.Add(tileCard);
+                    }
+                    quadGrid.Children.Add(innerPad);
+
+                    RenderCardToPng(
+                        quadGrid,
+                        824,
+                        916,
+                        Path.Combine(outputDir, "win-four-fruit-ateliers.png"));
+                }
+                finally
+                {
+                    TryDeleteDirectory(atelierTmpDir);
+                }
+
+                Console.WriteLine($"[PASS] 已成功输出 8 张 2x Retina Windows WPF 视觉快照至: {outputDir}");
                 return 0;
             }
             catch (Exception ex)

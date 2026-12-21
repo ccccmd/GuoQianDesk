@@ -1023,7 +1023,8 @@ namespace GuoQianDesk.Windows.Views
             Func<FruitKind, List<TaskItem>> previewProvider,
             Action<WorkspaceCoordinator.BasketFilter> onSelectFilter,
             FrameworkElement? cardRootForCoord = null,
-            Action<WorkspaceCoordinator.BasketFilter, double, double>? onSelectFilterWithOrigin = null)
+            Action<WorkspaceCoordinator.BasketFilter, double, double>? onSelectFilterWithOrigin = null,
+            StickerDragSessionWpf? dragSession = null)
         {
             var barGrid = new Grid { Height = 28 };
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1117,6 +1118,7 @@ namespace GuoQianDesk.Windows.Views
                     palette,
                     previews,
                     isLastColumn: idx == 3,
+                    dragSession: dragSession,
                     onClickWithElement: el =>
                     {
                         var nextFilter = isSelected
@@ -1143,6 +1145,7 @@ namespace GuoQianDesk.Windows.Views
             OrchardPalette palette,
             List<TaskItem> previewTasks,
             bool isLastColumn,
+            StickerDragSessionWpf? dragSession,
             Action<FrameworkElement> onClickWithElement)
         {
             var pocketInner = new Grid();
@@ -1211,6 +1214,7 @@ namespace GuoQianDesk.Windows.Views
                 Margin = new Thickness(0, 0, isLastColumn ? 0 : 4, 0),
                 Child = pocketInner
             };
+            dragSession?.RegisterBasketPocket(fruit, pocketBorder, palette.FruitCat(fruit));
 
             Popup? fanPopup = null;
             if (previewTasks.Count > 0)

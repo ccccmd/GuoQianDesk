@@ -513,7 +513,8 @@ namespace GuoQianDesk.Windows.Views
             Action<TaskItem>? onSelectTask,
             Action? onTapSummaryCounter = null,
             FrameworkElement? cardRootForCoord = null,
-            Action<double, double>? onReportNextTailSlotNorm = null)
+            Action<double, double>? onReportNextTailSlotNorm = null,
+            Action<FruitKind>? onOpenFruitAtelier = null)
         {
             const int tailSlotCount = 4;
 
@@ -631,10 +632,14 @@ namespace GuoQianDesk.Windows.Views
                 {
                     var captured = item;
                     var orbVisual = CreateSkewerOrbVisual(captured, isDone: false, orbSize, palette);
+                    string tip = captured.FruitKind is FruitKind pFk
+                        ? $"待办：{captured.Title}（左键定位 · 右键进入「{pFk.Label()}」微工坊）"
+                        : $"待办：{captured.Title}（点击定位）";
                     var btn = OrchardTheme.CreateBareButton(
                         orbVisual,
-                        $"待办：{captured.Title}（点击定位）",
+                        tip,
                         onClick: () => onSelectTask?.Invoke(captured));
+                    AttachSkewerOrbContextMenu(btn, captured, onSelectTask, onOpenFruitAtelier);
                     btn.Margin = new Thickness(0, 0, 3, 0);
                     orbsRow.Children.Add(btn);
                 }
@@ -684,10 +689,14 @@ namespace GuoQianDesk.Windows.Views
                         var doneTask = doneShown[slot];
                         bool arriving = arrivingKeys.Contains($"t-{doneTask.RealTaskId}");
                         var orbVisual = CreateSkewerOrbVisual(doneTask, isDone: !arriving, orbSize, palette);
+                        string dTip = doneTask.FruitKind is FruitKind dFk
+                            ? $"已完成：{doneTask.Title}（左键定位 · 右键进入「{dFk.Label()}」微工坊）"
+                            : $"已完成：{doneTask.Title}（点击定位）";
                         var btn = OrchardTheme.CreateBareButton(
                             orbVisual,
-                            $"已完成：{doneTask.Title}（点击定位）",
+                            dTip,
                             onClick: () => onSelectTask?.Invoke(doneTask));
+                        AttachSkewerOrbContextMenu(btn, doneTask, onSelectTask, onOpenFruitAtelier);
                         btn.Margin = new Thickness(0, 0, 3, 0);
                         if (slot == targetEmptySlot || arriving)
                             targetSlotElement = btn;
@@ -823,6 +832,27 @@ namespace GuoQianDesk.Windows.Views
             }
 
             return rootGrid;
+        }
+
+        private static void AttachSkewerOrbContextMenu(
+            FrameworkElement target,
+            TaskItem task,
+            Action<TaskItem>? onSelectTask,
+            Action<FruitKind>? onOpenFruitAtelier)
+        {
+            if (onOpenFruitAtelier == null || task.FruitKind is not FruitKind orbFruit)
+                return;
+
+            var ctx = new ContextMenu();
+            var locateItem = new MenuItem { Header = $"定位「{task.Title}」" };
+            locateItem.Click += (_, _) => onSelectTask?.Invoke(task);
+            ctx.Items.Add(locateItem);
+
+            var atelierItem = new MenuItem { Header = $"展卷进入「{orbFruit.Label()}」专属微工坊" };
+            atelierItem.Click += (_, _) => onOpenFruitAtelier(orbFruit);
+            ctx.Items.Add(atelierItem);
+
+            target.ContextMenu = ctx;
         }
 
         private static FrameworkElement CreateSkewerOrbVisual(TaskItem task, bool isDone, double orbSize, OrchardPalette palette)

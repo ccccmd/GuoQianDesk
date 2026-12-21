@@ -434,6 +434,7 @@ public struct TaskDraft: Codable, Equatable, Sendable {
     public var notes: String?
     public var list_id: Int?
     public var parent_id: Int?
+    public var prev_id: Int?
     public var due_at: String?
     public var plan_at: String?
     public var reminder_at: String?
@@ -450,6 +451,7 @@ public struct TaskDraft: Codable, Equatable, Sendable {
         notes: String? = nil,
         list_id: Int? = nil,
         parent_id: Int? = nil,
+        prev_id: Int? = nil,
         due_at: String? = nil,
         plan_at: String? = nil,
         reminder_at: String? = nil,
@@ -465,6 +467,7 @@ public struct TaskDraft: Codable, Equatable, Sendable {
         self.notes = notes
         self.list_id = list_id
         self.parent_id = parent_id
+        self.prev_id = prev_id
         self.due_at = due_at
         self.plan_at = plan_at
         self.reminder_at = reminder_at
@@ -1211,5 +1214,220 @@ public struct DailyPlanSlot: Codable, Equatable, Identifiable, Sendable {
         self.startHM = startHM
         self.endHM = endHM
         self.reason = reason
+    }
+}
+
+// MARK: - v2.3.0 「四果百戏 · 专属微工坊」跨端领域模型
+
+/// 糖葫芦「收签陈列架」已完结项目签/延续链签记录
+public struct SealedSkewerRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: Int
+    public var title: String
+    public var sealedYMD: String
+    public var berryCount: Int
+    public var isChain: Bool
+
+    public init(id: Int, title: String, sealedYMD: String, berryCount: Int, isChain: Bool = false) {
+        self.id = id
+        self.title = title
+        self.sealedYMD = sealedYMD
+        self.berryCount = max(1, berryCount)
+        self.isChain = isChain
+    }
+}
+
+/// 网球 14 日对打轨迹单格状态
+public enum VolleyCellState: String, Codable, Equatable, Sendable {
+    case returned     // 当日已挥拍回球（实色小网球）
+    case pendingToday // 今日待接发球（线稿网球）
+    case missed       // 过往排期漏球（淡墨虚环）
+    case rest         // 非发球休息日（球场细点）
+}
+
+/// 网球「一键发球定拍器」四档预设
+public enum TennisServePreset: String, Codable, CaseIterable, Identifiable, Sendable {
+    case daily
+    case weekdayMonFri
+    case cnWorkday
+    case weeklySameDay
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .daily: return "每天"
+        case .weekdayMonFri: return "工作日"
+        case .cnWorkday: return "法定工作日"
+        case .weeklySameDay: return "每周"
+        }
+    }
+
+    public func makeRule(referenceYMD: String) -> RecurRule {
+        switch self {
+        case .daily:
+            return RecurRule(freq: .daily, interval: 1)
+        case .weekdayMonFri:
+            return RecurRule(freq: .weekly, interval: 1, byWeekday: [1, 2, 3, 4, 5])
+        case .cnWorkday:
+            return RecurRule(freq: .daily, interval: 1, calendarPolicy: .cn_workday)
+        case .weeklySameDay:
+            let dow = TimeZoneHelper.daysFromYMD(referenceYMD).map(TimeZoneHelper.weekday0Sun(forDays:)) ?? 1
+            return RecurRule(freq: .weekly, interval: 1, byWeekday: [dow])
+        }
+    }
+}
+
+/// 网球对打球场单条循环任务 14 日轨迹与下次发球快照
+public struct TennisCourtItemSnapshot: Equatable, Identifiable, Sendable {
+    public var id: Int { task.realTaskID }
+    public var task: TaskItem
+    public var cells14Days: [VolleyCellState]
+    public var dayYMDs14: [String]
+    public var nextServeLabel: String
+    public var currentRally: Int
+    public var isReturnedToday: Bool
+
+    public init(
+        task: TaskItem,
+        cells14Days: [VolleyCellState],
+        dayYMDs14: [String],
+        nextServeLabel: String,
+        currentRally: Int,
+        isReturnedToday: Bool
+    ) {
+        self.task = task
+        self.cells14Days = cells14Days
+        self.dayYMDs14 = dayYMDs14
+        self.nextServeLabel = nextServeLabel
+        self.currentRally = currentRally
+        self.isReturnedToday = isReturnedToday
+    }
+}
+
+/// 面包三炉烘焙托盘时段分炉
+public enum BreadOvenBatch: String, Codable, CaseIterable, Identifiable, Sendable {
+    case morningOven // 早炉 05:00–11:59
+    case noonOven    // 午炉 12:00–17:59
+    case eveningOven // 晚炉 18:00–23:59 及全天口粮
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .morningOven: return "早炉 · 朝"
+        case .noonOven: return "午炉 · 昼"
+        case .eveningOven: return "晚炉 · 夕"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .morningOven: return "05:00–11:59 晨间口粮"
+        case .noonOven: return "12:00–17:59 午间续航"
+        case .eveningOven: return "18:00–23:59 及全天日常"
+        }
+    }
+
+    public static func classify(task: TaskItem, in tz: TimeZone) -> BreadOvenBatch {
+        guard let iso = task.effectiveISO,
+              let dt = TimeZoneHelper.parseISO(iso, defaultTimeZone: tz) else {
+            return .eveningOven
+        }
+        let wp = TimeZoneHelper.wallParts(of: dt, in: tz)
+        if wp.hour == 0 && wp.minute == 0 {
+            return .eveningOven
+        }
+        if wp.hour >= 5 && wp.hour < 12 {
+            return .morningOven
+        }
+        if wp.hour >= 12 && wp.hour < 18 {
+            return .noonOven
+        }
+        return .eveningOven
+    }
+}
+
+/// 面包烘焙坊三款「日常口粮配方」预设
+public enum BreadStaplePreset: String, Codable, CaseIterable, Identifiable, Sendable {
+    case morningWater
+    case noonEyeRest
+    case eveningDeskZero
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .morningWater: return "晨间温水与理签"
+        case .noonEyeRest: return "午后护眼远眺 5m"
+        case .eveningDeskZero: return "晚间桌面归零"
+        }
+    }
+
+    public var defaultClock: (hour: Int, minute: Int) {
+        switch self {
+        case .morningWater: return (8, 30)
+        case .noonEyeRest: return (14, 30)
+        case .eveningDeskZero: return (21, 30)
+        }
+    }
+
+    public var batchLabel: String {
+        switch self {
+        case .morningWater: return "早炉 08:30"
+        case .noonEyeRest: return "午炉 14:30"
+        case .eveningDeskZero: return "晚炉 21:30"
+        }
+    }
+}
+
+/// 面包三炉烘焙坊整页派生快照
+public struct BreadBakerySnapshot: Equatable, Sendable {
+    public var maxDailyStreak: Int
+    public var sliceLitCount: Int
+    public var totalBakedLoaves: Int
+    public var morningTasks: [TaskItem]
+    public var noonTasks: [TaskItem]
+    public var eveningTasks: [TaskItem]
+
+    public init(
+        maxDailyStreak: Int = 0,
+        sliceLitCount: Int = 0,
+        totalBakedLoaves: Int = 0,
+        morningTasks: [TaskItem] = [],
+        noonTasks: [TaskItem] = [],
+        eveningTasks: [TaskItem] = []
+    ) {
+        self.maxDailyStreak = maxDailyStreak
+        self.sliceLitCount = min(7, max(0, sliceLitCount))
+        self.totalBakedLoaves = max(0, totalBakedLoaves)
+        self.morningTasks = morningTasks
+        self.noonTasks = noonTasks
+        self.eveningTasks = eveningTasks
+    }
+}
+
+/// 柠檬鲜榨破冰台全局酸度计快照
+public struct LemonAciditySnapshot: Equatable, Sendable {
+    public var totalAcidDegrees: Int
+    public var sourTaskCount: Int
+    public var oldestSourTaskTitle: String?
+    public var oldestOverdueDays: Int
+    public var levelLabel: String
+    public var sortedSourTasks: [TaskItem]
+
+    public init(
+        totalAcidDegrees: Int = 0,
+        sourTaskCount: Int = 0,
+        oldestSourTaskTitle: String? = nil,
+        oldestOverdueDays: Int = 0,
+        levelLabel: String = "0° 清甜回甘",
+        sortedSourTasks: [TaskItem] = []
+    ) {
+        self.totalAcidDegrees = max(0, totalAcidDegrees)
+        self.sourTaskCount = max(0, sourTaskCount)
+        self.oldestSourTaskTitle = oldestSourTaskTitle
+        self.oldestOverdueDays = max(0, oldestOverdueDays)
+        self.levelLabel = levelLabel
+        self.sortedSourTasks = sortedSourTasks
     }
 }

@@ -32,7 +32,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
         // 挂载标准隐藏式主菜单，确保 `.accessory` 模式下全局输入框 `⌘C / ⌘V / ⌘X / ⌘A / ⌘Z` 沿 Responder Chain 正常派发
         installStandardMainMenu()
 
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.2.2"
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.3.0"
         let args = CommandLine.arguments
 
         // 支持构建验收自动化快照模式：`--render-preview <compact.png> <expanded.png> [dark.png]`
@@ -477,8 +477,120 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
             )
         }
 
+        // 8. v2.3.0 「四果百戏 · 专属微工坊」2×2 全景展示拼图（串签坊 + 对打球场 + 三炉烘焙坊 + 鲜榨破冰台，如传入第 8 个输出路径）
+        if let idx = args.firstIndex(of: "--render-preview"), idx + 8 < args.count {
+            let atelierDir = FileManager.default.temporaryDirectory.appendingPathComponent("gq-atelier-preview-\(UUID().uuidString)")
+            let atelierDefaults = UserDefaults(suiteName: "com.ccccmd.guoqiandesk.atelier.\(UUID().uuidString)") ?? .standard
+            let atelierStore = WorkspaceCoordinator(
+                appSupportRoot: atelierDir,
+                defaults: atelierDefaults,
+                appVersion: version
+            )
+            atelierStore.themeStyle = .solarPaper
+            atelierStore.desktopStage = .expanded
+            atelierStore.isExpandedCalendarCollapsed = true
+            let tz = atelierStore.activeTimeZone
+            let today = atelierStore.todayYMD
+            let hawID = atelierStore.lists.first(where: { $0.kind == .tanghulu })?.id
+            let tennisID = atelierStore.lists.first(where: { $0.kind == .tennis })?.id
+            let breadID = atelierStore.lists.first(where: { $0.kind == .bread })?.id
+            let lemonID = atelierStore.lists.first(where: { $0.kind == .lemon })?.id
+
+            // (a) 造一根已收签陈列项 + 一条延续链
+            if let sealedProj = atelierStore.createTask(draft: TaskDraft(title: "果签桌面 v2.2 双端交付", list_id: hawID)) {
+                _ = atelierStore.createTask(draft: TaskDraft(title: "三时区单元测试全绿", list_id: hawID, parent_id: sealedProj.id))
+                _ = atelierStore.createTask(draft: TaskDraft(title: "发布双平台签名安装包", list_id: hawID, parent_id: sealedProj.id))
+                atelierStore.toggleComplete(sealedProj)
+            }
+            if let c1 = atelierStore.createTask(draft: TaskDraft(title: "整理第三章消融实验数据", list_id: hawID)) {
+                atelierStore.toggleComplete(c1)
+                _ = atelierStore.appendContinuationTask(after: c1, title: "绘制主表与显著性误差线")
+            }
+
+            // (b) 网球待定拍任务 + 已回球循环任务
+            _ = atelierStore.createTask(draft: TaskDraft(title: "傍晚核心拉伸 15m", list_id: tennisID))
+            if let (y, m, d) = TimeZoneHelper.parseYMD(today) {
+                if let rallyTask = atelierStore.createTask(draft: TaskDraft(
+                    title: "晨间英语听力精听",
+                    list_id: tennisID,
+                    due_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: 8, minute: 0, in: tz)),
+                    recur: RecurRule(freq: .daily, interval: 1)
+                )) {
+                    atelierStore.toggleComplete(rallyTask)
+                }
+
+                // (c) 面包早/午/晚三炉口粮
+                _ = atelierStore.seedBreadStaplePreset(.morningWater)
+                if let noonBread = atelierStore.seedBreadStaplePreset(.noonEyeRest) {
+                    atelierStore.toggleComplete(noonBread)
+                }
+                _ = atelierStore.createTask(draft: TaskDraft(
+                    title: "睡前翻阅闲书十页",
+                    list_id: breadID,
+                    plan_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: 22, minute: 0, in: tz))
+                ))
+            }
+
+            // (d) 柠檬积酸待办 + 5m 破冰切片
+            let threeDaysAgo = TimeZoneHelper.shiftYMD(today, days: -4)
+            if let (oy, om, od) = TimeZoneHelper.parseYMD(threeDaysAgo),
+               let sour1 = atelierStore.createTask(draft: TaskDraft(
+                   title: "整理季度财务报销票据与水单",
+                   list_id: lemonID,
+                   due_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: oy, month: om, day: od, hour: 10, minute: 0, in: tz)),
+                   priority: 1
+               )) {
+                _ = atelierStore.sliceLemonIcebreaker(sour1, startFiveMinFocus: false)
+            }
+            for t in atelierStore.undoStack { atelierStore.dismissUndo(t.id) }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+
+            let palette = OrchardPalette.resolve(.solarPaper)
+            let quadGridSize = NSSize(width: 824, height: 916)
+            let showcaseGrid = VStack(spacing: 12) {
+                HStack(spacing: 12) {
+                    atelierPreviewTile(fruit: .tanghulu, store: atelierStore, palette: palette)
+                    atelierPreviewTile(fruit: .tennis, store: atelierStore, palette: palette)
+                }
+                HStack(spacing: 12) {
+                    atelierPreviewTile(fruit: .bread, store: atelierStore, palette: palette)
+                    atelierPreviewTile(fruit: .lemon, store: atelierStore, palette: palette)
+                }
+            }
+            .padding(12)
+            .frame(width: quadGridSize.width, height: quadGridSize.height)
+            .background(palette.bg)
+
+            saveViewPNG(showcaseGrid, size: quadGridSize, isDark: false, to: args[idx + 8])
+            try? FileManager.default.removeItem(at: atelierDir)
+        }
+
         try? FileManager.default.removeItem(at: tempDir)
         NSApp.terminate(nil)
+    }
+
+    private func atelierPreviewTile(fruit: FruitKind, store: WorkspaceCoordinator, palette: OrchardPalette) -> some View {
+        let tileSize = CGSize(width: 394, height: 412)
+        return ZStack {
+            XuanGlassCardSurface(
+                palette: palette,
+                themeStyle: .solarPaper,
+                paperOpacity: 0.96,
+                cornerRadius: OrchardRadius.l,
+                trackHoverRim: false
+            )
+            FourFruitAtelierContainerView(
+                fruit: fruit,
+                store: store,
+                palette: palette,
+                cardSize: tileSize,
+                dragSession: StickerDragSession(),
+                onSelectTask: { _ in }
+            )
+            .padding(11)
+        }
+        .frame(width: tileSize.width, height: tileSize.height)
+        .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous))
     }
 
     private func saveViewPNG<V: View>(_ view: V, size: NSSize, isDark: Bool, to path: String) {

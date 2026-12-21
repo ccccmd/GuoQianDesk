@@ -225,15 +225,49 @@ namespace GuoQianDesk.Windows.Views
             Action? onExpandFocusZipper = null,
             WorkspaceCoordinator.ThemeStyle currentTheme = WorkspaceCoordinator.ThemeStyle.SolarPaper,
             Action? onCycleTheme = null,
-            StickerDragSessionWpf? dragSession = null)
+            StickerDragSessionWpf? dragSession = null,
+            FruitKind? activeBasketFruit = null,
+            bool isFruitAtelierActive = false,
+            Action? onSelectFruitAtelier = null)
         {
             var bar = new Grid();
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            // 左侧：[列表 | 四象限] 胶囊切换器（支持拖拽悬停 380ms 自动切换视图）
+            // 左侧：[✦ 专属微工坊 | 列表 | 四象限] 胶囊切换器（选中四果袋时动态浮现对应果子的微工坊页签）
             var segRow = new StackPanel { Orientation = Orientation.Horizontal };
+            if (activeBasketFruit is FruitKind fk && onSelectFruitAtelier != null)
+            {
+                bool atelierOn = activeMode == WorkspaceCoordinator.TaskListDisplayMode.Stream && isFruitAtelierActive;
+                var aInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var aIcon = OrchardTheme.CreateVectorIcon(
+                    VectorIconKind.SparkleGlass,
+                    9.0,
+                    atelierOn ? palette.OnBrand : palette.FruitCat(fk));
+                aIcon.Margin = new Thickness(0, 0, 3.0, 0);
+                aInner.Children.Add(aIcon);
+                aInner.Children.Add(new TextBlock
+                {
+                    Text = FourFruitAteliersBuilder.AtelierBadgeTitle(fk),
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 9.5,
+                    FontWeight = atelierOn ? FontWeights.Bold : FontWeights.Medium,
+                    Foreground = OrchardTheme.Brush(atelierOn ? palette.OnBrand : palette.FruitCat(fk))
+                });
+                var aPill = new Border
+                {
+                    CornerRadius = new CornerRadius(9),
+                    Background = atelierOn ? OrchardTheme.Brush(palette.Brand) : Brushes.Transparent,
+                    Padding = new Thickness(6.5, 2.5, 6.5, 2.5),
+                    Child = aInner
+                };
+                segRow.Children.Add(OrchardTheme.CreateBareButton(
+                    aPill,
+                    $"切换至{fk.Label()}专属微工坊",
+                    onClick: onSelectFruitAtelier));
+            }
+
             (WorkspaceCoordinator.TaskListDisplayMode Mode, string Label, VectorIconKind Icon)[] modes =
             {
                 (WorkspaceCoordinator.TaskListDisplayMode.Stream, "列表", VectorIconKind.ListBullet),
@@ -243,7 +277,10 @@ namespace GuoQianDesk.Windows.Views
             foreach (var (m, label, icon) in modes)
             {
                 var captured = m;
-                bool active = activeMode == captured;
+                bool active = activeMode == captured &&
+                              !(captured == WorkspaceCoordinator.TaskListDisplayMode.Stream &&
+                                activeBasketFruit.HasValue &&
+                                isFruitAtelierActive);
                 var inner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 var ic = OrchardTheme.CreateVectorIcon(icon, 9.5, active ? palette.OnBrand : palette.InkSoft);
                 ic.Margin = new Thickness(0, 0, 3.5, 0);

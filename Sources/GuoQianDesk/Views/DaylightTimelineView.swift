@@ -23,9 +23,11 @@ public final class StickerDragSession: ObservableObject {
     @Published public var hoveredDayYMD: String?
     @Published public var hoveredClockSlot: TimelineClockSlot?
     @Published public var hoveredQuadrant: EisenhowerQuadrant?
+    @Published public var hoveredBasketFruit: FruitKind?
 
     private var dayCellFrames: [String: CGRect] = [:]
     private var quadrantFrames: [EisenhowerQuadrant: CGRect] = [:]
+    private var basketPocketFrames: [FruitKind: CGRect] = [:]
     private var springTriggers: [String: (frame: CGRect, action: () -> Void)] = [:]
     private var activeSpringTriggerID: String?
     private var activeSpringEnteredAt: TimeInterval = 0
@@ -59,6 +61,15 @@ public final class StickerDragSession: ObservableObject {
 
     public func unregisterQuadrant(_ quadrant: EisenhowerQuadrant) {
         quadrantFrames.removeValue(forKey: quadrant)
+    }
+
+    public func registerBasketPocket(_ fruit: FruitKind, frame: CGRect) {
+        guard frame.width > 16 && frame.height > 12 else { return }
+        basketPocketFrames[fruit] = frame
+    }
+
+    public func unregisterBasketPocket(_ fruit: FruitKind) {
+        basketPocketFrames.removeValue(forKey: fruit)
     }
 
     public func registerSpringTrigger(id: String, frame: CGRect, action: @escaping () -> Void) {
@@ -129,6 +140,31 @@ public final class StickerDragSession: ObservableObject {
         } else {
             activeSpringTriggerID = nil
             firedSpringTriggerID = nil
+        }
+
+        // 0b. 优先命中四大磨砂果袋（「拖入果袋即赋性」：转串拆果 / 一键定循环发球 / 入早午晚炉 / 切 5m 破冰）
+        if task.recur == nil && task.status == .pending {
+            var matchedFruit: FruitKind?
+            for (fk, rect) in basketPocketFrames {
+                if rect.insetBy(dx: -2, dy: -3).contains(locationInCard) {
+                    matchedFruit = fk
+                    break
+                }
+            }
+            if let fk = matchedFruit {
+                if hoveredBasketFruit != fk {
+                    hoveredBasketFruit = fk
+                    HapticsEngine.tick()
+                }
+                hoveredClockSlot = nil
+                hoveredDayYMD = nil
+                hoveredQuadrant = nil
+                return
+            } else if hoveredBasketFruit != nil {
+                hoveredBasketFruit = nil
+            }
+        } else if hoveredBasketFruit != nil {
+            hoveredBasketFruit = nil
         }
 
         // 1. 优先命中十二时辰刻度光轴（08:00–22:00，15m 磁吸）
@@ -238,6 +274,7 @@ public final class StickerDragSession: ObservableObject {
                 hoveredDayYMD = nil
                 hoveredClockSlot = nil
                 hoveredQuadrant = nil
+                hoveredBasketFruit = nil
             }
             activeSpringTriggerID = nil
             firedSpringTriggerID = nil
@@ -249,7 +286,12 @@ public final class StickerDragSession: ObservableObject {
         let normY = Double(pointerInCard.y / max(1, cardSize.height))
         let colorHex = task.fruitKind?.defaultColorHex ?? task.list?.color ?? "#C23A2E"
 
-        if let slot = hoveredClockSlot {
+        if let targetFruit = hoveredBasketFruit {
+            if coordinator.endowTaskIntoFruitPocket(task, targetFruit: targetFruit) {
+                HapticsEngine.stamp()
+                coordinator.triggerInkBloom(normX: normX, normY: normY, colorHex: targetFruit.defaultColorHex)
+            }
+        } else if let slot = hoveredClockSlot {
             if coordinator.scheduleTaskAtClock(task, dayYMD: slot.dayYMD, hour: slot.hour, quarterMinute: slot.quarterMinute) {
                 HapticsEngine.stamp()
                 coordinator.triggerInkBloom(normX: normX, normY: normY, colorHex: colorHex)
@@ -294,7 +336,19 @@ public struct PendulumDraggingTaskOverlay: View {
                         .lineLimit(1)
                 }
 
-                if let slot = dragSession.hoveredClockSlot {
+                if let fk = dragSession.hoveredBasketFruit {
+                    let hint: String = {
+                        switch fk {
+                        case .tanghulu: return "入糖葫芦篮 · 展开竹签串入子果"
+                        case .tennis: return "入网球场 · 一键设定循环发球节奏"
+                        case .bread: return "入面包炉 · 归为早/午/晚日常口粮"
+                        case .lemon: return "入鲜榨台 · 切一刀拆出 5m 破冰首步"
+                        }
+                    }()
+                    Text(hint)
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(palette.fruitCat(fk))
+                } else if let slot = dragSession.hoveredClockSlot {
                     Text("落入辰光 \(slot.formattedClock)（15m 磁吸）")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(palette.brand)
@@ -307,7 +361,7 @@ public struct PendulumDraggingTaskOverlay: View {
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(palette.brand)
                 } else {
-                    Text("拖入日历格、时辰轴或四象限即可调排")
+                    Text("拖入果袋赋性，或拖至日历/时辰/四象限调排")
                         .font(.system(size: 9, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                 }

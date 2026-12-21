@@ -299,6 +299,12 @@ public struct StickerRootView: View {
                         onSelectTask: { tapped in
                             focusAndHighlightTask(tapped, scrollProxy: scrollProxy)
                         },
+                        onOpenFruitAtelier: { fk in
+                            store.enterFruitAtelier(fk, expandStage: false)
+                            if !isExpanded {
+                                switchStage(to: .expanded)
+                            }
+                        },
                         onTapSummaryCounter: {
                             showDayPoster = true
                         },
@@ -490,6 +496,7 @@ public struct StickerRootView: View {
                             activeFilter: store.basketFilter,
                             palette: palette,
                             cardSize: cardSize,
+                            dragSession: dragSession,
                             previewProvider: { store.previewTasks(for: $0, limit: 3) },
                             onSelectFilter: { nextFilter, nx, ny in
                                 store.basketFilter = nextFilter
@@ -505,7 +512,7 @@ public struct StickerRootView: View {
                         expandedSmartToolbarRow
                     }
 
-                    // 6. 四果待办任务串列表 ↔ 科学四象限（重要 × 紧急）2×2 宣纸宫格
+                    // 6. 四果专属微工坊 ↔ 四果待办任务串列表 ↔ 科学四象限（重要 × 紧急）2×2 宣纸宫格
                     if isExpanded && store.taskListDisplayMode == .quadrantMatrix {
                         EisenhowerMatrixView(
                             tasks: displayedItems,
@@ -549,6 +556,17 @@ public struct StickerRootView: View {
                             },
                             onEraseDeleteTask: { item in
                                 store.deleteTaskWithEraser(item)
+                            }
+                        )
+                    } else if isExpanded, case .fruit(let activeFruit) = store.basketFilter, store.isFruitAtelierActive {
+                        FourFruitAtelierContainerView(
+                            fruit: activeFruit,
+                            store: store,
+                            palette: palette,
+                            cardSize: cardSize,
+                            dragSession: dragSession,
+                            onSelectTask: { tapped in
+                                focusAndHighlightTask(tapped, scrollProxy: scrollProxy)
                             }
                         )
                     } else {
@@ -601,6 +619,14 @@ public struct StickerRootView: View {
                 if store.celebrationSealVisible {
                     TodayClearedSealOverlay(palette: palette)
                         .allowsHitTesting(false)
+                }
+
+                if let ceremonyTitle = store.activeSealCeremonyTitle {
+                    TanghuluSealCeremonyOverlay(projectTitle: ceremonyTitle, palette: palette) {
+                        store.dismissSealCeremony()
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    .zIndex(58)
                 }
 
                 PendulumDraggingTaskOverlay(dragSession: dragSession, palette: palette)
@@ -807,14 +833,44 @@ public struct StickerRootView: View {
 
     private var expandedSmartToolbarRow: some View {
         HStack(spacing: 4.5) {
-            // 列表 ↔ 四象限切换胶囊（支持拖拽悬停 380ms 自动翻开目标视图）
+            // 工坊 ↔ 列表 ↔ 四象限切换胶囊（选中四果袋时动态浮现对应果子的专属微工坊页签，支持拖拽悬停 380ms 自动翻开）
             HStack(spacing: 2) {
+                if case .fruit(let activeFruit) = store.basketFilter {
+                    let atelierOn = (store.taskListDisplayMode == .stream && store.isFruitAtelierActive)
+                    Button {
+                        HapticsEngine.tick()
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
+                            store.taskListDisplayMode = .stream
+                            store.isFruitAtelierActive = true
+                        }
+                    } label: {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 8.5, weight: .bold))
+                            Text(FourFruitAtelierContainerView.atelierBadgeTitle(for: activeFruit))
+                                .font(.system(size: 9.5, weight: atelierOn ? .bold : .medium))
+                        }
+                        .foregroundStyle(atelierOn ? palette.onBrand : palette.fruitCat(activeFruit))
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2.5)
+                        .background(atelierOn ? palette.brand : Color.clear, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 ForEach(WorkspaceCoordinator.TaskListDisplayMode.allCases, id: \.rawValue) { mode in
-                    let active = (store.taskListDisplayMode == mode)
+                    let isFruitSelected: Bool = {
+                        if case .fruit = store.basketFilter { return true }
+                        return false
+                    }()
+                    let active = (store.taskListDisplayMode == mode) && !(mode == .stream && isFruitSelected && store.isFruitAtelierActive)
                     Button {
                         HapticsEngine.tick()
                         withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
                             store.taskListDisplayMode = mode
+                            if mode == .stream && isFruitSelected {
+                                store.isFruitAtelierActive = false
+                            }
                         }
                     } label: {
                         HStack(spacing: 3) {
@@ -840,6 +896,9 @@ public struct StickerRootView: View {
                                         if store.taskListDisplayMode != mode {
                                             withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
                                                 store.taskListDisplayMode = mode
+                                                if mode == .stream && isFruitSelected {
+                                                    store.isFruitAtelierActive = false
+                                                }
                                             }
                                         }
                                     }
@@ -852,6 +911,9 @@ public struct StickerRootView: View {
                                         if store.taskListDisplayMode != mode {
                                             withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
                                                 store.taskListDisplayMode = mode
+                                                if mode == .stream && isFruitSelected {
+                                                    store.isFruitAtelierActive = false
+                                                }
                                             }
                                         }
                                     }
@@ -1234,6 +1296,8 @@ public struct StickerRootView: View {
             isSubtasksExpanded: store.expandedSubtaskParentIDs.contains(item.id),
             isSubtasksRecentlyCleared: store.recentlyClearedSubtaskParentID == item.id,
             isHighlighted: highlightedTaskID == item.id || store.highlightedTaskID == item.realTaskID,
+            isPendingSealPrompt: store.pendingSealPromptTaskID == item.realTaskID,
+            isPendingServeSetup: store.pendingServeRuleTaskID == item.realTaskID,
             todayYMD: store.todayYMD,
             timeZone: store.activeTimeZone,
             lists: store.lists,
@@ -1270,6 +1334,30 @@ public struct StickerRootView: View {
                     isPinned: true,
                     notes: nextNotes
                 )
+            },
+            chainMembersProvider: {
+                store.chainMembers(for: item)
+            },
+            onSelectChainMember: { targetMember in
+                store.focusAndHighlightTask(targetMember)
+            },
+            onAppendChainContinuation: { contTitle in
+                _ = store.appendContinuationTask(after: item, title: contTitle)
+            },
+            onUnlinkChain: {
+                store.unlinkTaskFromChain(item)
+            },
+            onReorderSubtasks: { orderedIDs in
+                store.reorderSubtasks(parentID: item.realTaskID, orderedSubtaskIDs: orderedIDs)
+            },
+            onSealProject: {
+                store.sealTanghuluProject(item)
+            },
+            onApplyServePreset: { preset in
+                store.applyTennisServePreset(item, preset: preset)
+            },
+            onSliceLemonIcebreaker: { startFiveMin in
+                _ = store.sliceLemonIcebreaker(item, startFiveMinFocus: startFiveMin)
             },
             onToggleComplete: { t, sx, sy in
                 store.toggleComplete(t, sourceNormX: sx, sourceNormY: sy)

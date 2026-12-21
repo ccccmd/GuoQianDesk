@@ -852,7 +852,11 @@ namespace GuoQianDesk.Windows
                         ?? FruitKind.Tanghulu;
                     string targetYmd = TimeZoneHelper.Ymd(task.EffectiveIso, _store.ActiveTimeZone) ?? _store.SelectedDayYmd;
                     _store.SaveCountdown(null, editedTitle, targetYmd, CountdownRecurrence.None, fk, isPinned: true, notes: editedNotes);
-                });
+                },
+                chainMembers: _store.GetChainMembers(task),
+                onAppendChainContinuation: nextTitle => _store.AppendContinuationTask(task, nextTitle),
+                onUnlinkChain: () => _store.UnlinkTaskFromChain(task),
+                onApplyServePreset: preset => _store.ApplyTennisServePreset(task, preset));
             editor.Closed += (_, _) =>
             {
                 if (_store.PinMode == WorkspaceCoordinator.WindowPinMode.DesktopWallpaper)
@@ -890,11 +894,12 @@ namespace GuoQianDesk.Windows
                 else if (e.Key == Key.W)
                 {
                     e.Handled = true;
-                    if (_isCommandPaletteOpen || _store.IsOverdueTriageOpen || _store.IsIncenseCurtainOpen)
+                    if (_isCommandPaletteOpen || _store.IsOverdueTriageOpen || _store.IsIncenseCurtainOpen || !string.IsNullOrEmpty(_store.ActiveSealCeremonyTitle))
                     {
                         _isCommandPaletteOpen = false;
                         _store.SetOverdueTriageOpen(false);
                         _store.SetIncenseCurtainOpen(false);
+                        _store.DismissSealCeremony();
                         RebuildCardSurface(includeDropShadow: !_headlessMode);
                     }
                     else
@@ -903,10 +908,12 @@ namespace GuoQianDesk.Windows
                     }
                 }
             }
-            else if (e.Key == Key.Escape && (_isCommandPaletteOpen || _store.IsOverdueTriageOpen || _store.IsIncenseCurtainOpen))
+            else if (e.Key == Key.Escape && (_isCommandPaletteOpen || _store.IsOverdueTriageOpen || _store.IsIncenseCurtainOpen || !string.IsNullOrEmpty(_store.ActiveSealCeremonyTitle)))
             {
                 e.Handled = true;
-                if (_isCommandPaletteOpen)
+                if (!string.IsNullOrEmpty(_store.ActiveSealCeremonyTitle))
+                    _store.DismissSealCeremony();
+                else if (_isCommandPaletteOpen)
                     _isCommandPaletteOpen = false;
                 else if (_store.IsOverdueTriageOpen)
                     _store.SetOverdueTriageOpen(false);
@@ -935,7 +942,7 @@ namespace GuoQianDesk.Windows
             {
                 allowDragZone = true;
             }
-            else if (_isCommandPaletteOpen || _store.IsOverdueTriageOpen || _store.IsIncenseCurtainOpen)
+            else if (_isCommandPaletteOpen || _store.IsOverdueTriageOpen || _store.IsIncenseCurtainOpen || !string.IsNullOrEmpty(_store.ActiveSealCeremonyTitle))
             {
                 // 浮层开启时仅允许外沿 12px 留白拖拽，避免拦截浮层内部手势
                 allowDragZone = ptInCard.X <= 12 || ptInCard.X >= cardW - 12 || ptInCard.Y <= 10 || ptInCard.Y >= cardH - 10;
@@ -1086,10 +1093,10 @@ namespace GuoQianDesk.Windows
                         Background = Brushes.Transparent,
                         Child = em
                     },
-                    $"直达「{fk.Label()}」果篮",
+                    $"直达「{fk.Label()}」专属微工坊",
                     onClick: () =>
                     {
-                        _store.SetBasketFilter(WorkspaceCoordinator.BasketFilter.FromFruit(fk));
+                        _store.EnterFruitAtelier(fk, expandStage: false);
                         SwitchStage(WorkspaceCoordinator.CardStage.Expanded);
                     });
                 slotButtons.Add(slotBtn);
@@ -1215,7 +1222,13 @@ namespace GuoQianDesk.Windows
                 onSelectTask: FocusAndHighlightTask,
                 onTapSummaryCounter: OpenDaySummaryPosterDialog,
                 cardRootForCoord: overlayRoot,
-                onReportNextTailSlotNorm: (nx, ny) => _store.UpdateNextSkewerTailSlotNorm(nx, ny));
+                onReportNextTailSlotNorm: (nx, ny) => _store.UpdateNextSkewerTailSlotNorm(nx, ny),
+                onOpenFruitAtelier: fk =>
+                {
+                    _store.EnterFruitAtelier(fk, expandStage: false);
+                    if (!isExpanded)
+                        SwitchStage(WorkspaceCoordinator.CardStage.Expanded);
+                });
             topStatusCol.Children.Add(skewer);
 
             if (_store.ActiveReminderAlerts.Count > 0)
@@ -1351,14 +1364,20 @@ namespace GuoQianDesk.Windows
                         _store.SetBasketFilter(filter);
                         string hex = filter.Fruit?.DefaultColorHex() ?? "#C23A2E";
                         _store.TriggerInkBloom(nx, ny, hex);
-                    });
+                    },
+                    dragSession: _dragSession);
                 filterStack.Children.Add(pockets);
 
                 var smartToolbar = SmartFolioModulesBuilder.CreateExpandedSmartToolbarRow(
                     _store.ActiveTaskListMode,
                     _store.Countdowns.Count,
                     palette,
-                    nextMode => _store.SetTaskListDisplayMode(nextMode),
+                    nextMode =>
+                    {
+                        _store.SetTaskListDisplayMode(nextMode);
+                        if (nextMode == WorkspaceCoordinator.TaskListDisplayMode.Stream && _store.ActiveFilter.Fruit.HasValue)
+                            _store.SetFruitAtelierActive(false);
+                    },
                     onOpenCountdowns: OpenCountdownCabinetDialog,
                     onOpenDailyPlan: OpenDailySmartPlanDialog,
                     onOpenEveningReview: OpenEveningReviewDialog,
@@ -1367,7 +1386,10 @@ namespace GuoQianDesk.Windows
                     onExpandFocusZipper: () => _store.SetFocusZipperExpanded(true),
                     currentTheme: _store.CurrentTheme,
                     onCycleTheme: () => _store.CycleThemeWithCurtain(0.93, 0.44),
-                    dragSession: _dragSession);
+                    dragSession: _dragSession,
+                    activeBasketFruit: _store.ActiveFilter.Fruit,
+                    isFruitAtelierActive: _store.IsFruitAtelierActive,
+                    onSelectFruitAtelier: () => _store.SetFruitAtelierActive(true));
                 smartToolbar.Margin = new Thickness(0, 5.5, 0, 0);
                 filterStack.Children.Add(smartToolbar);
 
@@ -1376,7 +1398,7 @@ namespace GuoQianDesk.Windows
                 bodyGrid.Children.Add(filterStack);
             }
 
-            // Row 5 (*): 四果待办任务串滚动区 ↔ 科学四象限（重要 × 紧急）2×2 宣纸宫格
+            // Row 5 (*): 四果待办任务串滚动区 ↔ 四果专属微工坊舞台 ↔ 科学四象限（重要 × 紧急）2×2 宣纸宫格
             FrameworkElement taskArea;
             if (isExpanded && _store.ActiveTaskListMode == WorkspaceCoordinator.TaskListDisplayMode.QuadrantMatrix)
             {
@@ -1400,6 +1422,17 @@ namespace GuoQianDesk.Windows
                     onOpenEditor: t => OpenTaskEditorDialog(t),
                     onReschedule: (t, offset) => _store.RescheduleTask(t, offset),
                     onEraseDelete: t => _store.DeleteTaskWithEraser(t));
+            }
+            else if (isExpanded &&
+                     _store.ActiveTaskListMode == WorkspaceCoordinator.TaskListDisplayMode.Stream &&
+                     _store.ActiveFilter.Fruit is FruitKind activeAtelierFruit &&
+                     _store.IsFruitAtelierActive)
+            {
+                taskArea = FourFruitAteliersBuilder.CreateFourFruitAtelierView(
+                    activeAtelierFruit,
+                    _store,
+                    palette,
+                    FocusAndHighlightTask);
             }
             else
             {
@@ -1463,6 +1496,14 @@ namespace GuoQianDesk.Windows
             if (_store.CelebrationSealVisible)
             {
                 overlayRoot.Children.Add(FruitVectorRenderer.CreateTodayClearedSeal(palette));
+            }
+
+            if (!string.IsNullOrEmpty(_store.ActiveSealCeremonyTitle))
+            {
+                overlayRoot.Children.Add(FourFruitAteliersBuilder.CreateTanghuluSealCeremonyOverlay(
+                    _store.ActiveSealCeremonyTitle!,
+                    palette,
+                    () => _store.DismissSealCeremony()));
             }
 
             if (_store.IsFocusLocked && _store.IsIncenseCurtainOpen)
@@ -1879,7 +1920,17 @@ namespace GuoQianDesk.Windows
                     isSubtasksRecentlyCleared: _store.RecentlyClearedSubtaskParentId == captured.Id,
                     dragSession: _dragSession,
                     dragCardRoot: dragCardRoot,
-                    onPinAsCountdown: () => _store.PinTaskAsCountdown(captured)));
+                    onPinAsCountdown: () => _store.PinTaskAsCountdown(captured),
+                    isPendingSealPrompt: _store.PendingSealPromptTaskId == captured.RealTaskId,
+                    isPendingServeSetup: _store.PendingServeRuleTaskId == captured.RealTaskId,
+                    chainMembersProvider: () => _store.GetChainMembers(captured),
+                    onSelectChainMember: FocusAndHighlightTask,
+                    onAppendChainContinuation: nextTitle => _store.AppendContinuationTask(captured, nextTitle),
+                    onUnlinkChain: () => _store.UnlinkTaskFromChain(captured),
+                    onReorderSubtasks: orderedIds => _store.ReorderSubtasks(captured.RealTaskId, orderedIds),
+                    onSealProject: () => _store.SealTanghuluProject(captured),
+                    onApplyServePreset: preset => _store.ApplyTennisServePreset(captured, preset),
+                    onSliceLemonIcebreaker: startFocus => _store.SliceLemonIcebreaker(captured, startFiveMinFocus: startFocus)));
             }
 
             if (_store.FoldedCompletedCountForSelectedDay > 0)

@@ -12,10 +12,10 @@
 > **把日子串起来，贴在桌面上——macOS 与 Windows 同仓同源，功能同步共进。**  
 > 基于「果签 GuoQian · 四果铺」设计体系打造的 **macOS（Swift 6 + AppKit/SwiftUI）与 Windows 10/11（.NET 8 + WPF/Win32）纯原生宣纸琉璃日历与待办桌面插件**。双端均坚持 **零 Electron / 零 WebView** 内存开销，单机本地 SQLite 与联机果签 REST API v1 增量同步自由切换。
 
-- **糖葫芦**（山楂红）—— 项目串：把一件大事拆成几颗小果，串在一根竖竹签上，点亮一颗少一颗
-- **网球**（荧光黄绿）—— 循环事：每天、每周、法定工作日，来回对打不断拍
-- **面包**（麦棕）—— 日常口粮：每天例行的小事，连做七天新鲜出炉
-- **柠檬**（柠檬黄）—— 积压酸任务：拖得越久左缘柠檬晕染越深，满 7 天亮出「酸 N 天」提醒趁早挤掉
+- **糖葫芦**（山楂红）—— **串签坊**：项目真串子果重排 + `◎●○` 线性任务延续链 + 满串拔签盖「收」印挂入短横杆陈列架
+- **网球**（荧光黄绿）—— **对打球场**：一键发球定拍（每天/工作日/法定工作日/每周）+ 14 日回球落点轨迹带与下次回球预告
+- **面包**（麦棕）—— **三炉烘焙坊**：早炉/午炉/晚炉双列暖麦方砖单击出炉 + 连做七天整条切片面包金黄出炉
+- **柠檬**（柠檬黄）—— **鲜榨破冰台**：全局积酸度数计 + 「切一刀 · 5m 破冰首步 & 5 分钟微专注」+ 3D 扑克清酸分拣
 
 ---
 
@@ -34,6 +34,10 @@
 | :---: | :---: |
 | ![macOS 灵犀拟签台](docs/screenshots/ai-composer.png) | ![macOS 倒数签与四象限时间盒](docs/screenshots/quadrant-countdown.png) |
 
+| `v2.3.0`「四果百戏 · 专属微工坊」（串签坊 · 对打球场 · 三炉烘焙坊 · 鲜榨破冰台） |
+| :---: |
+| ![macOS 四果专属微工坊全景](docs/screenshots/four-fruit-ateliers.png) |
+
 ### Windows 10 / 11 原生端（.NET 8 + WPF Vector + Win32 单文件便携版）
 | 紧凑桌面贴纸（晴窗竹影 · 竹签 + 7日折页周历） | 展卷全览笺（6×7 节气月历 + 拉链专注舱 + 磨砂果袋） | 炉火夜读暗色主题（暖光辉映 + 软胶橡皮擦滑轨） |
 | :---: | :---: | :---: |
@@ -47,6 +51,10 @@
 | :---: | :---: |
 | ![Windows 灵犀拟签台](docs/screenshots/win-ai-composer.png) | ![Windows 倒数签与四象限时间盒](docs/screenshots/win-quadrant-countdown.png) |
 
+| `v2.3.0`「四果百戏 · 专属微工坊」（WPF 串签坊 · 对打球场 · 三炉烘焙坊 · 鲜榨破冰台） |
+| :---: |
+| ![Windows 四果专属微工坊全景](docs/screenshots/win-four-fruit-ateliers.png) |
+
 ---
 
 ## 双平台同仓架构（Co-Evolving Dual-Platform Architecture）
@@ -55,19 +63,19 @@
 
 ```text
 GuoQianDesk/
-├── VERSION                          # 双平台唯一语义化版本真源（当前 2.2.2）
+├── VERSION                          # 双平台唯一语义化版本真源（当前 2.3.0）
 ├── CHANGELOG.md                     # 双平台统一版本演进日志
 ├── Package.swift                    # macOS Swift 6 工程清单
 ├── Sources/
-│   ├── GuoQianDeskCore/             # macOS 领域引擎、灵犀批量分词/AI客户端、ICS解析、SQLite v3、Keychain 与同步
-│   ├── GuoQianDesk/                 # macOS NSPanel 四阶贴纸、智能退让联动、灵犀拟签台、四象限、双车道光轴与拟物控件
-│   └── GuoQianDeskTestRunner/       # macOS 224 项自动化断言测试套件（Suites 1–11）
+│   ├── GuoQianDeskCore/             # macOS 领域引擎、四果工坊/延续链状态机、灵犀AI、ICS解析、SQLite v3、Keychain 与同步
+│   ├── GuoQianDesk/                 # macOS NSPanel 四阶贴纸、四果专属微工坊、智能退让联动、灵犀拟签台、四象限与拟物控件
+│   └── GuoQianDeskTestRunner/       # macOS 260+ 项自动化断言测试套件（Suites 1–12）
 ├── windows/
 │   ├── GuoQianDesk.sln              # Windows .NET 8 解决方案
-│   ├── GuoQianDesk.Core/            # C# 同构领域引擎、灵犀分词/AI客户端、ICS解析、SQLite v3、DPAPI 与增量同步
-│   ├── GuoQianDesk.Windows/         # WPF PerMonitorV2 多屏适配、灵犀拟签台、四象限、双车道光轴、宋式焚香与四阶贴纸
-│   ├── GuoQianDesk.Tests/           # Windows 230+ 项自动化领域、SQLite v3、ICS、四象限与 DPAPI 测试套件（Suites 1–11）
-│   └── scripts/build_windows.ps1    # Windows 单文件 .exe 发布、无头四阶几何自检与 7 张 2x Retina 快照脚本
+│   ├── GuoQianDesk.Core/            # C# 同构领域引擎、四果工坊/延续链状态机、灵犀AI、ICS解析、SQLite v3、DPAPI 与增量同步
+│   ├── GuoQianDesk.Windows/         # WPF PerMonitorV2 多屏适配、四果专属微工坊、灵犀拟签台、四象限、宋式焚香与四阶贴纸
+│   ├── GuoQianDesk.Tests/           # Windows 260+ 项自动化领域、四果工坊、延续链、SQLite v3、ICS 与 DPAPI 测试套件（Suites 1–12）
+│   └── scripts/build_windows.ps1    # Windows 单文件 .exe 发布、无头四阶几何自检与 8 张 2x Retina 快照脚本
 └── .github/workflows/
     └── ci-and-release.yml           # macOS-15 + Windows-Latest 并行构建测试与统一 Release 发布
 ```
@@ -116,6 +124,14 @@ GuoQianDesk/
 - **「科学四象限（重要 × 紧急）」2×2 宣纸宫格**：展卷态一键切换 `列表 ↔ 四象限`（`要务急办 / 笃行蓄力 / 速决杂务 / 从容日常`），支持跨象限拖拽自动调级。
 - **真实时长双车道光轴 + 外部 `.ics` 日历同屏**：支持 `https://` / `webcal://` 飞书/Outlook/iCloud/课表订阅与本地 `.ics` 导入（含 `RRULE` 周期展开），按 `duration_min` 真实比例绘制时长块、底缘 `15m` 拖拽调耗时、双车道 `撞期` 微标与 `+N` 摊开。
 - **「朝理辰光」智能空闲排程 & 「夕拾复盘笺」**：晨间自动避开外部 ICS 会议排入空闲时间盒；晚间汇总今日四果收成、一键顺延未完非循环待办至明日（自动保护循环锚点），并将三言手札钤印于 2x 宣纸日课海报题跋。
+
+### 5. 「四果百戏 · 专属微工坊」差异化舞台（v2.3.0 新增，macOS & Windows 双端同构）
+- **「一主四坊」架构**：在「全部」主列表中保留高效率统一纵览与四果卡片微结构（竖竹签脊线、`◎●○` 延续链徽标、极淡球场中网、晨间新鲜出炉签、一键 5m 破冰）；展卷态点入任一磨砂果袋（或右键顶部竹签上的果子）即开启该果专属舞台，并通过 `[✦ 微工坊 | 列表 | 四象限]` 自由切换：
+  1. **糖葫芦 · 串签坊**：短横杆首尾相连收签陈列架 + `prev_id` 线性任务延续链（永远接在链尾、跨清单自动断链、双端云同步兼容）+ 子果 `↑`/`↓` 重排与满串 **拔签盖「收」印** 仪式；
+  2. **网球 · 对打球场**：单行句读式球场记分牌 + 未设循环任务一键 **发球定拍舱** + **14 日回球落点轨迹带** 与下次回球预告；
+  3. **面包 · 三炉烘焙坊**：**7 片成条切片面包炉头**（连做 7 天扇形出炉）+ 口粮配方一键入炉 + **早炉 · 午炉 · 晚炉** 双列暖麦方砖单击出炉；
+  4. **柠檬 · 鲜榨破冰台**：**全局积酸度数计** + **`[切一刀 · 5m 破冰]`** 自动生成 5 分钟零阻力首步子任务并联动 **5 分钟微专注**；
+  5. **拖入果袋即赋性**：将任意未完成非循环任务直接拖入四果磨砂果袋，即刻迁入对应果篮并赋予专属果性（全程支持一键撤销）。
 
 ---
 
@@ -177,7 +193,7 @@ Start-Process dist\win-x64\GuoQianDesk.exe
 仓库以根目录 [`VERSION`](VERSION) 与 [`CHANGELOG.md`](CHANGELOG.md) 作为双端唯一版本真源，推送 `vX.Y.Z` 标签后由 GitHub Actions（[`.github/workflows/ci-and-release.yml`](.github/workflows/ci-and-release.yml)）并行验证并汇总发布 macOS 与 Windows 双端安装包：
 
 ```bash
-bash scripts/release.sh 2.2.2 "双端UI交互、宣纸视觉层级与三拍空间飞果动效精雕发布"
+bash scripts/release.sh 2.3.0 "四果百戏专属微工坊：串签坊延续链、网球14日落点场、面包三炉七片与柠檬5m破冰台双端发布"
 ```
 
 ## License

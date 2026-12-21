@@ -1099,7 +1099,7 @@ func runAuditHardeningV221Suite() throws {
 
 @MainActor
 func runUiVisualMotionV222Suite() throws {
-    print("==> [11/11] Running v2.2.2 UI Interaction, Progressive Stage & Spatial Flight Suite...")
+    print("==> [11/12] Running v2.2.2 UI Interaction, Progressive Stage & Spatial Flight Suite...")
     let wsDir = FileManager.default.temporaryDirectory.appendingPathComponent("gq-v222-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: wsDir) }
     let suiteName = "gq.test.v222.\(UUID().uuidString)"
@@ -1159,6 +1159,174 @@ func runUiVisualMotionV222Suite() throws {
     expect(abs((store.activeFlight?.endNormY ?? 0) - 0.12) <= 0.005, "Flight lands at exact reported skewer tail slot Y (0.12)")
 }
 
+// MARK: - Suite 12: v2.3.0 「四果百戏 · 专属微工坊」双端同构测试（延续链 prev_id、真串重排与拔签收印、网球14日落点、面包三炉七片、柠檬酸度计5m破冰与拖袋赋性）
+
+@MainActor
+func runFourFruitAteliersV23Suite() throws {
+    print("==> [12/12] Running v2.3.0 Four-Fruit Signature Ateliers, Continuation Chains & Pocket Endowment Suite...")
+    let wsDir = FileManager.default.temporaryDirectory.appendingPathComponent("guoqian_v230_\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: wsDir) }
+    let suiteName = "com.guoqian.tests.v230.\(UUID().uuidString)"
+    let suiteDefaults = UserDefaults(suiteName: suiteName)!
+    defer { suiteDefaults.removePersistentDomain(forName: suiteName) }
+
+    let store = WorkspaceCoordinator(appSupportRoot: wsDir, defaults: suiteDefaults, appVersion: "2.3.0")
+    let tz = store.activeTimeZone
+    let todayYMD = store.todayYMD
+    let (ty, tm, td) = TimeZoneHelper.parseYMD(todayYMD)!
+
+    let hawListID = store.lists.first(where: { $0.kind == .tanghulu })!.id
+    let tennisListID = store.lists.first(where: { $0.kind == .tennis })!.id
+    let breadListID = store.lists.first(where: { $0.kind == .bread })!.id
+
+    // 1. 糖葫芦线性延续链（A -> B -> C、从中间节点追加永远接在链尾、同清单保留、跨清单自动断链、软删解绑与前驱被占后的独立还原）
+    let c1 = store.createTask(draft: TaskDraft(
+        title: "整理第三章实验方案",
+        list_id: hawListID,
+        plan_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 9, minute: 0, in: tz))
+    ))!
+    store.toggleComplete(c1)
+    let c2 = store.appendContinuationTask(after: c1, title: "跑通消融对比基线")!
+    expectEqual(c2.prev_id, c1.realTaskID, "c2 links directly after c1")
+
+    // 从链头 c1 发起追加：严守 AGENTS.md「新任务永远接在链的最后一颗后面」
+    let c3 = store.appendContinuationTask(after: c1, title: "绘制显著性误差图")!
+    expectEqual(c3.prev_id, c2.realTaskID, "Appending from head c1 attaches after tail c2")
+
+    let chainSnap = store.chainMembers(for: c2)
+    expectEqual(chainSnap.map(\.realTaskID), [c1.realTaskID, c2.realTaskID, c3.realTaskID], "Ordered chain members [c1, c2, c3]")
+    let refreshedC2 = chainSnap[1]
+    expectEqual(refreshedC2.chain?.pos, 2, "c2 chain pos == 2")
+    expectEqual(refreshedC2.chain?.total, 3, "c2 chain total == 3")
+    expectEqual(refreshedC2.chain?.lit, [true, false, false], "Chain lit reflects completion states")
+
+    // 移到原清单是空操作、不断延续链；移到别的清单自动断链
+    store.updateTask(refreshedC2, listID: .some(hawListID))
+    expectEqual(store.chainMembers(for: refreshedC2).count, 3, "Moving to same list preserves continuation chain")
+
+    let refreshedC3 = store.chainMembers(for: c1).last!
+    store.updateTask(refreshedC3, listID: .some(breadListID))
+    expectEqual(store.chainMembers(for: c1).map(\.realTaskID), [c1.realTaskID, c2.realTaskID], "Cross-list move detaches c3 from chain")
+
+    // 软删中间节点自动解绑后继；若前驱随后接了新后继，还原旧节点时必须退化为独立任务（绝不一父挂双继）
+    let c4 = store.appendContinuationTask(after: c1, title: "补充附录超参表")!
+    expectEqual(c4.prev_id, c2.realTaskID, "c4 appended after new tail c2")
+    let latestC2 = store.chainMembers(for: c1)[1]
+    store.deleteTaskWithEraser(latestC2)
+    let deleteC2Ticket = store.undoStack.first!
+    expectEqual(store.chainMembers(for: c4).count, 1, "Successor c4 detached cleanly when c2 soft-deleted")
+
+    let c5 = store.appendContinuationTask(after: c1, title: "抢占 c1 后继槽位的新环")!
+    expectEqual(c5.prev_id, c1.realTaskID, "c5 lawfully claims c1 as predecessor")
+    store.performUndo(deleteC2Ticket)
+    let restoredC2 = store.chainMembers(for: latestC2).first!
+    expect(restoredC2.prev_id == nil, "Restored c2 becomes standalone because c1 already acquired successor c5")
+    expectEqual(store.chainMembers(for: c1).map(\.realTaskID), [c1.realTaskID, c5.realTaskID], "c1 maintains single linear successor c5")
+
+    // 2. 糖葫芦项目子果重排与满串「拔签盖收印」陈列架归档
+    let proj = store.createTask(draft: TaskDraft(title: "果签 v2.3 工坊验收", list_id: hawListID))!
+    let subA = store.createTask(draft: TaskDraft(title: "子果A", list_id: hawListID, parent_id: proj.realTaskID))!
+    let subB = store.createTask(draft: TaskDraft(title: "子果B", list_id: hawListID, parent_id: proj.realTaskID))!
+    let subC = store.createTask(draft: TaskDraft(title: "子果C", list_id: hawListID, parent_id: proj.realTaskID))!
+
+    store.reorderSubtasks(parentID: proj.realTaskID, orderedSubtaskIDs: [subC.id, subA.id, subB.id])
+    expectEqual(store.subtasksByParent[proj.id]?.map(\.id), [subC.id, subA.id, subB.id], "reorderSubtasks persists custom berry order")
+
+    store.toggleComplete(subC)
+    store.toggleComplete(subA)
+    store.toggleComplete(subB)
+    expectEqual(store.pendingSealPromptTaskID, proj.realTaskID, "Completing last berry arms pendingSealPromptTaskID")
+
+    let latestProj = store.tanghuluProjectTasks.first(where: { $0.realTaskID == proj.realTaskID })!
+    store.sealTanghuluProject(latestProj)
+    expectEqual(store.activeSealCeremonyTitle, "果签 v2.3 工坊验收", "Seal ceremony overlay activates with project title")
+    expect(store.sealedSkewers.contains(where: { $0.id == proj.realTaskID && $0.berryCount == 3 }), "Sealed project hung onto short-rail skewer rack")
+    store.dismissSealCeremony()
+    expect(store.activeSealCeremonyTitle == nil, "dismissSealCeremony clears ceremony overlay immediately")
+
+    // 3. 网球对打球场：发球定拍舱 + 14日落点轨迹带 + 回球推进下次发球预告
+    let unruledServe = store.createTask(draft: TaskDraft(title: "晚间挥拍训练", list_id: tennisListID))!
+    expect(store.unruledTennisTasks.contains(where: { $0.realTaskID == unruledServe.realTaskID }), "Unruled tennis task listed in serve setup bay")
+    store.applyTennisServePreset(unruledServe, preset: .daily)
+    expect(!store.unruledTennisTasks.contains(where: { $0.realTaskID == unruledServe.realTaskID }), "Serve preset graduates task out of unruled bay")
+
+    let courtSnap1 = store.tennisCourtSnapshots.first(where: { $0.task.realTaskID == unruledServe.realTaskID })
+    expect(courtSnap1 != nil, "Ruled tennis task enters court snapshots")
+    expectEqual(courtSnap1?.cells14Days.count, 14, "Tennis trajectory strip renders 14 daily cells")
+    expectEqual(courtSnap1?.cells14Days.last, .pendingToday, "Today cell starts as pendingToday before volley")
+
+    if let ruledTask = courtSnap1?.task {
+        store.toggleComplete(ruledTask)
+        let courtSnap2 = store.tennisCourtSnapshots.first(where: { $0.task.realTaskID == unruledServe.realTaskID })
+        expectEqual(courtSnap2?.cells14Days.last, .returned, "Completing today's serve marks today cell as returned")
+        expect(courtSnap2?.nextServeLabel.contains("明日") == true, "Next serve toast advances to tomorrow")
+    }
+
+    // 4. 面包三炉烘焙坊：早/午/晚三炉时段分流、口粮配方幂等入炉与 7 片成条刻度
+    let water1 = store.seedBreadStaplePreset(.morningWater)!
+    let water2 = store.seedBreadStaplePreset(.morningWater)!
+    expectEqual(water1.realTaskID, water2.realTaskID, "seedBreadStaplePreset is idempotent for active pending preset")
+    expect(store.breadBakerySnapshot.morningTasks.contains(where: { $0.realTaskID == water1.realTaskID }), "08:00 staple routed to morning oven")
+
+    let noonBread = store.createTask(draft: TaskDraft(
+        title: "午饭后散步十分钟",
+        list_id: breadListID,
+        plan_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 13, minute: 15, in: tz))
+    ))!
+    let eveBread = store.createTask(draft: TaskDraft(
+        title: "睡前温水泡脚",
+        list_id: breadListID,
+        plan_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 21, minute: 45, in: tz))
+    ))!
+    expect(store.breadBakerySnapshot.noonTasks.contains(where: { $0.realTaskID == noonBread.realTaskID }), "13:15 bread routed to noon oven")
+    expect(store.breadBakerySnapshot.eveningTasks.contains(where: { $0.realTaskID == eveBread.realTaskID }), "21:45 bread routed to evening oven")
+    store.toggleComplete(noonBread)
+    expect(store.breadBakerySnapshot.sliceLitCount >= 1, "Baking a bread tile lights loaf slices")
+
+    // 5. 柠檬鲜榨破冰台（酸度计 + 5m 破冰首步微专注）与「拖入果袋即赋性」一键撤销
+    let fiveDaysAgoYMD = TimeZoneHelper.shiftYMD(todayYMD, days: -5)
+    let (oy, om, od) = TimeZoneHelper.parseYMD(fiveDaysAgoYMD)!
+    let sourTask = store.createTask(draft: TaskDraft(
+        title: "补齐上月实验设备采购报销单",
+        due_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: oy, month: om, day: od, hour: 10, minute: 0, in: tz)),
+        priority: 2
+    ))!
+    let acidBefore = store.lemonAciditySnapshot.totalAcidDegrees
+    expect(acidBefore >= 5, "5-day overdue task contributes >= 5° to LemonAciditySnapshot")
+
+    let sliceSub = store.sliceLemonIcebreaker(sourTask, startFiveMinFocus: true)
+    expect(sliceSub != nil, "sliceLemonIcebreaker generates 5-minute starter slice subtask")
+    expectEqual(sliceSub?.duration_min, 5, "Icebreaker slice duration_min == 5")
+    expectEqual(store.isFocusLocked, true, "startFiveMinFocus locks 5-minute Pomodoro")
+    expectEqual(store.focusDurationMinutes, 5, "Pomodoro duration set to 5 minutes")
+    store.toggleFocusZipper(locked: false)
+
+    store.toggleComplete(sourTask)
+    expectEqual(store.lemonAciditySnapshot.totalAcidDegrees, acidBefore - 5, "Squeezing sour task immediately lowers global acid degrees by 5°")
+
+    // 拖入果袋赋性 + 循环任务锚点保护 + Undo 回滚
+    let inboxTask = store.createTask(draft: TaskDraft(
+        title: "整理桌面参考文献归档",
+        plan_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 16, minute: 0, in: tz))
+    ))!
+    expect(inboxTask.list_id == nil, "Inbox task starts with nil list_id")
+    let endowed = store.endowTaskIntoFruitPocket(inboxTask, targetFruit: .tennis)
+    expectEqual(endowed, true, "endowTaskIntoFruitPocket succeeds for non-recurring pending task")
+    expectEqual(store.pendingServeRuleTaskID, inboxTask.realTaskID, "Dropping into Tennis pocket arms inline serve preset prompt")
+    let endowUndo = store.undoStack.first!
+    store.performUndo(endowUndo)
+    let revertedInbox = store.selectedDayTasks.first(where: { $0.realTaskID == inboxTask.realTaskID })
+    expect(revertedInbox?.list_id == nil, "Undoing pocket endowment restores original nil inbox list_id")
+
+    let recurGuardTask = store.createTask(draft: TaskDraft(
+        title: "每日站会",
+        list_id: tennisListID,
+        due_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 9, minute: 30, in: tz)),
+        recur: RecurRule(freq: .daily, interval: 1)
+    ))!
+    expectEqual(store.endowTaskIntoFruitPocket(recurGuardTask, targetFruit: .bread), false, "Recurring tasks reject drag-to-pocket endowment to protect anchor")
+}
+
 // MARK: - Entry (驱动主线程 RunLoop，确保 `@MainActor` 状态机测试不死锁)
 
 nonisolated(unsafe) var isFinished = false
@@ -1175,6 +1343,7 @@ Task { @MainActor in
         try runShiGuangXuParityV22Suite()
         try runAuditHardeningV221Suite()
         try runUiVisualMotionV222Suite()
+        try runFourFruitAteliersV23Suite()
 
         if CommandLine.arguments.contains("--e2e"),
            let e2eURL = ProcessInfo.processInfo.environment["GUOQIAN_E2E_URL"],

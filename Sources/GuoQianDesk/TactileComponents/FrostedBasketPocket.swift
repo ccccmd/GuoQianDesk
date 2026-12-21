@@ -12,6 +12,7 @@ public struct FrostedBasketPocketBar: View {
     public let palette: OrchardPalette
     public let previewProvider: (FruitKind) -> [TaskItem]
     public var cardSize: CGSize = CGSize(width: 404, height: 736)
+    public var dragSession: StickerDragSession?
     public let onSelectFilter: (WorkspaceCoordinator.BasketFilter, Double, Double) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -26,6 +27,7 @@ public struct FrostedBasketPocketBar: View {
         activeFilter: WorkspaceCoordinator.BasketFilter,
         palette: OrchardPalette,
         cardSize: CGSize = CGSize(width: 404, height: 736),
+        dragSession: StickerDragSession? = nil,
         previewProvider: @escaping (FruitKind) -> [TaskItem],
         onSelectFilter: @escaping (WorkspaceCoordinator.BasketFilter, Double, Double) -> Void
     ) {
@@ -34,6 +36,7 @@ public struct FrostedBasketPocketBar: View {
         self.activeFilter = activeFilter
         self.palette = palette
         self.cardSize = cardSize
+        self.dragSession = dragSession
         self.previewProvider = previewProvider
         self.onSelectFilter = onSelectFilter
     }
@@ -111,7 +114,7 @@ public struct FrostedBasketPocketBar: View {
                 }
             )
 
-            // 四果半透明磨砂果袋（悬停扇形探出 3D 全息待办小笺，点击从真实果袋位置绽开微墨晕）
+            // 四果半透明磨砂果袋（悬停扇形探出 3D 全息待办小笺，支持拖入果袋即赋性）
             ForEach(FruitKind.allCases) { fruit in
                 let count = countsByFruit[fruit] ?? 0
                 let isSelected = (activeFilter == .fruit(fruit))
@@ -119,10 +122,12 @@ public struct FrostedBasketPocketBar: View {
                     fruit: fruit,
                     count: count,
                     isSelected: isSelected,
+                    isDropHovered: dragSession?.hoveredBasketFruit == fruit,
                     liquidNamespace: pocketLiquidNS,
                     liquidScaleX: liquidScaleX,
                     liquidScaleY: liquidScaleY,
                     cardSize: cardSize,
+                    dragSession: dragSession,
                     palette: palette,
                     previewTasks: previewProvider(fruit)
                 ) { nx, ny in
@@ -142,10 +147,12 @@ private struct SingleFrostedPocket: View {
     let fruit: FruitKind
     let count: Int
     let isSelected: Bool
+    let isDropHovered: Bool
     let liquidNamespace: Namespace.ID
     let liquidScaleX: CGFloat
     let liquidScaleY: CGFloat
     let cardSize: CGSize
+    let dragSession: StickerDragSession?
     let palette: OrchardPalette
     let previewTasks: [TaskItem]
     let action: (Double, Double) -> Void
@@ -217,13 +224,19 @@ private struct SingleFrostedPocket: View {
                     }
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                        .strokeBorder(
-                            isSelected ? palette.fruitCat(fruit) : (isHovered ? palette.lineStrong : palette.line),
-                            lineWidth: isSelected ? 1.25 : 1
-                        )
+                    Group {
+                        if isDropHovered {
+                            MagneticDropTargetHalo(color: palette.fruitCat(fruit), cornerRadius: OrchardRadius.s)
+                        } else {
+                            RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? palette.fruitCat(fruit) : (isHovered ? palette.lineStrong : palette.line),
+                                    lineWidth: isSelected ? 1.25 : 1
+                                )
+                        }
+                    }
                 )
-                .scaleEffect((isHovered && !reduceMotion) ? 1.015 : 1.0)
+                .scaleEffect(isDropHovered ? 1.045 : ((isHovered && !reduceMotion) ? 1.015 : 1.0))
             }
             .buttonStyle(.plain)
             .background(
@@ -231,14 +244,19 @@ private struct SingleFrostedPocket: View {
                     Color.clear
                         .onAppear {
                             let f = geo.frame(in: .named("StickerCardSpace"))
+                            dragSession?.registerBasketPocket(fruit, frame: f)
                             if cardSize.width > 0 && cardSize.height > 0 {
                                 pocketNormCenter = CGPoint(x: f.midX / cardSize.width, y: f.midY / cardSize.height)
                             }
                         }
                         .onChange(of: geo.frame(in: .named("StickerCardSpace"))) { _, f in
+                            dragSession?.registerBasketPocket(fruit, frame: f)
                             if cardSize.width > 0 && cardSize.height > 0 {
                                 pocketNormCenter = CGPoint(x: f.midX / cardSize.width, y: f.midY / cardSize.height)
                             }
+                        }
+                        .onDisappear {
+                            dragSession?.unregisterBasketPocket(fruit)
                         }
                 }
             )

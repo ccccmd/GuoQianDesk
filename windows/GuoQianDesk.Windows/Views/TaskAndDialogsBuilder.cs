@@ -52,7 +52,17 @@ namespace GuoQianDesk.Windows.Views
             bool isSubtasksRecentlyCleared = false,
             StickerDragSessionWpf? dragSession = null,
             FrameworkElement? dragCardRoot = null,
-            Action? onPinAsCountdown = null)
+            Action? onPinAsCountdown = null,
+            bool isPendingSealPrompt = false,
+            bool isPendingServeSetup = false,
+            Func<List<TaskItem>>? chainMembersProvider = null,
+            Action<TaskItem>? onSelectChainMember = null,
+            Action<string>? onAppendChainContinuation = null,
+            Action? onUnlinkChain = null,
+            Action<List<int>>? onReorderSubtasks = null,
+            Action? onSealProject = null,
+            Action<TennisServePreset>? onApplyServePreset = null,
+            Action<bool>? onSliceLemonIcebreaker = null)
         {
             bool isDone = task.Status == TaskStatus.Done;
             bool isSyntheticLog = task.IsSyntheticCompletionRow;
@@ -68,6 +78,13 @@ namespace GuoQianDesk.Windows.Views
                 int hr = TimeZoneHelper.GetWallParts(breadDt, timeZone).Hour;
                 isFreshMorningBread = hr >= 5 && hr < 12;
             }
+            bool allSubtasksCleared = (subtasks.Count > 0 && subtasks.All(s => s.Status == TaskStatus.Done)) ||
+                                      (task.Subtasks.Total > 0 && task.Subtasks.Done == task.Subtasks.Total);
+            bool readyToSealTanghulu = !isDone &&
+                                       !isSyntheticLog &&
+                                       task.FruitKind == FruitKind.Tanghulu &&
+                                       (isPendingSealPrompt || allSubtasksCleared) &&
+                                       onSealProject != null;
 
             var bgLayers = new Grid();
             bool completeLocked = false;
@@ -197,6 +214,21 @@ namespace GuoQianDesk.Windows.Views
                 inlineBadges.Children.Add(subToggleBtn);
             }
 
+            if (task.Chain != null && !isSyntheticLog)
+            {
+                var chainBadge = FourFruitAteliersBuilder.CreateChainSkewerBadge(
+                    task.Chain,
+                    task,
+                    task.FruitKind ?? FruitKind.Tanghulu,
+                    palette,
+                    chainMembersProvider,
+                    onSelectChainMember,
+                    onAppendChainContinuation,
+                    onUnlinkChain);
+                chainBadge.Margin = new Thickness(5, 0, 0, 0);
+                inlineBadges.Children.Add(chainBadge);
+            }
+
             if (task.Streak is int streak && streak > 0)
             {
                 if (task.FruitKind == FruitKind.Bread)
@@ -261,6 +293,57 @@ namespace GuoQianDesk.Windows.Views
                 centerCol.Children.Add(subRow);
             }
 
+            if (!isDone && !isSyntheticLog && task.FruitKind == FruitKind.Tennis && task.Recur == null && onApplyServePreset != null)
+            {
+                var serveRow = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Margin = new Thickness(0, 3, 0, 0)
+                };
+                serveRow.Children.Add(new TextBlock
+                {
+                    Text = isPendingServeSetup ? "发球定拍：" : "发球：",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 9.2,
+                    FontWeight = isPendingServeSetup ? FontWeights.Bold : FontWeights.Medium,
+                    Foreground = OrchardTheme.Brush(isPendingServeSetup ? palette.FruitCat(FruitKind.Tennis) : palette.InkFaint),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 3, 0)
+                });
+                TennisServePreset[] quickServePresets =
+                {
+                    TennisServePreset.Daily,
+                    TennisServePreset.WeekdayMonFri,
+                    TennisServePreset.WeeklySameDay
+                };
+                foreach (var preset in quickServePresets)
+                {
+                    var capturedPreset = preset;
+                    var spPill = new Border
+                    {
+                        CornerRadius = new CornerRadius(7),
+                        Background = OrchardTheme.Brush(palette.FruitTone(FruitKind.Tennis)),
+                        BorderBrush = OrchardTheme.Brush(palette.FruitCat(FruitKind.Tennis), isPendingServeSetup ? 0.65 : 0.35),
+                        BorderThickness = new Thickness(0.8),
+                        Padding = new Thickness(5.5, 1, 5.5, 1),
+                        Margin = new Thickness(0, 0, 3.5, 0),
+                        Child = new TextBlock
+                        {
+                            Text = capturedPreset.Label(),
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 8.8,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = OrchardTheme.Brush(palette.FruitCat(FruitKind.Tennis))
+                        }
+                    };
+                    serveRow.Children.Add(OrchardTheme.CreateBareButton(
+                        spPill,
+                        $"赋予「{capturedPreset.Label()}」循环发球节奏",
+                        onClick: () => onApplyServePreset(capturedPreset)));
+                }
+                centerCol.Children.Add(serveRow);
+            }
+
             bool rowDragMoved = false;
             centerCol.MouseLeftButtonUp += (_, e) =>
             {
@@ -307,6 +390,55 @@ namespace GuoQianDesk.Windows.Views
                 hoverTools.Children.Add(editToolBtn);
             }
             rightHost.Children.Add(hoverTools);
+
+            if (readyToSealTanghulu)
+            {
+                var sealPill = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = OrchardTheme.Brush(palette.Brand),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    Child = new TextBlock
+                    {
+                        Text = "拔签收印",
+                        FontFamily = OrchardTheme.SerifFont,
+                        FontSize = 9.2,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = OrchardTheme.Brush(palette.OnBrand)
+                    }
+                };
+                rightHost.Children.Add(OrchardTheme.CreateBareButton(
+                    sealPill,
+                    "子果已满 · 拔签盖下『收』印并挂入串签坊陈列架",
+                    onClick: onSealProject));
+            }
+            else if (!isDone && !isSyntheticLog && !task.ParentId.HasValue &&
+                     (overdueDays >= 2 || task.FruitKind == FruitKind.Lemon) &&
+                     task.Subtasks.Total == 0 && onSliceLemonIcebreaker != null)
+            {
+                var slicePill = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = OrchardTheme.Brush(palette.FruitTone(FruitKind.Lemon)),
+                    BorderBrush = OrchardTheme.Brush(palette.FruitCat(FruitKind.Lemon), 0.45),
+                    BorderThickness = new Thickness(0.8),
+                    Padding = new Thickness(5.5, 1.5, 5.5, 1.5),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    Child = new TextBlock
+                    {
+                        Text = "切一刀 5m",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 8.8,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = OrchardTheme.Brush(palette.FruitCat(FruitKind.Lemon))
+                    }
+                };
+                rightHost.Children.Add(OrchardTheme.CreateBareButton(
+                    slicePill,
+                    "切出一条 5 分钟即可做完的零压力破冰首步",
+                    onClick: () => onSliceLemonIcebreaker(false)));
+            }
 
             var statusGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             if (task.Priority >= 2 && !isDone)
@@ -405,15 +537,18 @@ namespace GuoQianDesk.Windows.Views
                 });
 
                 var subListStack = new StackPanel { Orientation = Orientation.Vertical };
-                foreach (var sub in subtasks)
+                for (int sIdx = 0; sIdx < subtasks.Count; sIdx++)
                 {
-                    var capturedSub = sub;
+                    int capturedIdx = sIdx;
+                    var capturedSub = subtasks[sIdx];
                     bool subDone = capturedSub.Status == TaskStatus.Done;
-                    var subRow = new StackPanel
+                    var subRow = new Grid
                     {
-                        Orientation = Orientation.Horizontal,
                         Margin = new Thickness(11.5, 2, 0, 2)
                     };
+                    subRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    subRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    subRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                     FruitKind? subFruit = capturedSub.FruitKind ?? task.FruitKind;
                     FrameworkElement subIcon = subFruit.HasValue
@@ -433,6 +568,7 @@ namespace GuoQianDesk.Windows.Views
                         });
                     subBtnRef = subCheckBtn;
                     subCheckBtn.Margin = new Thickness(0, 0, 7, 0);
+                    Grid.SetColumn(subCheckBtn, 0);
                     subRow.Children.Add(subCheckBtn);
 
                     var subTb = new TextBlock
@@ -446,7 +582,28 @@ namespace GuoQianDesk.Windows.Views
                     };
                     if (subDone)
                         subTb.TextDecorations = TextDecorations.Strikethrough;
+                    Grid.SetColumn(subTb, 1);
                     subRow.Children.Add(subTb);
+
+                    if (subtasks.Count >= 2 && !isDone && onReorderSubtasks != null)
+                    {
+                        var ordRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                        ordRow.Children.Add(FourFruitAteliersBuilder.BuildMiniOrderArrow("↑", capturedIdx > 0, palette, () =>
+                        {
+                            var ids = subtasks.Select(x => x.Id).ToList();
+                            (ids[capturedIdx], ids[capturedIdx - 1]) = (ids[capturedIdx - 1], ids[capturedIdx]);
+                            onReorderSubtasks(ids);
+                        }));
+                        ordRow.Children.Add(FourFruitAteliersBuilder.BuildMiniOrderArrow("↓", capturedIdx + 1 < subtasks.Count, palette, () =>
+                        {
+                            var ids = subtasks.Select(x => x.Id).ToList();
+                            (ids[capturedIdx], ids[capturedIdx + 1]) = (ids[capturedIdx + 1], ids[capturedIdx]);
+                            onReorderSubtasks(ids);
+                        }));
+                        Grid.SetColumn(ordRow, 2);
+                        subRow.Children.Add(ordRow);
+                    }
+
                     subListStack.Children.Add(subRow);
                 }
                 spineGrid.Children.Add(subListStack);
@@ -516,7 +673,7 @@ namespace GuoQianDesk.Windows.Views
                 outerCol.Children.Add(subArena);
             }
 
-            // 背景：宣纸行卡 + 逾期柠檬晕染
+            // 背景：宣纸行卡 + 四果专属微结构纹饰 + 逾期柠檬晕染
             double baseCardAlpha = isDone ? 0.48 : 0.80;
             var cardFillBorder = new Border
             {
@@ -526,6 +683,15 @@ namespace GuoQianDesk.Windows.Views
                     : OrchardTheme.Brush(palette.Card, baseCardAlpha)
             };
             bgLayers.Children.Add(cardFillBorder);
+
+            if (!isDone && task.FruitKind == FruitKind.Tennis)
+            {
+                bgLayers.Children.Add(FourFruitAteliersBuilder.CreateTennisCourtNetBackdrop(palette));
+            }
+            if (task.FruitKind == FruitKind.Tanghulu && (task.Chain != null || task.Subtasks.Total > 0))
+            {
+                bgLayers.Children.Add(FourFruitAteliersBuilder.CreateVerticalBambooSpine(palette));
+            }
 
             if (overdueDays > 0 && !isDone)
             {
@@ -543,14 +709,20 @@ namespace GuoQianDesk.Windows.Views
             }
             bgLayers.Children.Add(outerCol);
 
+            Brush defaultRowBorder = readyToSealTanghulu
+                ? OrchardTheme.Brush(palette.Brand, 0.62)
+                : (isFreshMorningBread
+                    ? OrchardTheme.Brush(palette.FruitCat(FruitKind.Bread), 0.40)
+                    : OrchardTheme.Brush(palette.Line, isDone ? 0.48 : 0.88));
+
             var rowCard = new Border
             {
                 Tag = "GQ_InteractiveRow",
                 CornerRadius = new CornerRadius(OrchardRadius.S),
                 BorderBrush = isHighlighted
                     ? OrchardTheme.Brush(palette.Brand)
-                    : OrchardTheme.Brush(palette.Line, isDone ? 0.48 : 0.88),
-                BorderThickness = new Thickness(isHighlighted ? 1.3 : 1.0),
+                    : defaultRowBorder,
+                BorderThickness = new Thickness(isHighlighted || readyToSealTanghulu ? 1.3 : 1.0),
                 Margin = new Thickness(0, 0, 0, 4.5),
                 Child = bgLayers
             };
@@ -619,7 +791,7 @@ namespace GuoQianDesk.Windows.Views
                 if (!isHighlighted)
                 {
                     cardFillBorder.Background = OrchardTheme.Brush(palette.Card, baseCardAlpha);
-                    rowCard.BorderBrush = OrchardTheme.Brush(palette.Line, isDone ? 0.48 : 0.88);
+                    rowCard.BorderBrush = defaultRowBorder;
                 }
                 hoverTools.Visibility = Visibility.Collapsed;
             };
@@ -677,6 +849,20 @@ namespace GuoQianDesk.Windows.Views
                     var pinCd = new MenuItem { Header = "设为置顶吉日倒数签" };
                     pinCd.Click += (_, _) => onPinAsCountdown();
                     ctxMenu.Items.Add(pinCd);
+                }
+
+                if (readyToSealTanghulu && onSealProject != null)
+                {
+                    var sealMi = new MenuItem { Header = "拔签盖「收」印 · 挂入陈列架" };
+                    sealMi.Click += (_, _) => onSealProject();
+                    ctxMenu.Items.Add(sealMi);
+                }
+
+                if (!isDone && !task.ParentId.HasValue && onSliceLemonIcebreaker != null)
+                {
+                    var sliceMi = new MenuItem { Header = "切一刀 · 5m 破冰首步" };
+                    sliceMi.Click += (_, _) => onSliceLemonIcebreaker(false);
+                    ctxMenu.Items.Add(sliceMi);
                 }
 
                 var editItem = new MenuItem { Header = "编辑详情…" };
@@ -855,6 +1041,10 @@ namespace GuoQianDesk.Windows.Views
         private readonly Func<string, string, Task<List<DecomposeStepItem>>>? _onAiDecompose;
         private readonly Action<List<DecomposeStepItem>>? _onCommitDecomposedSteps;
         private readonly Action<string, string, int?>? _onPinAsCountdown;
+        private readonly IReadOnlyList<TaskItem>? _chainMembers;
+        private readonly Action<string>? _onAppendChainContinuation;
+        private readonly Action? _onUnlinkChain;
+        private readonly Action<TennisServePreset>? _onApplyServePreset;
         private readonly DispatcherTimer _discardResetTimer;
 
         private string _titleValue;
@@ -864,6 +1054,7 @@ namespace GuoQianDesk.Windows.Views
         private bool _confirmDiscard;
         private List<DecomposeStepItem> _decomposedSteps = new();
         private bool _isDecomposing;
+        private string _continuationDraft = "";
 
         public TaskEditWindow(
             Window owner,
@@ -877,7 +1068,11 @@ namespace GuoQianDesk.Windows.Views
             Action onErase,
             Func<string, string, Task<List<DecomposeStepItem>>>? onAiDecompose = null,
             Action<List<DecomposeStepItem>>? onCommitDecomposedSteps = null,
-            Action<string, string, int?>? onPinAsCountdown = null)
+            Action<string, string, int?>? onPinAsCountdown = null,
+            IReadOnlyList<TaskItem>? chainMembers = null,
+            Action<string>? onAppendChainContinuation = null,
+            Action? onUnlinkChain = null,
+            Action<TennisServePreset>? onApplyServePreset = null)
         {
             Owner = owner;
             _task = task;
@@ -891,6 +1086,10 @@ namespace GuoQianDesk.Windows.Views
             _onAiDecompose = onAiDecompose;
             _onCommitDecomposedSteps = onCommitDecomposedSteps;
             _onPinAsCountdown = onPinAsCountdown;
+            _chainMembers = chainMembers;
+            _onAppendChainContinuation = onAppendChainContinuation;
+            _onUnlinkChain = onUnlinkChain;
+            _onApplyServePreset = onApplyServePreset;
 
             _titleValue = task.Title;
             _notesValue = task.Notes;
@@ -1372,7 +1571,179 @@ namespace GuoQianDesk.Windows.Views
                 });
             }
 
-            // 单条软胶橡皮擦抹去滑轨
+            // 单条软胶橡皮擦抹去滑轨（之前插入网球发球定拍与延续链管理区）
+            bool isTennisSelected = _lists.FirstOrDefault(l => l.Id == _selectedListId)?.Kind == ListKind.Tennis ||
+                                    (!_selectedListId.HasValue && _task.FruitKind == FruitKind.Tennis);
+            if (_onApplyServePreset != null && !_task.VirtualOccurrence && isTennisSelected)
+            {
+                var serveBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+                serveBar.Children.Add(new TextBlock
+                {
+                    Text = "发球定拍：",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 9.8,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(_palette.FruitCat(FruitKind.Tennis)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 4, 0)
+                });
+                foreach (var preset in TennisServePresetExtensions.All)
+                {
+                    var capturedPreset = preset;
+                    var spBox = new Border
+                    {
+                        CornerRadius = new CornerRadius(5),
+                        Background = OrchardTheme.Brush(_palette.FruitTone(FruitKind.Tennis)),
+                        BorderBrush = OrchardTheme.Brush(_palette.FruitCat(FruitKind.Tennis), 0.45),
+                        BorderThickness = new Thickness(1),
+                        Padding = new Thickness(6, 2.5, 6, 2.5),
+                        Margin = new Thickness(0, 0, 4, 0),
+                        Child = new TextBlock
+                        {
+                            Text = capturedPreset.Label(),
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 9.2,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = OrchardTheme.Brush(_palette.FruitCat(FruitKind.Tennis))
+                        }
+                    };
+                    serveBar.Children.Add(OrchardTheme.CreateBareButton(
+                        spBox,
+                        $"自动保存并设定「{capturedPreset.Label()}」循环发球",
+                        onClick: () =>
+                        {
+                            if (!SaveIfDirty()) return;
+                            _onApplyServePreset(capturedPreset);
+                            Close();
+                        }));
+                }
+                col.Children.Add(serveBar);
+            }
+
+            if (_onAppendChainContinuation != null && !_task.ParentId.HasValue && !_task.VirtualOccurrence)
+            {
+                var members = (_chainMembers != null && _chainMembers.Count > 0)
+                    ? _chainMembers
+                    : new List<TaskItem> { _task };
+                var tailTask = members[^1];
+                bool isAtTail = tailTask.RealTaskId == _task.RealTaskId;
+                string appendLabel = isAtTail ? "添加后续" : "接到链尾";
+                string appendTooltip = isAtTail
+                    ? $"自动保存当前修改并接在「{_task.Title}」后面"
+                    : $"自动保存当前修改并接在链尾「{tailTask.Title}」后面";
+
+                var chainBoxCol = new StackPanel { Orientation = Orientation.Vertical };
+                var chainHead = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+                chainHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                chainHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                string chainTitleText = _task.Chain != null
+                    ? $"任务延续链 · 第 {_task.Chain.Pos}/{_task.Chain.Total} 环"
+                    : "任务延续链 · 步步成串";
+                chainHead.Children.Add(new TextBlock
+                {
+                    Text = chainTitleText,
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 9.8,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = OrchardTheme.Brush(_palette.FruitCat(FruitKind.Tanghulu))
+                });
+
+                if (_task.Chain != null && _onUnlinkChain != null)
+                {
+                    var unlinkBtn = OrchardTheme.CreateBareButton(
+                        new TextBlock
+                        {
+                            Text = "断开此环",
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 9.4,
+                            Foreground = OrchardTheme.Brush(_palette.InkFaint)
+                        },
+                        "自动保存并将此任务从延续链中断开",
+                        onClick: () =>
+                        {
+                            if (!SaveIfDirty()) return;
+                            _onUnlinkChain();
+                            Close();
+                        });
+                    Grid.SetColumn(unlinkBtn, 1);
+                    chainHead.Children.Add(unlinkBtn);
+                }
+                chainBoxCol.Children.Add(chainHead);
+
+                var chainInputGrid = new Grid();
+                chainInputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                chainInputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var cHost = new Grid();
+                var cHint = new TextBlock
+                {
+                    Text = isAtTail ? "写下下一环标题…" : $"接到链尾「{tailTask.Title}」后…",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    Foreground = OrchardTheme.Brush(_palette.InkFaint),
+                    IsHitTestVisible = false,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(6, 0, 4, 0),
+                    Visibility = string.IsNullOrEmpty(_continuationDraft) ? Visibility.Visible : Visibility.Collapsed
+                };
+                var cBox = new TextBox
+                {
+                    Text = _continuationDraft,
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10.2,
+                    Foreground = OrchardTheme.Brush(_palette.Ink),
+                    CaretBrush = OrchardTheme.Brush(_palette.Brand),
+                    Background = OrchardTheme.Brush(_palette.CardRaised),
+                    BorderBrush = OrchardTheme.Brush(_palette.Line),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(5, 3, 5, 3)
+                };
+                cBox.TextChanged += (_, _) =>
+                {
+                    _continuationDraft = cBox.Text;
+                    cHint.Visibility = string.IsNullOrEmpty(cBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+                };
+                void CommitChainAppend()
+                {
+                    string nextT = _continuationDraft.Trim();
+                    if (string.IsNullOrEmpty(nextT)) return;
+                    if (!SaveIfDirty()) return;
+                    _onAppendChainContinuation(nextT);
+                    Close();
+                }
+                cBox.PreviewKeyDown += (_, e) =>
+                {
+                    if (e.Key == Key.Enter && e.ImeProcessedKey == Key.None)
+                    {
+                        e.Handled = true;
+                        CommitChainAppend();
+                    }
+                };
+                cHost.Children.Add(cBox);
+                cHost.Children.Add(cHint);
+                Grid.SetColumn(cHost, 0);
+                chainInputGrid.Children.Add(cHost);
+
+                var appendBtn = CreateSmallOutlineAction(appendLabel, _palette, CommitChainAppend);
+                appendBtn.ToolTip = appendTooltip;
+                appendBtn.Margin = new Thickness(5, 0, 0, 0);
+                Grid.SetColumn(appendBtn, 1);
+                chainInputGrid.Children.Add(appendBtn);
+                chainBoxCol.Children.Add(chainInputGrid);
+
+                col.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Background = OrchardTheme.Brush(_palette.Card, 0.78),
+                    BorderBrush = OrchardTheme.Brush(_palette.Line),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(7, 5, 7, 5),
+                    Margin = new Thickness(0, 0, 0, 8),
+                    Child = chainBoxCol
+                });
+            }
+
             var eraser = TactileControlsBuilder.CreateEraserDeletePill(
                 "滑动橡皮擦 · 抹去此条果签",
                 "已抹去",

@@ -4,7 +4,7 @@ $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 Set-Location $RepoRoot
 
 $VersionFile = Join-Path $RepoRoot "VERSION"
-$Version = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "2.2.2" }
+$Version = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "2.3.0" }
 
 $DistRoot = Join-Path $RepoRoot "dist"
 $PublishDir = Join-Path $DistRoot "win-x64"
@@ -68,7 +68,7 @@ if ($snapProc.ExitCode -ne 0) {
 }
 Remove-Item $mechOut, $mechErr, $snapOut, $snapErr -Force -ErrorAction SilentlyContinue
 
-foreach ($name in @("win-compact-sticker.png", "win-expanded-folio.png", "win-ember-night.png", "win-incense-zen.png", "win-seal-cabinet.png", "win-ai-composer.png", "win-quadrant-countdown.png")) {
+foreach ($name in @("win-compact-sticker.png", "win-expanded-folio.png", "win-ember-night.png", "win-incense-zen.png", "win-seal-cabinet.png", "win-ai-composer.png", "win-quadrant-countdown.png", "win-four-fruit-ateliers.png")) {
     $img = Join-Path $SnapDir $name
     if (-not (Test-Path $img)) { throw "Expected snapshot missing: $img" }
     $len = (Get-Item $img).Length
