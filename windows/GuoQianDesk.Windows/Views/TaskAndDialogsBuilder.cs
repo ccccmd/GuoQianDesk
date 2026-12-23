@@ -430,7 +430,7 @@ namespace GuoQianDesk.Windows.Views
                 };
                 rightHost.Children.Add(OrchardTheme.CreateBareButton(
                     slicePill,
-                    "切出一条 5 分钟即可做完的零压力破冰首步",
+                    "自动拆出一条 5 分钟即可做完的第一步",
                     onClick: () => onSliceLemonIcebreaker(false)));
             }
 
@@ -445,7 +445,7 @@ namespace GuoQianDesk.Windows.Views
                     Margin = new Thickness(0, 0, 4, 0),
                     Child = new TextBlock
                     {
-                        Text = "急",
+                        Text = "紧急",
                         FontFamily = OrchardTheme.PrimaryFont,
                         FontSize = 9.5,
                         FontWeight = FontWeights.Bold,
@@ -457,7 +457,7 @@ namespace GuoQianDesk.Windows.Views
             {
                 statusGroup.Children.Add(new TextBlock
                 {
-                    Text = "要紧",
+                    Text = "重要",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.5,
                     FontWeight = FontWeights.SemiBold,
@@ -1387,7 +1387,7 @@ namespace GuoQianDesk.Windows.Views
             prioGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var prioLeft = new StackPanel { Orientation = Orientation.Horizontal };
-            string[] pLabels = { "平常", "要紧", "急" };
+            string[] pLabels = { "普通", "重要", "紧急" };
             for (int p = 0; p < 3; p++)
             {
                 int capturedP = p;
@@ -1462,7 +1462,7 @@ namespace GuoQianDesk.Windows.Views
                         Margin = new Thickness(0, 0, 5, 0),
                         Child = new TextBlock
                         {
-                            Text = _isDecomposing ? "灵犀拆解中…" : "✦ 灵犀拆解步骤",
+                            Text = _isDecomposing ? "正在拆分…" : "✦ AI 拆分子任务",
                             FontFamily = OrchardTheme.PrimaryFont,
                             FontSize = 9.5,
                             FontWeight = FontWeights.Bold,
@@ -1482,7 +1482,7 @@ namespace GuoQianDesk.Windows.Views
 
                 if (_onPinAsCountdown != null)
                 {
-                    smartTools.Children.Add(CreateSmallOutlineAction("设为倒数签", _palette, () =>
+                    smartTools.Children.Add(CreateSmallOutlineAction("设为倒数日", _palette, () =>
                     {
                         if (!SaveIfDirty()) return;
                         _onPinAsCountdown(_titleValue.Trim(), _notesValue, _selectedListId);
@@ -1537,7 +1537,7 @@ namespace GuoQianDesk.Windows.Views
                         HorizontalAlignment = HorizontalAlignment.Right,
                         Child = new TextBlock
                         {
-                            Text = $"添加子步骤（{selSteps}）",
+                            Text = $"添加子任务（{selSteps}）",
                             FontFamily = OrchardTheme.PrimaryFont,
                             FontSize = 9.5,
                             FontWeight = FontWeights.Bold,
@@ -1573,7 +1573,7 @@ namespace GuoQianDesk.Windows.Views
                 var serveBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
                 serveBar.Children.Add(new TextBlock
                 {
-                    Text = "发球定拍：",
+                    Text = "重复周期：",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.8,
                     FontWeight = FontWeights.SemiBold,
@@ -1621,10 +1621,10 @@ namespace GuoQianDesk.Windows.Views
                     : new List<TaskItem> { _task };
                 var tailTask = members[^1];
                 bool isAtTail = tailTask.RealTaskId == _task.RealTaskId;
-                string appendLabel = isAtTail ? "添加后续" : "接到链尾";
+                string appendLabel = isAtTail ? "添加下一步" : "加到最后一步";
                 string appendTooltip = isAtTail
-                    ? $"自动保存当前修改并接在「{_task.Title}」后面"
-                    : $"自动保存当前修改并接在链尾「{tailTask.Title}」后面";
+                    ? $"自动保存当前修改并添加在「{_task.Title}」后面"
+                    : $"自动保存当前修改并添加在最后一步「{tailTask.Title}」后面";
 
                 var chainBoxCol = new StackPanel { Orientation = Orientation.Vertical };
                 var chainHead = new Grid { Margin = new Thickness(0, 0, 0, 4) };
@@ -1632,8 +1632,8 @@ namespace GuoQianDesk.Windows.Views
                 chainHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 string chainTitleText = _task.Chain != null
-                    ? $"任务延续链 · 第 {_task.Chain.Pos}/{_task.Chain.Total} 环"
-                    : "任务延续链 · 步步成串";
+                    ? $"顺序任务 · 第 {_task.Chain.Pos}/{_task.Chain.Total} 步"
+                    : "顺序任务 · 按步骤依次推进";
                 chainHead.Children.Add(new TextBlock
                 {
                     Text = chainTitleText,
@@ -1648,7 +1648,7 @@ namespace GuoQianDesk.Windows.Views
                     var unlinkBtn = OrchardTheme.CreateBareButton(
                         new TextBlock
                         {
-                            Text = "断开此环",
+                            Text = "取消关联",
                             FontFamily = OrchardTheme.PrimaryFont,
                             FontSize = 9.4,
                             Foreground = OrchardTheme.Brush(_palette.InkFaint)
@@ -1672,7 +1672,7 @@ namespace GuoQianDesk.Windows.Views
                 var cHost = new Grid();
                 var cHint = new TextBlock
                 {
-                    Text = isAtTail ? "写下下一环标题…" : $"接到链尾「{tailTask.Title}」后…",
+                    Text = isAtTail ? "输入下一步任务…" : $"添加在「{tailTask.Title}」之后…",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 10,
                     Foreground = OrchardTheme.Brush(_palette.InkFaint),
@@ -1839,7 +1839,7 @@ namespace GuoQianDesk.Windows.Views
         {
             var palette = OrchardPalette.Resolve(store.CurrentTheme);
 
-            Title = "寻签令 · 果签双栖搜签与速记";
+            Title = "搜索与快速添加";
             Width = 468;
             SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None;

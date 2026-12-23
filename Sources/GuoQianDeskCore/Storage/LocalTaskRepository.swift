@@ -49,6 +49,34 @@ public final class LocalTaskRepository: @unchecked Sendable {
         public let allSubtasksJustCleared: Bool
     }
 
+    public struct DeletedTrashItem: Equatable, Identifiable, Sendable {
+        public let id: Int
+        public let title: String
+        public let listName: String?
+        public let listColor: String?
+        public let fruitKind: FruitKind?
+        public let deletedAt: String
+        public let subtaskCount: Int
+
+        public init(
+            id: Int,
+            title: String,
+            listName: String?,
+            listColor: String?,
+            fruitKind: FruitKind?,
+            deletedAt: String,
+            subtaskCount: Int
+        ) {
+            self.id = id
+            self.title = title
+            self.listName = listName
+            self.listColor = listColor
+            self.fruitKind = fruitKind
+            self.deletedAt = deletedAt
+            self.subtaskCount = subtaskCount
+        }
+    }
+
     public struct StoredOutboxRow: Sendable {
         public let seq: Int
         public let item: MutationItem
@@ -67,6 +95,7 @@ public final class LocalTaskRepository: @unchecked Sendable {
         if seedStarterDataIfEmpty {
             try seedWelcomeTasksIfFirstLaunch()
         }
+        try upgradeLegacySeedCopyIfNeeded()
     }
 
     // MARK: - 元数据键值存取
@@ -107,9 +136,15 @@ public final class LocalTaskRepository: @unchecked Sendable {
 
     public func ensureDefaultFruitLists() throws {
         let nowISO = TimeZoneHelper.formatISO(Date())
+        let legacyDefaultNames: [FruitKind: Set<String>] = [
+            .tanghulu: ["糖葫芦", "糖葫芦 · 项目", "项目串"],
+            .tennis: ["网球", "网球 · 循环", "循环"],
+            .bread: ["面包", "面包 · 日常"],
+            .lemon: ["柠檬", "柠檬 · 逾期"]
+        ]
         try db.inTransaction { conn in
             for fruit in FruitKind.allCases {
-                let check = try SQLiteDatabase.prepare(conn, sql: "SELECT id FROM lists WHERE kind = ? LIMIT 1;")
+                let check = try SQLiteDatabase.prepare(conn, sql: "SELECT id, name FROM lists WHERE kind = ? LIMIT 1;")
                 defer { sqlite3_finalize(check) }
                 SQLiteDatabase.bindText(check, index: 1, fruit.rawValue)
                 if sqlite3_step(check) != SQLITE_ROW {
@@ -124,9 +159,41 @@ public final class LocalTaskRepository: @unchecked Sendable {
                     SQLiteDatabase.bindInt(ins, index: 4, fruit.sortRank)
                     SQLiteDatabase.bindText(ins, index: 5, nowISO)
                     try SQLiteDatabase.stepDone(ins, conn, context: "种入默认四果清单 \(fruit.rawValue)")
+                } else if let lid = SQLiteDatabase.colInt(check, 0),
+                          let existingName = SQLiteDatabase.colString(check, 1),
+                          legacyDefaultNames[fruit]?.contains(existingName) == true {
+                    let upd = try SQLiteDatabase.prepare(conn, sql: "UPDATE lists SET name = ? WHERE id = ?;")
+                    defer { sqlite3_finalize(upd) }
+                    SQLiteDatabase.bindText(upd, index: 1, fruit.defaultListName)
+                    SQLiteDatabase.bindInt(upd, index: 2, lid)
+                    try SQLiteDatabase.stepDone(upd, conn, context: "升级默认四果清单名称 \(fruit.rawValue)")
                 }
             }
         }
+    }
+
+    /// 仅针对未曾被用户改动的出厂内置引导示例词条做一次性通俗化迁移，绝不触碰任何用户自建或改写过的任务
+    private func upgradeLegacySeedCopyIfNeeded() throws {
+        if getMeta("plain_copy_migrated_v241") == "1" { return }
+        let titleMigrations: [(old: String, new: String)] = [
+            ("熟悉果签桌面端「四果折笺」", "欢迎使用果签"),
+            ("欢迎使用果签桌面端", "欢迎使用果签"),
+            ("点一下左侧果子落印，顶部竹签同步亮起", "点一下左侧图标完成待办，上方进度条会同步点亮"),
+            ("拉开顶部宋锦拉链，体验 25 分钟心流专注", "点开右上角专注按钮，试试 25 分钟专注倒计时"),
+            ("晨间一杯温水与桌面理签", "早上喝杯温水，看看今天的安排"),
+            ("傍晚 30 分钟有氧散步或挥拍", "傍晚 30 分钟散步或运动"),
+            ("整理拖了两天的桌面下载夹（试试橡皮擦删除）", "整理桌面下载文件夹（点击任务可编辑或改期）")
+        ]
+        try db.inTransaction { conn in
+            for pair in titleMigrations {
+                let stmt = try SQLiteDatabase.prepare(conn, sql: "UPDATE tasks SET title = ? WHERE title = ?;")
+                defer { sqlite3_finalize(stmt) }
+                SQLiteDatabase.bindText(stmt, index: 1, pair.new)
+                SQLiteDatabase.bindText(stmt, index: 2, pair.old)
+                try SQLiteDatabase.stepDone(stmt, conn, context: "升级内置引导词条")
+            }
+        }
+        try setMeta("plain_copy_migrated_v241", value: "1")
     }
 
     private func seedWelcomeTasksIfFirstLaunch() throws {
@@ -144,7 +211,6 @@ public final class LocalTaskRepository: @unchecked Sendable {
             let hawID = lists.first(where: { $0.kind == .tanghulu })?.id
             let tennisID = lists.first(where: { $0.kind == .tennis })?.id
             let breadID = lists.first(where: { $0.kind == .bread })?.id
-            let lemonID = lists.first(where: { $0.kind == .lemon })?.id
 
             let todayMorning = TimeZoneHelper.formatISO(
                 TimeZoneHelper.instant(year: parts.year, month: parts.month, day: parts.day, hour: 10, minute: 0, in: tz)
@@ -159,8 +225,8 @@ public final class LocalTaskRepository: @unchecked Sendable {
 
             let project = try createTask(
                 draft: TaskDraft(
-                    title: "熟悉果签桌面端「四果折笺」",
-                    notes: "点击右侧展开按钮可查看完整节气月历与磨砂果袋扇形探卡",
+                    title: "欢迎使用果签",
+                    notes: "点右上角展开窗口，即可查看日历与不同类别的待办",
                     list_id: hawID,
                     plan_at: todayAfternoon,
                     priority: 1,
@@ -169,17 +235,18 @@ public final class LocalTaskRepository: @unchecked Sendable {
                 in: tz
             )
             _ = try createTask(
-                draft: TaskDraft(title: "点亮一颗果子，看它沿弧线飞上顶部竹签", list_id: hawID, parent_id: project.id),
+                draft: TaskDraft(title: "点一下左侧图标完成待办，上方进度条会同步点亮", list_id: hawID, parent_id: project.id),
                 in: tz
             )
             _ = try createTask(
-                draft: TaskDraft(title: "拉开顶栏黄铜拉链，体验番茄专注封签舱", list_id: hawID, parent_id: project.id),
+                draft: TaskDraft(title: "点开右上角专注按钮，试试 25 分钟专注倒计时", list_id: hawID, parent_id: project.id),
                 in: tz
             )
+            // 正交化分类：所有周期重复习惯统一归入「网球」，单次当日生活琐事归入「面包」，「柠檬」仅作智能逾期透镜不直接绑定 list_id
             _ = try createTask(
                 draft: TaskDraft(
-                    title: "晨间一杯温水与桌面理签",
-                    list_id: breadID,
+                    title: "早上喝杯温水，看看今天的安排",
+                    list_id: tennisID,
                     due_at: todayMorning,
                     recur: RecurrenceEngine.withAnchor(RecurRule(freq: .daily, interval: 1), dueISO: todayMorning)
                 ),
@@ -187,7 +254,15 @@ public final class LocalTaskRepository: @unchecked Sendable {
             )
             _ = try createTask(
                 draft: TaskDraft(
-                    title: "傍晚 30 分钟有氧散步或挥拍",
+                    title: "上午买份新鲜水果或整理桌面",
+                    list_id: breadID,
+                    plan_at: todayMorning
+                ),
+                in: tz
+            )
+            _ = try createTask(
+                draft: TaskDraft(
+                    title: "傍晚 30 分钟散步或运动",
                     list_id: tennisID,
                     due_at: todayAfternoon,
                     duration_min: 30,
@@ -198,8 +273,8 @@ public final class LocalTaskRepository: @unchecked Sendable {
             )
             _ = try createTask(
                 draft: TaskDraft(
-                    title: "整理拖了两天的桌面下载夹（编辑卡内可滑橡皮擦删除）",
-                    list_id: lemonID,
+                    title: "整理桌面下载文件夹（点击任务可编辑或改期）",
+                    list_id: breadID,
                     due_at: yesterdayISO,
                     priority: 0
                 ),
@@ -212,8 +287,31 @@ public final class LocalTaskRepository: @unchecked Sendable {
     // MARK: - 清单与标签查询（严守 `AGENTS.md` 今日待办唯一计数口径）
 
     public func fetchLists(todayYMD: String, in tz: TimeZone) throws -> [TaskList] {
-        let allTasks = try fetchAllActiveTasksRaw()
+        // 仅扫描未删除顶层 active 待办（跳过全部历史已完成任务与标签/延续链解码）
         return try db.performSync { conn in
+            struct PendingStub {
+                let listID: Int?
+                let planAt: String?
+                let dueAt: String?
+            }
+            var pendingTasks: [PendingStub] = []
+            let pStmt = try SQLiteDatabase.prepare(
+                conn,
+                sql: """
+                SELECT list_id, plan_at, due_at
+                FROM tasks
+                WHERE deleted_at IS NULL AND parent_id IS NULL AND status = 'pending' AND bucket = 'active';
+                """
+            )
+            defer { sqlite3_finalize(pStmt) }
+            while sqlite3_step(pStmt) == SQLITE_ROW {
+                pendingTasks.append(PendingStub(
+                    listID: SQLiteDatabase.colInt(pStmt, 0),
+                    planAt: SQLiteDatabase.colString(pStmt, 1),
+                    dueAt: SQLiteDatabase.colString(pStmt, 2)
+                ))
+            }
+
             let stmt = try SQLiteDatabase.prepare(
                 conn,
                 sql: "SELECT id, name, kind, color, sort_order FROM lists ORDER BY sort_order ASC, id ASC;"
@@ -231,15 +329,14 @@ public final class LocalTaskRepository: @unchecked Sendable {
                 // `AGENTS.md` 铁律：都是「今天页面上的待办」（排除 `ymd > todayYMD` 的未来待办），各行合计等于今天待办总数
                 let count: Int
                 if kind == .lemon {
-                    count = allTasks.filter { t in
-                        guard t.parent_id == nil, t.status == .pending, t.bucket == .active else { return false }
-                        let pYMD = TimeZoneHelper.ymd(of: t.plan_at, in: tz)
-                        let dYMD = TimeZoneHelper.ymd(of: t.due_at, in: tz)
+                    count = pendingTasks.filter { t in
+                        let pYMD = TimeZoneHelper.ymd(of: t.planAt, in: tz)
+                        let dYMD = TimeZoneHelper.ymd(of: t.dueAt, in: tz)
                         let effYMD = pYMD ?? dYMD
                         if let e = effYMD, e < todayYMD {
                             return true // 全部已逾期归入柠檬
                         }
-                        if t.list_id == id {
+                        if t.listID == id {
                             if pYMD == nil && dYMD == nil { return true }
                             if let p = pYMD, p <= todayYMD { return true }
                             if let d = dYMD, d <= todayYMD { return true }
@@ -247,10 +344,10 @@ public final class LocalTaskRepository: @unchecked Sendable {
                         return false
                     }.count
                 } else {
-                    count = allTasks.filter { t in
-                        guard t.parent_id == nil, t.status == .pending, t.bucket == .active, t.list_id == id else { return false }
-                        let pYMD = TimeZoneHelper.ymd(of: t.plan_at, in: tz)
-                        let dYMD = TimeZoneHelper.ymd(of: t.due_at, in: tz)
+                    count = pendingTasks.filter { t in
+                        guard t.listID == id else { return false }
+                        let pYMD = TimeZoneHelper.ymd(of: t.planAt, in: tz)
+                        let dYMD = TimeZoneHelper.ymd(of: t.dueAt, in: tz)
                         let effYMD = pYMD ?? dYMD
                         if let e = effYMD, e < todayYMD {
                             return false // 已逾期的只记在柠檬行，绝不双计
@@ -307,6 +404,140 @@ public final class LocalTaskRepository: @unchecked Sendable {
                 return TaskList(id: newID, name: trimmed, kind: .custom, color: color, sort_order: nextOrder, pending_count: 0)
             }
         }
+    }
+
+    public func updateCustomList(id: Int, name: String, color: String) throws -> TaskList {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw SQLiteDatabase.DBError.stepFailed("清单名称不能为空")
+        }
+        let nowISO = TimeZoneHelper.formatISO(Date())
+        return try db.inTransaction { conn in
+            let upd = try SQLiteDatabase.prepare(
+                conn,
+                sql: "UPDATE lists SET name = ?, color = ?, updated_at = ? WHERE id = ? AND kind = 'custom';"
+            )
+            defer { sqlite3_finalize(upd) }
+            SQLiteDatabase.bindText(upd, index: 1, trimmed)
+            SQLiteDatabase.bindText(upd, index: 2, color)
+            SQLiteDatabase.bindText(upd, index: 3, nowISO)
+            SQLiteDatabase.bindInt(upd, index: 4, id)
+            try SQLiteDatabase.stepDone(upd, conn, context: "更新自建清单 #\(id)")
+
+            let sel = try SQLiteDatabase.prepare(conn, sql: "SELECT sort_order FROM lists WHERE id = ? LIMIT 1;")
+            defer { sqlite3_finalize(sel) }
+            SQLiteDatabase.bindInt(sel, index: 1, id)
+            let order = sqlite3_step(sel) == SQLITE_ROW ? (SQLiteDatabase.colInt(sel, 0) ?? 5) : 5
+            return TaskList(id: id, name: trimmed, kind: .custom, color: color, sort_order: order, pending_count: 0)
+        }
+    }
+
+    public func deleteCustomList(id: Int) throws {
+        try db.inTransaction { conn in
+            // 仅允许删除 kind = 'custom' 的自建清单；tasks.list_id 外键为 ON DELETE SET NULL（平滑回退至收集箱）
+            let detachChain = try SQLiteDatabase.prepare(
+                conn,
+                sql: "UPDATE tasks SET prev_id = NULL WHERE list_id = ? AND deleted_at IS NULL;"
+            )
+            defer { sqlite3_finalize(detachChain) }
+            SQLiteDatabase.bindInt(detachChain, index: 1, id)
+            try SQLiteDatabase.stepDone(detachChain, conn, context: "删除清单前解绑延续链")
+
+            let del = try SQLiteDatabase.prepare(conn, sql: "DELETE FROM lists WHERE id = ? AND kind = 'custom';")
+            defer { sqlite3_finalize(del) }
+            SQLiteDatabase.bindInt(del, index: 1, id)
+            try SQLiteDatabase.stepDone(del, conn, context: "删除自建清单 #\(id)")
+        }
+    }
+
+    public func reorderCustomLists(orderedIDs: [Int]) throws {
+        guard !orderedIDs.isEmpty else { return }
+        let nowISO = TimeZoneHelper.formatISO(Date())
+        try db.inTransaction { conn in
+            for (idx, lid) in orderedIDs.enumerated() {
+                let upd = try SQLiteDatabase.prepare(
+                    conn,
+                    sql: "UPDATE lists SET sort_order = ?, updated_at = ? WHERE id = ? AND kind = 'custom';"
+                )
+                defer { sqlite3_finalize(upd) }
+                SQLiteDatabase.bindInt(upd, index: 1, 5 + idx)
+                SQLiteDatabase.bindText(upd, index: 2, nowISO)
+                SQLiteDatabase.bindInt(upd, index: 3, lid)
+                try SQLiteDatabase.stepDone(upd, conn, context: "排序自建清单 #\(lid)")
+            }
+        }
+    }
+
+    /// 柠檬去实体清单化一次性无损迁移：将历史手动设入 `list_id = lemon` 的未来/未逾期任务平滑回迁至收集箱（保留原排期与死线）
+    public func migrateMisassignedFutureLemonTasksIfNeeded(todayYMD: String, in tz: TimeZone) {
+        if getMeta("lemon_dematerialized_v1") == "1" { return }
+        try? db.inTransaction { conn in
+            let lStmt = try SQLiteDatabase.prepare(conn, sql: "SELECT id FROM lists WHERE kind = 'lemon' LIMIT 1;")
+            defer { sqlite3_finalize(lStmt) }
+            guard sqlite3_step(lStmt) == SQLITE_ROW, let lemonID = SQLiteDatabase.colInt(lStmt, 0) else { return }
+
+            let qStmt = try SQLiteDatabase.prepare(
+                conn,
+                sql: "SELECT id, plan_at, due_at FROM tasks WHERE list_id = ? AND deleted_at IS NULL;"
+            )
+            defer { sqlite3_finalize(qStmt) }
+            SQLiteDatabase.bindInt(qStmt, index: 1, lemonID)
+            var migrateIDs: [Int] = []
+            while sqlite3_step(qStmt) == SQLITE_ROW {
+                guard let tid = SQLiteDatabase.colInt(qStmt, 0) else { continue }
+                // 将所有误绑在实体 `柠檬` 清单的任务回迁至收集箱（已逾期的任务仍按 `effYMD < todayYMD` 自动出现在柠檬逾期视图，改期到明天后则不再顶着逾期柠檬图标！）
+                migrateIDs.append(tid)
+            }
+            for tid in migrateIDs {
+                let u = try SQLiteDatabase.prepare(conn, sql: "UPDATE tasks SET list_id = NULL, prev_id = NULL WHERE id = ?;")
+                defer { sqlite3_finalize(u) }
+                SQLiteDatabase.bindInt(u, index: 1, tid)
+                try SQLiteDatabase.stepDone(u, conn, context: "回迁实体柠檬清单任务 #\(tid)")
+            }
+            let meta = try SQLiteDatabase.prepare(
+                conn,
+                sql: "INSERT INTO kv_meta (key, value) VALUES ('lemon_dematerialized_v1', '1') ON CONFLICT(key) DO UPDATE SET value = '1';"
+            )
+            defer { sqlite3_finalize(meta) }
+            try SQLiteDatabase.stepDone(meta, conn, context: "标记柠檬去实体化迁移完成")
+        }
+    }
+
+    public func setTaskTags(taskID: Int, tagNames: [String]) throws -> TaskItem {
+        let cleaned = Array(
+            NSOrderedSet(
+                array: tagNames
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "") }
+                    .filter { !$0.isEmpty }
+            )
+        ).compactMap { $0 as? String }.prefix(10)
+
+        let nowISO = TimeZoneHelper.formatISO(Date())
+        try db.inTransaction { conn in
+            let del = try SQLiteDatabase.prepare(conn, sql: "DELETE FROM task_tags WHERE task_id = ?;")
+            defer { sqlite3_finalize(del) }
+            SQLiteDatabase.bindInt(del, index: 1, taskID)
+            try SQLiteDatabase.stepDone(del, conn, context: "重设任务标签 #\(taskID)")
+
+            for name in cleaned {
+                let tag = try getOrCreateTagInTx(conn, name: name)
+                let bind = try SQLiteDatabase.prepare(conn, sql: "INSERT OR IGNORE INTO task_tags (task_id, tag_id) VALUES (?, ?);")
+                defer { sqlite3_finalize(bind) }
+                SQLiteDatabase.bindInt(bind, index: 1, taskID)
+                SQLiteDatabase.bindInt(bind, index: 2, tag.id)
+                try SQLiteDatabase.stepDone(bind, conn, context: "绑定任务标签")
+            }
+
+            let touch = try SQLiteDatabase.prepare(conn, sql: "UPDATE tasks SET updated_at = ? WHERE id = ?;")
+            defer { sqlite3_finalize(touch) }
+            SQLiteDatabase.bindText(touch, index: 1, nowISO)
+            SQLiteDatabase.bindInt(touch, index: 2, taskID)
+            try SQLiteDatabase.stepDone(touch, conn, context: "更新标签时间戳")
+        }
+        guard let updated = try fetchTask(byID: taskID) else {
+            throw SQLiteDatabase.DBError.stepFailed("更新标签后读取任务 #\(taskID) 失败")
+        }
+        return updated
     }
 
     public func fetchTags() throws -> [TaskTag] {
@@ -369,22 +600,89 @@ public final class LocalTaskRepository: @unchecked Sendable {
     }
 
     public func fetchSubtasks(parentID: Int) throws -> [TaskItem] {
-        let all = try fetchAllActiveTasksRaw()
-        return all
-            .filter { $0.parent_id == parentID }
-            .sorted { a, b in
-                if a.status != b.status { return a.status == .pending }
-                if a.sort_order != b.sort_order { return a.sort_order < b.sort_order }
-                return a.id < b.id
-            }
+        try fetchSubtasksMap(parentIDs: [parentID])[parentID] ?? []
     }
 
-    /// 获取「今天」完整任务集（过滤已软删任务的完成日志，并为循环完成投影附带真实 `backingTaskID` 与 `completionLogID`）
+    /// 走 `idx_tasks_parent` 索引一次性批量查询指定父任务集合的子任务（彻底消灭 K 次全表扫描）
+    public func fetchSubtasksMap(parentIDs: [Int]) throws -> [Int: [TaskItem]] {
+        let unique = Array(Set(parentIDs))
+        if unique.isEmpty { return [:] }
+        return try db.performSync { conn in
+            var listMap: [Int: TaskList] = [:]
+            let lStmt = try SQLiteDatabase.prepare(conn, sql: "SELECT id, name, kind, color, sort_order FROM lists;")
+            defer { sqlite3_finalize(lStmt) }
+            while sqlite3_step(lStmt) == SQLITE_ROW {
+                let lid = SQLiteDatabase.colInt(lStmt, 0) ?? 0
+                listMap[lid] = TaskList(
+                    id: lid,
+                    name: SQLiteDatabase.colString(lStmt, 1) ?? "",
+                    kind: ListKind(rawValue: SQLiteDatabase.colString(lStmt, 2) ?? "custom") ?? .custom,
+                    color: SQLiteDatabase.colString(lStmt, 3) ?? "#86632F",
+                    sort_order: SQLiteDatabase.colInt(lStmt, 4) ?? 0
+                )
+            }
+
+            let placeholders = Array(repeating: "?", count: unique.count).joined(separator: ",")
+            let sql = """
+            SELECT id, client_temp_id, list_id, parent_id, prev_id, title, notes, priority,
+                   due_at, plan_at, reminder_at, remind_offset_min, duration_min, bucket,
+                   recur_json, status, completed_at, sort_order, streak
+            FROM tasks
+            WHERE deleted_at IS NULL AND parent_id IN (\(placeholders))
+            ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END ASC, sort_order ASC, id ASC;
+            """
+            let stmt = try SQLiteDatabase.prepare(conn, sql: sql)
+            defer { sqlite3_finalize(stmt) }
+            for (i, pid) in unique.enumerated() {
+                SQLiteDatabase.bindInt(stmt, index: Int32(i + 1), pid)
+            }
+
+            let dec = JSONDecoder()
+            var out: [Int: [TaskItem]] = [:]
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let id = SQLiteDatabase.colInt(stmt, 0) ?? 0
+                let listID = SQLiteDatabase.colInt(stmt, 2)
+                let parentID = SQLiteDatabase.colInt(stmt, 3) ?? 0
+                let recur = SQLiteDatabase.colString(stmt, 14)
+                    .flatMap { $0.data(using: .utf8) }
+                    .flatMap { try? dec.decode(RecurRule.self, from: $0) }
+                let streak = SQLiteDatabase.colInt(stmt, 18)
+                let item = TaskItem(
+                    id: id,
+                    clientTempID: SQLiteDatabase.colString(stmt, 1),
+                    list_id: listID,
+                    parent_id: parentID,
+                    prev_id: SQLiteDatabase.colInt(stmt, 4),
+                    title: SQLiteDatabase.colString(stmt, 5) ?? "",
+                    notes: SQLiteDatabase.colString(stmt, 6) ?? "",
+                    priority: SQLiteDatabase.colInt(stmt, 7) ?? 0,
+                    due_at: SQLiteDatabase.colString(stmt, 8),
+                    plan_at: SQLiteDatabase.colString(stmt, 9),
+                    reminder_at: SQLiteDatabase.colString(stmt, 10),
+                    remind_offset_min: SQLiteDatabase.colInt(stmt, 11),
+                    duration_min: SQLiteDatabase.colInt(stmt, 12),
+                    bucket: TaskBucket(rawValue: SQLiteDatabase.colString(stmt, 13) ?? "active") ?? .active,
+                    recur: recur,
+                    status: TaskStatus(rawValue: SQLiteDatabase.colString(stmt, 15) ?? "pending") ?? .pending,
+                    completed_at: SQLiteDatabase.colString(stmt, 16),
+                    sort_order: SQLiteDatabase.colInt(stmt, 17) ?? 0,
+                    list: listID.flatMap { listMap[$0] },
+                    tags: [],
+                    streak: (streak ?? 0) > 0 ? streak : nil
+                )
+                out[parentID, default: []].append(item)
+            }
+            return out
+        }
+    }
+
+    /// 获取「今天」完整任务集（利用 `completed_at` 窗口下推过滤历史已完成数据，保留 100% 今日完成并集与延续链精度）
     public func fetchTodayTasks(todayYMD: String, in tz: TimeZone) throws -> [TaskItem] {
-        let rawAll = try fetchAllActiveTasksRaw()
+        let (winStart, winEnd) = Self.utcWindow(aroundYMD: todayYMD, padDaysBefore: 2, padDaysAfter: 2, in: tz)
+        let rawAll = try fetchWindowedActiveTasksRaw(completedFromISO: winStart, completedToISO: winEnd)
         let subtaskIDs = Set(rawAll.filter { $0.parent_id != nil }.map(\.id))
         let all = rawAll.filter { $0.parent_id == nil }
-        let deletedIDs = try fetchSoftDeletedTaskIDs()
+        let masterByID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
         var base = all.filter { task in
             if task.bucket == .someday && task.status == .pending { return false }
             if task.status == .done {
@@ -401,12 +699,12 @@ public final class LocalTaskRepository: @unchecked Sendable {
 
         let alreadyDoneTaskIDs = Set(base.filter { $0.status == .done }.map(\.id))
         let listByKind = Dictionary(uniqueKeysWithValues: (try? fetchAllListsSimple())?.map { ($0.kind, $0) } ?? [])
-        let logs = try fetchActiveCompletionLogs(excludingDeletedIDs: deletedIDs.union(subtaskIDs))
+        let logs = try fetchWindowedCompletionLogs(fromISO: winStart, toISO: winEnd, excludingSubtaskIDs: subtaskIDs)
 
         for log in logs {
             guard TimeZoneHelper.ymd(of: log.completed_at, in: tz) == todayYMD,
                   !alreadyDoneTaskIDs.contains(log.task_id) else { continue }
-            let liveMaster = all.first(where: { $0.id == log.task_id })
+            let liveMaster = masterByID[log.task_id]
             // 若底层任务存在、且不是循环任务、且当前处于 pending（极端历史脏日志兜底），不合成重复行
             if let master = liveMaster, master.recur == nil && master.status == .pending {
                 continue
@@ -438,10 +736,11 @@ public final class LocalTaskRepository: @unchecked Sendable {
         if dayYMD == todayYMD {
             return try fetchTodayTasks(todayYMD: todayYMD, in: tz)
         }
-        let rawAll = try fetchAllActiveTasksRaw()
+        let (winStart, winEnd) = Self.utcWindow(aroundYMD: dayYMD, padDaysBefore: 2, padDaysAfter: 2, in: tz)
+        let rawAll = try fetchWindowedActiveTasksRaw(completedFromISO: winStart, completedToISO: winEnd)
         let subtaskIDs = Set(rawAll.filter { $0.parent_id != nil }.map(\.id))
         let all = rawAll.filter { $0.parent_id == nil }
-        let deletedIDs = try fetchSoftDeletedTaskIDs().union(subtaskIDs)
+        let masterByID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
         guard let (y, m, d) = TimeZoneHelper.parseYMD(dayYMD) else { return [] }
         let dayStart = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: 0, minute: 0, second: 0, in: tz))
         let dayEnd = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: 23, minute: 59, second: 59, in: tz))
@@ -483,10 +782,10 @@ public final class LocalTaskRepository: @unchecked Sendable {
         // 历史某日的循环打卡记录
         if dayYMD < todayYMD {
             let listByKind = Dictionary(uniqueKeysWithValues: (try? fetchAllListsSimple())?.map { ($0.kind, $0) } ?? [])
-            for log in try fetchActiveCompletionLogs(excludingDeletedIDs: deletedIDs) {
+            for log in try fetchWindowedCompletionLogs(fromISO: winStart, toISO: winEnd, excludingSubtaskIDs: subtaskIDs) {
                 guard TimeZoneHelper.ymd(of: log.completed_at, in: tz) == dayYMD,
                       !doneIDsOnDay.contains(log.task_id) else { continue }
-                let master = all.first(where: { $0.id == log.task_id })
+                let master = masterByID[log.task_id]
                 let matchedList = master?.list ?? listByKind[log.list_kind]
                 result.append(TaskItem(
                     id: -900_000 - log.id,
@@ -521,12 +820,13 @@ public final class LocalTaskRepository: @unchecked Sendable {
 
         let rangeStartISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: fy, month: fm, day: fd, hour: 0, minute: 0, second: 0, in: tz))
         let rangeEndISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ly, month: lm, day: ld, hour: 23, minute: 59, second: 59, in: tz))
+        let padStartISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: fy, month: fm, day: fd, hour: 0, minute: 0, second: 0, in: tz).addingTimeInterval(-86_400 * 2))
+        let padEndISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ly, month: lm, day: ld, hour: 23, minute: 59, second: 59, in: tz).addingTimeInterval(86_400 * 2))
 
-        let rawAll = try fetchAllActiveTasksRaw()
+        let rawAll = try fetchWindowedActiveTasksRaw(completedFromISO: padStartISO, completedToISO: padEndISO)
         let subtaskIDs = Set(rawAll.filter { $0.parent_id != nil }.map(\.id))
         let all = rawAll.filter { $0.parent_id == nil }
-        let deletedIDs = try fetchSoftDeletedTaskIDs()
-        let completionLogs = try fetchActiveCompletionLogs(excludingDeletedIDs: deletedIDs.union(subtaskIDs))
+        let completionLogs = try fetchWindowedCompletionLogs(fromISO: padStartISO, toISO: padEndISO, excludingSubtaskIDs: subtaskIDs)
 
         var dotsByDay: [String: [CalendarCellDot]] = [:]
         var doneByDay: [String: Int] = [:]
@@ -612,50 +912,74 @@ public final class LocalTaskRepository: @unchecked Sendable {
     // MARK: - 节气藏印汇总、非循环逾期清酸队列与「寻签令」全文检索
 
     /// 聚合全年每日收果记录（顶层非软删 `completions` ∪ 未落入日志的顶层 `done` 任务），供二十四节气藏印匣推演
+    /// 聚合全年每日收果记录（纯投影 SQL 索引扫描，无需反序列化全表 TaskItem / JSON / 标签）
     public func fetchDailyCompletionSummaries(in tz: TimeZone) throws -> [SeasonalSealEngine.CompletionDayRecord] {
-        let rawAll = try fetchAllActiveTasksRaw()
-        let subtaskIDs = Set(rawAll.filter { $0.parent_id != nil }.map(\.id))
-        let topAll = rawAll.filter { $0.parent_id == nil }
-        let deletedIDs = try fetchSoftDeletedTaskIDs()
-        let completionLogs = try fetchActiveCompletionLogs(excludingDeletedIDs: deletedIDs.union(subtaskIDs))
+        try db.performSync { conn in
+            var countByDay: [String: Int] = [:]
+            var sampleByDay: [String: String] = [:]
+            var loggedDoneTaskDay = Set<String>()
 
-        var countByDay: [String: Int] = [:]
-        var sampleByDay: [String: String] = [:]
-        var loggedDoneTaskDay = Set<String>()
-
-        for log in completionLogs {
-            guard let ymd = TimeZoneHelper.ymd(of: log.completed_at, in: tz) else { continue }
-            loggedDoneTaskDay.insert("\(ymd)#\(log.task_id)")
-            countByDay[ymd, default: 0] += 1
-            if sampleByDay[ymd] == nil && !log.task_title.isEmpty {
-                sampleByDay[ymd] = log.task_title
-            }
-        }
-
-        for task in topAll where task.status == .done {
-            guard let ymd = TimeZoneHelper.ymd(of: task.completed_at, in: tz) else { continue }
-            let key = "\(ymd)#\(task.id)"
-            if !loggedDoneTaskDay.contains(key) {
+            let logStmt = try SQLiteDatabase.prepare(
+                conn,
+                sql: """
+                SELECT c.task_id, c.task_title, c.completed_at
+                FROM completions c
+                LEFT JOIN tasks t ON t.id = c.task_id
+                WHERE t.id IS NULL OR (t.deleted_at IS NULL AND t.parent_id IS NULL)
+                ORDER BY c.id ASC;
+                """
+            )
+            defer { sqlite3_finalize(logStmt) }
+            while sqlite3_step(logStmt) == SQLITE_ROW {
+                let tid = SQLiteDatabase.colInt(logStmt, 0) ?? 0
+                let title = SQLiteDatabase.colString(logStmt, 1) ?? ""
+                let compISO = SQLiteDatabase.colString(logStmt, 2)
+                guard let ymd = TimeZoneHelper.ymd(of: compISO, in: tz) else { continue }
+                loggedDoneTaskDay.insert("\(ymd)#\(tid)")
                 countByDay[ymd, default: 0] += 1
-                if sampleByDay[ymd] == nil && !task.title.isEmpty {
-                    sampleByDay[ymd] = task.title
+                if sampleByDay[ymd] == nil && !title.isEmpty {
+                    sampleByDay[ymd] = title
                 }
             }
-        }
 
-        return countByDay.keys.sorted().map { ymd in
-            SeasonalSealEngine.CompletionDayRecord(
-                dayYMD: ymd,
-                count: countByDay[ymd] ?? 0,
-                sampleTitle: sampleByDay[ymd]
+            let doneStmt = try SQLiteDatabase.prepare(
+                conn,
+                sql: """
+                SELECT id, title, completed_at
+                FROM tasks
+                WHERE deleted_at IS NULL AND parent_id IS NULL AND status = 'done' AND completed_at IS NOT NULL
+                ORDER BY id ASC;
+                """
             )
+            defer { sqlite3_finalize(doneStmt) }
+            while sqlite3_step(doneStmt) == SQLITE_ROW {
+                let tid = SQLiteDatabase.colInt(doneStmt, 0) ?? 0
+                let title = SQLiteDatabase.colString(doneStmt, 1) ?? ""
+                let compISO = SQLiteDatabase.colString(doneStmt, 2)
+                guard let ymd = TimeZoneHelper.ymd(of: compISO, in: tz) else { continue }
+                let key = "\(ymd)#\(tid)"
+                if !loggedDoneTaskDay.contains(key) {
+                    countByDay[ymd, default: 0] += 1
+                    if sampleByDay[ymd] == nil && !title.isEmpty {
+                        sampleByDay[ymd] = title
+                    }
+                }
+            }
+
+            return countByDay.keys.sorted().map { ymd in
+                SeasonalSealEngine.CompletionDayRecord(
+                    dayYMD: ymd,
+                    count: countByDay[ymd] ?? 0,
+                    sampleTitle: sampleByDay[ymd]
+                )
+            }
         }
     }
 
-    /// 获取当前所有可进入 3D「清酸台」重排的非循环顶层逾期待办（遵守 `AGENTS.md`：循环任务不进入自动改期）
+    /// 获取当前所有可进入逾期整理重排的非循环顶层逾期待办（仅查询 pending 任务，彻底跳过历史已完成表）
     public func fetchOverduePendingTasks(todayYMD: String, in tz: TimeZone) throws -> [TaskItem] {
-        let topAll = try fetchAllActiveTasksRaw().filter { $0.parent_id == nil }
-        let overdue = topAll.filter { task in
+        let topPending = try fetchWindowedActiveTasksRaw(pendingOnly: true).filter { $0.parent_id == nil }
+        let overdue = topPending.filter { task in
             guard task.status == .pending,
                   task.bucket == .active,
                   task.recur == nil,
@@ -670,6 +994,116 @@ public final class LocalTaskRepository: @unchecked Sendable {
             let by = TimeZoneHelper.ymd(of: b.effectiveISO, in: tz) ?? todayYMD
             if ay != by { return ay < by }
             return Self.compareTasksForDisplay(a, b, todayYMD: todayYMD, in: tz)
+        }
+    }
+
+    /// 获取「暂缓阁（Someday）」中全部未排期的暂不安排任务
+    public func fetchSomedayTasks() throws -> [TaskItem] {
+        try fetchWindowedActiveTasksRaw(pendingOnly: true)
+            .filter { $0.parent_id == nil && $0.status == .pending && $0.bucket == .someday }
+            .sorted { a, b in
+                if a.priority != b.priority { return a.priority > b.priority }
+                if a.sort_order != b.sort_order { return a.sort_order < b.sort_order }
+                return a.id > b.id
+            }
+    }
+
+    /// 获取「近期 N 天（Upcoming）」按日分组任务与循环虚拟实例流（打通跨日日程视野）
+    public func fetchUpcomingDayGroups(todayYMD: String, daysAhead: Int = 14, in tz: TimeZone) throws -> [(ymd: String, items: [TaskItem])] {
+        let topPending = try fetchWindowedActiveTasksRaw(pendingOnly: true)
+            .filter { $0.parent_id == nil && $0.status == .pending && $0.bucket == .active }
+        let span = max(1, min(60, daysAhead))
+        var groups: [(ymd: String, items: [TaskItem])] = []
+
+        for offset in 1...span {
+            let dayYMD = TimeZoneHelper.shiftYMD(todayYMD, days: offset)
+            guard let (y, m, d) = TimeZoneHelper.parseYMD(dayYMD) else { continue }
+            let dayStart = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: 0, minute: 0, second: 0, in: tz))
+            let dayEnd = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: 23, minute: 59, second: 59, in: tz))
+
+            var dayItems: [TaskItem] = []
+            for task in topPending {
+                if let effYMD = TimeZoneHelper.ymd(of: task.effectiveISO, in: tz), effYMD == dayYMD {
+                    dayItems.append(task)
+                    continue
+                }
+                if let rule = task.recur, let seedISO = task.due_at {
+                    let hits = RecurrenceEngine.virtualOccurrences(
+                        rule: rule,
+                        seedISO: seedISO,
+                        fromISO: dayStart,
+                        toISO: dayEnd,
+                        in: tz
+                    )
+                    if let firstISO = hits.first {
+                        var virtualCopy = task
+                        virtualCopy.due_at = firstISO
+                        virtualCopy.plan_at = nil
+                        virtualCopy.virtualOccurrence = true
+                        dayItems.append(virtualCopy)
+                    }
+                }
+            }
+            if !dayItems.isEmpty {
+                let sorted = dayItems.sorted { Self.compareTasksForDisplay($0, $1, todayYMD: dayYMD, in: tz) }
+                groups.append((ymd: dayYMD, items: sorted))
+            }
+        }
+        return groups
+    }
+
+    /// 获取「回收站（最近删除）」顶层软删任务列表
+    public func fetchDeletedTrashTasks(limit: Int = 60) throws -> [DeletedTrashItem] {
+        try db.performSync { conn in
+            let sql = """
+            SELECT k.id, k.title, k.deleted_at, l.name, l.color, l.kind,
+                   (SELECT COUNT(*) FROM tasks sub WHERE sub.parent_id = k.id AND sub.deleted_at = k.deleted_at)
+            FROM tasks k
+            LEFT JOIN lists l ON l.id = k.list_id
+            WHERE k.deleted_at IS NOT NULL AND k.parent_id IS NULL
+            ORDER BY k.deleted_at DESC, k.id DESC
+            LIMIT ?;
+            """
+            let stmt = try SQLiteDatabase.prepare(conn, sql: sql)
+            defer { sqlite3_finalize(stmt) }
+            SQLiteDatabase.bindInt(stmt, index: 1, max(1, limit))
+            var out: [DeletedTrashItem] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let id = SQLiteDatabase.colInt(stmt, 0) ?? 0
+                let title = SQLiteDatabase.colString(stmt, 1) ?? ""
+                let delAt = SQLiteDatabase.colString(stmt, 2) ?? ""
+                let lName = SQLiteDatabase.colString(stmt, 3)
+                let lColor = SQLiteDatabase.colString(stmt, 4)
+                let lKindRaw = SQLiteDatabase.colString(stmt, 5)
+                let fk = lKindRaw.flatMap(ListKind.init(rawValue:))?.fruit
+                let subCnt = SQLiteDatabase.colInt(stmt, 6) ?? 0
+                out.append(DeletedTrashItem(
+                    id: id,
+                    title: title,
+                    listName: lName,
+                    listColor: lColor,
+                    fruitKind: fk,
+                    deletedAt: delAt,
+                    subtaskCount: subCnt
+                ))
+            }
+            return out
+        }
+    }
+
+    public func permanentlyDeleteTrashTask(id: Int) throws {
+        try db.inTransaction { conn in
+            let del = try SQLiteDatabase.prepare(conn, sql: "DELETE FROM tasks WHERE (id = ? OR parent_id = ?) AND deleted_at IS NOT NULL;")
+            defer { sqlite3_finalize(del) }
+            SQLiteDatabase.bindInt(del, index: 1, id)
+            SQLiteDatabase.bindInt(del, index: 2, id)
+            try SQLiteDatabase.stepDone(del, conn, context: "彻底删除回收站任务 #\(id)")
+        }
+    }
+
+    public func emptyTrash() throws {
+        try db.inTransaction { conn in
+            try SQLiteDatabase.execRaw(conn, sql: "DELETE FROM tasks WHERE deleted_at IS NOT NULL;")
         }
     }
 
@@ -1200,7 +1634,7 @@ public final class LocalTaskRepository: @unchecked Sendable {
         return try fetchTask(byID: resolvedTaskID)
     }
 
-    public func softDeleteTask(id: Int) throws -> String {
+    public func softDeleteTask(id: Int, sharedStamp: String? = nil) throws -> String {
         let realID = id <= -900_000 ? (-900_000 - id) : id
         if id <= -900_000 {
             // 若针对合成循环打卡行单独点抹去，仅移除该次打卡记录
@@ -1210,10 +1644,10 @@ public final class LocalTaskRepository: @unchecked Sendable {
                 SQLiteDatabase.bindInt(del, index: 1, realID)
                 try SQLiteDatabase.stepDone(del, conn, context: "删除单次打卡日志")
             }
-            return TimeZoneHelper.formatISO(Date())
+            return sharedStamp ?? TimeZoneHelper.formatISO(Date())
         }
 
-        let stamp = TimeZoneHelper.formatISO(Date())
+        let stamp = sharedStamp ?? TimeZoneHelper.formatISO(Date())
         try db.inTransaction { conn in
             let stmt = try SQLiteDatabase.prepare(
                 conn,
@@ -1296,8 +1730,143 @@ public final class LocalTaskRepository: @unchecked Sendable {
         }
     }
 
+    /// 按主键 $O(1)$ 索引点查单条任务（附带其所属清单、标签、子任务进度与所在延续链，彻底告别全表扫描）
     public func fetchTask(byID id: Int) throws -> TaskItem? {
-        try fetchAllActiveTasksRaw().first { $0.id == id }
+        try db.performSync { (conn) -> TaskItem? in
+            let sql = """
+            SELECT k.id, k.client_temp_id, k.list_id, k.parent_id, k.prev_id, k.title, k.notes, k.priority,
+                   k.due_at, k.plan_at, k.reminder_at, k.remind_offset_min, k.duration_min, k.bucket,
+                   k.recur_json, k.status, k.completed_at, k.sort_order, k.streak,
+                   l.name, l.kind, l.color, l.sort_order
+            FROM tasks k
+            LEFT JOIN lists l ON l.id = k.list_id
+            WHERE k.id = ? AND k.deleted_at IS NULL
+            LIMIT 1;
+            """
+            let stmt = try SQLiteDatabase.prepare(conn, sql: sql)
+            defer { sqlite3_finalize(stmt) }
+            SQLiteDatabase.bindInt(stmt, index: 1, id)
+            guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+
+            let tid = SQLiteDatabase.colInt(stmt, 0) ?? id
+            let listID = SQLiteDatabase.colInt(stmt, 2)
+            let parentID = SQLiteDatabase.colInt(stmt, 3)
+            let prevID = SQLiteDatabase.colInt(stmt, 4)
+            let recur = SQLiteDatabase.colString(stmt, 14)
+                .flatMap { $0.data(using: .utf8) }
+                .flatMap { try? JSONDecoder().decode(RecurRule.self, from: $0) }
+            let streak = SQLiteDatabase.colInt(stmt, 18)
+
+            var taskList: TaskList?
+            if let lid = listID, let lName = SQLiteDatabase.colString(stmt, 19) {
+                taskList = TaskList(
+                    id: lid,
+                    name: lName,
+                    kind: ListKind(rawValue: SQLiteDatabase.colString(stmt, 20) ?? "custom") ?? .custom,
+                    color: SQLiteDatabase.colString(stmt, 21) ?? "#86632F",
+                    sort_order: SQLiteDatabase.colInt(stmt, 22) ?? 0
+                )
+            }
+
+            var tags: [TaskTag] = []
+            let tStmt = try SQLiteDatabase.prepare(
+                conn,
+                sql: "SELECT g.id, g.name, g.color FROM task_tags tt JOIN tags g ON g.id = tt.tag_id WHERE tt.task_id = ? ORDER BY g.name ASC;"
+            )
+            defer { sqlite3_finalize(tStmt) }
+            SQLiteDatabase.bindInt(tStmt, index: 1, tid)
+            while sqlite3_step(tStmt) == SQLITE_ROW {
+                tags.append(TaskTag(
+                    id: SQLiteDatabase.colInt(tStmt, 0) ?? 0,
+                    name: SQLiteDatabase.colString(tStmt, 1) ?? "",
+                    color: SQLiteDatabase.colString(tStmt, 2) ?? "#86632F"
+                ))
+            }
+
+            var subSummary: SubtaskSummary?
+            if parentID == nil {
+                let sStmt = try SQLiteDatabase.prepare(
+                    conn,
+                    sql: "SELECT COUNT(*), COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) FROM tasks WHERE parent_id = ? AND deleted_at IS NULL;"
+                )
+                defer { sqlite3_finalize(sStmt) }
+                SQLiteDatabase.bindInt(sStmt, index: 1, tid)
+                if sqlite3_step(sStmt) == SQLITE_ROW {
+                    let total = SQLiteDatabase.colInt(sStmt, 0) ?? 0
+                    let done = SQLiteDatabase.colInt(sStmt, 1) ?? 0
+                    if total > 0 {
+                        subSummary = SubtaskSummary(done: done, total: total)
+                    }
+                }
+            }
+
+            var chainInfo: ChainInfo?
+            if parentID == nil {
+                var hasNext = false
+                let nChk = try SQLiteDatabase.prepare(conn, sql: "SELECT 1 FROM tasks WHERE prev_id = ? AND deleted_at IS NULL AND parent_id IS NULL LIMIT 1;")
+                defer { sqlite3_finalize(nChk) }
+                SQLiteDatabase.bindInt(nChk, index: 1, tid)
+                if sqlite3_step(nChk) == SQLITE_ROW { hasNext = true }
+
+                if prevID != nil || hasNext {
+                    var seen = Set<Int>([tid])
+                    var backward: [(id: Int, done: Bool)] = []
+                    var curPrev = prevID
+                    while let p = curPrev, !seen.contains(p) {
+                        let pStmt = try SQLiteDatabase.prepare(conn, sql: "SELECT prev_id, status FROM tasks WHERE id = ? AND deleted_at IS NULL AND parent_id IS NULL LIMIT 1;")
+                        defer { sqlite3_finalize(pStmt) }
+                        SQLiteDatabase.bindInt(pStmt, index: 1, p)
+                        guard sqlite3_step(pStmt) == SQLITE_ROW else { break }
+                        let pDone = (SQLiteDatabase.colString(pStmt, 1) == "done")
+                        backward.append((p, pDone))
+                        seen.insert(p)
+                        curPrev = SQLiteDatabase.colInt(pStmt, 0)
+                    }
+                    let selfDone = (SQLiteDatabase.colString(stmt, 15) == "done")
+                    var chainNodes: [(id: Int, done: Bool)] = Array(backward.reversed()) + [(tid, selfDone)]
+                    var curTail = tid
+                    while true {
+                        let fStmt = try SQLiteDatabase.prepare(conn, sql: "SELECT id, status FROM tasks WHERE prev_id = ? AND deleted_at IS NULL AND parent_id IS NULL ORDER BY id ASC LIMIT 1;")
+                        defer { sqlite3_finalize(fStmt) }
+                        SQLiteDatabase.bindInt(fStmt, index: 1, curTail)
+                        guard sqlite3_step(fStmt) == SQLITE_ROW, let nID = SQLiteDatabase.colInt(fStmt, 0), !seen.contains(nID) else { break }
+                        let nDone = (SQLiteDatabase.colString(fStmt, 1) == "done")
+                        chainNodes.append((nID, nDone))
+                        seen.insert(nID)
+                        curTail = nID
+                    }
+                    if chainNodes.count >= 2, let pos0 = chainNodes.firstIndex(where: { $0.id == tid }) {
+                        chainInfo = ChainInfo(pos: pos0 + 1, total: chainNodes.count, lit: chainNodes.map(\.done))
+                    }
+                }
+            }
+
+            return TaskItem(
+                id: tid,
+                clientTempID: SQLiteDatabase.colString(stmt, 1),
+                list_id: listID,
+                parent_id: parentID,
+                prev_id: prevID,
+                chain: chainInfo,
+                title: SQLiteDatabase.colString(stmt, 5) ?? "",
+                notes: SQLiteDatabase.colString(stmt, 6) ?? "",
+                priority: SQLiteDatabase.colInt(stmt, 7) ?? 0,
+                due_at: SQLiteDatabase.colString(stmt, 8),
+                plan_at: SQLiteDatabase.colString(stmt, 9),
+                reminder_at: SQLiteDatabase.colString(stmt, 10),
+                remind_offset_min: SQLiteDatabase.colInt(stmt, 11),
+                duration_min: SQLiteDatabase.colInt(stmt, 12),
+                bucket: TaskBucket(rawValue: SQLiteDatabase.colString(stmt, 13) ?? "active") ?? .active,
+                recur: recur,
+                status: TaskStatus(rawValue: SQLiteDatabase.colString(stmt, 15) ?? "pending") ?? .pending,
+                completed_at: SQLiteDatabase.colString(stmt, 16),
+                sort_order: SQLiteDatabase.colInt(stmt, 17) ?? 0,
+                list: taskList,
+                subtasks: subSummary ?? SubtaskSummary(),
+                tags: tags,
+                streak: (streak ?? 0) > 0 ? streak : nil
+            )
+        }
     }
 
     // MARK: - 联机缓存合并与 Outbox 离线队列（含永久错误隔离与恢复）
@@ -1569,10 +2138,13 @@ public final class LocalTaskRepository: @unchecked Sendable {
         tags: [TaskTag],
         tasks: [TaskItem],
         todayRecurringCompletions: [CompletionLogItem] = [],
-        remoteCalendarSubscriptions: [RemoteCalendarSubscription]? = nil
+        remoteCalendarSubscriptions: [RemoteCalendarSubscription]? = nil,
+        syncEpoch: Int? = nil,
+        syncSeq: Int? = nil
     ) throws {
         let nowISO = TimeZoneHelper.formatISO(Date())
         try db.inTransaction { conn in
+            try SQLiteDatabase.execRaw(conn, sql: "DELETE FROM deferred_parent_links;")
             try SQLiteDatabase.execRaw(conn, sql: "DELETE FROM task_tags WHERE task_id > 0;")
             try SQLiteDatabase.execRaw(conn, sql: "DELETE FROM tasks WHERE id > 0;")
             try SQLiteDatabase.execRaw(conn, sql: "DELETE FROM lists;")
@@ -1584,10 +2156,11 @@ public final class LocalTaskRepository: @unchecked Sendable {
             for tag in tags {
                 try Self.upsertTagInTx(conn, tag: tag, nowISO: nowISO)
             }
-            let sortedTasks = tasks.sorted { ($0.parent_id ?? 0) < ($1.parent_id ?? 0) }
+            let sortedTasks = tasks.sorted { ($0.parent_id == nil ? 0 : 1) < ($1.parent_id == nil ? 0 : 1) }
             for task in sortedTasks {
                 try Self.upsertTaskInTx(conn, task: task, nowISO: nowISO)
             }
+            try Self.resolveDeferredParentLinksInTx(conn)
 
             // 将远端今日已打卡的循环任务写入本地 `completions`（不覆盖 `pending` 循环母任务！）
             for log in todayRecurringCompletions {
@@ -1625,10 +2198,20 @@ public final class LocalTaskRepository: @unchecked Sendable {
                     try Self.upsertRemoteCalSubInTx(conn, remoteSub: rSub, nowISO: nowISO)
                 }
             }
+            if let ep = syncEpoch {
+                try Self.setMetaInTx(conn, key: "sync_epoch", value: String(ep))
+            }
+            if let sq = syncSeq {
+                try Self.setMetaInTx(conn, key: "sync_seq", value: String(sq))
+            }
         }
     }
 
-    public func applyIncrementalDelta(_ pull: SyncPullResponse) throws {
+    public func applyIncrementalDelta(
+        _ pull: SyncPullResponse,
+        syncEpoch: Int? = nil,
+        syncSeq: Int? = nil
+    ) throws {
         let nowISO = TimeZoneHelper.formatISO(Date())
         try db.inTransaction { conn in
             for list in (pull.upserts.lists ?? []) {
@@ -1637,10 +2220,11 @@ public final class LocalTaskRepository: @unchecked Sendable {
             for tag in (pull.upserts.tags ?? []) {
                 try Self.upsertTagInTx(conn, tag: tag, nowISO: nowISO)
             }
-            let sortedTasks = (pull.upserts.tasks ?? []).sorted { ($0.parent_id ?? 0) < ($1.parent_id ?? 0) }
+            let sortedTasks = (pull.upserts.tasks ?? []).sorted { ($0.parent_id == nil ? 0 : 1) < ($1.parent_id == nil ? 0 : 1) }
             for task in sortedTasks {
                 try Self.upsertTaskInTx(conn, task: task, nowISO: nowISO)
             }
+            try Self.resolveDeferredParentLinksInTx(conn)
             for rSub in (pull.upserts.cal_subs ?? []) {
                 try Self.upsertRemoteCalSubInTx(conn, remoteSub: rSub, nowISO: nowISO)
             }
@@ -1673,6 +2257,12 @@ public final class LocalTaskRepository: @unchecked Sendable {
                 default:
                     break
                 }
+            }
+            if let ep = syncEpoch {
+                try Self.setMetaInTx(conn, key: "sync_epoch", value: String(ep))
+            }
+            if let sq = syncSeq {
+                try Self.setMetaInTx(conn, key: "sync_seq", value: String(sq))
             }
         }
     }
@@ -1993,7 +2583,63 @@ public final class LocalTaskRepository: @unchecked Sendable {
         }
     }
 
+    private static func utcWindow(aroundYMD ymd: String, padDaysBefore: Int, padDaysAfter: Int, in tz: TimeZone) -> (String, String) {
+        let startYMD = TimeZoneHelper.shiftYMD(ymd, days: -padDaysBefore)
+        let endYMD = TimeZoneHelper.shiftYMD(ymd, days: padDaysAfter)
+        let (sy, sm, sd) = TimeZoneHelper.parseYMD(startYMD) ?? (1970, 1, 1)
+        let (ey, em, ed) = TimeZoneHelper.parseYMD(endYMD) ?? (2099, 12, 31)
+        let startISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: sy, month: sm, day: sd, hour: 0, minute: 0, second: 0, in: tz))
+        let endISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ey, month: em, day: ed, hour: 23, minute: 59, second: 59, in: tz))
+        return (startISO, endISO)
+    }
+
+    private func fetchWindowedCompletionLogs(
+        fromISO: String,
+        toISO: String,
+        excludingSubtaskIDs: Set<Int>
+    ) throws -> [CompletionLogItem] {
+        try db.performSync { conn in
+            let sql = """
+            SELECT c.id, c.task_id, c.task_title, c.list_kind, c.completed_at, c.previous_due_at
+            FROM completions c
+            LEFT JOIN tasks t ON t.id = c.task_id
+            WHERE c.completed_at >= ? AND c.completed_at <= ?
+              AND (t.id IS NULL OR (t.deleted_at IS NULL AND t.parent_id IS NULL))
+            ORDER BY c.id ASC;
+            """
+            let stmt = try SQLiteDatabase.prepare(conn, sql: sql)
+            defer { sqlite3_finalize(stmt) }
+            SQLiteDatabase.bindText(stmt, index: 1, fromISO)
+            SQLiteDatabase.bindText(stmt, index: 2, toISO)
+            var out: [CompletionLogItem] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let tid = SQLiteDatabase.colInt(stmt, 1) ?? 0
+                if excludingSubtaskIDs.contains(tid) { continue }
+                out.append(CompletionLogItem(
+                    id: SQLiteDatabase.colInt(stmt, 0) ?? 0,
+                    task_id: tid,
+                    task_title: SQLiteDatabase.colString(stmt, 2) ?? "",
+                    list_kind: ListKind(rawValue: SQLiteDatabase.colString(stmt, 3) ?? "none") ?? .none,
+                    completed_at: SQLiteDatabase.colString(stmt, 4) ?? "",
+                    previous_due_at: SQLiteDatabase.colString(stmt, 5)
+                ))
+            }
+            return out
+        }
+    }
+
     private func fetchAllActiveTasksRaw() throws -> [TaskItem] {
+        try fetchWindowedActiveTasksRaw(completedFromISO: nil, completedToISO: nil, pendingOnly: false)
+    }
+
+    /// 索引窗口化读取活跃任务：
+    /// - `pendingOnly = true`：仅读取未完成任务（及活跃延续链上的前驱节点以保证 `chain.lit` 精确）；
+    /// - `completedFromISO / completedToISO`：仅读取未完成任务 + 指定 UTC 时间窗内完成的任务（及它们的子任务与延续链节点），将数千条历史已完成任务挡在内存之外。
+    private func fetchWindowedActiveTasksRaw(
+        completedFromISO: String? = nil,
+        completedToISO: String? = nil,
+        pendingOnly: Bool = false
+    ) throws -> [TaskItem] {
         try db.performSync { conn in
             var listMap: [Int: TaskList] = [:]
             let lStmt = try SQLiteDatabase.prepare(conn, sql: "SELECT id, name, kind, color, sort_order FROM lists;")
@@ -2007,6 +2653,52 @@ public final class LocalTaskRepository: @unchecked Sendable {
                     color: SQLiteDatabase.colString(lStmt, 3) ?? "#86632F",
                     sort_order: SQLiteDatabase.colInt(lStmt, 4) ?? 0
                 )
+            }
+
+            let whereClause: String
+            if pendingOnly {
+                whereClause = """
+                WHERE deleted_at IS NULL AND (
+                    status = 'pending'
+                    OR prev_id IS NOT NULL
+                    OR id IN (SELECT prev_id FROM tasks WHERE prev_id IS NOT NULL AND deleted_at IS NULL)
+                    OR parent_id IN (SELECT id FROM tasks WHERE status = 'pending' AND deleted_at IS NULL)
+                )
+                """
+            } else if completedFromISO != nil && completedToISO != nil {
+                whereClause = """
+                WHERE deleted_at IS NULL AND (
+                    status = 'pending'
+                    OR (completed_at >= ? AND completed_at <= ?)
+                    OR prev_id IS NOT NULL
+                    OR id IN (SELECT prev_id FROM tasks WHERE prev_id IS NOT NULL AND deleted_at IS NULL)
+                    OR parent_id IN (
+                        SELECT id FROM tasks
+                        WHERE deleted_at IS NULL AND (status = 'pending' OR (completed_at >= ? AND completed_at <= ?))
+                    )
+                )
+                """
+            } else {
+                whereClause = "WHERE deleted_at IS NULL"
+            }
+
+            let stmt = try SQLiteDatabase.prepare(
+                conn,
+                sql: """
+                SELECT id, client_temp_id, list_id, parent_id, prev_id, title, notes, priority,
+                       due_at, plan_at, reminder_at, remind_offset_min, duration_min, bucket,
+                       recur_json, status, completed_at, sort_order, streak
+                FROM tasks
+                \(whereClause)
+                ORDER BY sort_order ASC, id ASC;
+                """
+            )
+            defer { sqlite3_finalize(stmt) }
+            if !pendingOnly, let cFrom = completedFromISO, let cTo = completedToISO {
+                SQLiteDatabase.bindText(stmt, index: 1, cFrom)
+                SQLiteDatabase.bindText(stmt, index: 2, cTo)
+                SQLiteDatabase.bindText(stmt, index: 3, cFrom)
+                SQLiteDatabase.bindText(stmt, index: 4, cTo)
             }
 
             var tagsByTask: [Int: [TaskTag]] = [:]
@@ -2024,19 +2716,6 @@ public final class LocalTaskRepository: @unchecked Sendable {
                 )
                 tagsByTask[tid, default: []].append(tag)
             }
-
-            let stmt = try SQLiteDatabase.prepare(
-                conn,
-                sql: """
-                SELECT id, client_temp_id, list_id, parent_id, prev_id, title, notes, priority,
-                       due_at, plan_at, reminder_at, remind_offset_min, duration_min, bucket,
-                       recur_json, status, completed_at, sort_order, streak
-                FROM tasks
-                WHERE deleted_at IS NULL
-                ORDER BY sort_order ASC, id ASC;
-                """
-            )
-            defer { sqlite3_finalize(stmt) }
 
             let dec = JSONDecoder()
             var rawItems: [TaskItem] = []
@@ -2221,6 +2900,48 @@ public final class LocalTaskRepository: @unchecked Sendable {
         }
     }
 
+    private static func setMetaInTx(_ conn: OpaquePointer, key: String, value: String) throws {
+        let stmt = try SQLiteDatabase.prepare(
+            conn,
+            sql: "INSERT INTO kv_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;"
+        )
+        defer { sqlite3_finalize(stmt) }
+        SQLiteDatabase.bindText(stmt, index: 1, key)
+        SQLiteDatabase.bindText(stmt, index: 2, value)
+        try SQLiteDatabase.stepDone(stmt, conn, context: "事务内写入游标 \(key)")
+    }
+
+    private static func resolveDeferredParentLinksInTx(_ conn: OpaquePointer) throws {
+        let q = try SQLiteDatabase.prepare(
+            conn,
+            sql: """
+            SELECT d.child_id, d.parent_id
+            FROM deferred_parent_links d
+            JOIN tasks p ON p.id = d.parent_id
+            JOIN tasks c ON c.id = d.child_id;
+            """
+        )
+        defer { sqlite3_finalize(q) }
+        var ready: [(child: Int, parent: Int)] = []
+        while sqlite3_step(q) == SQLITE_ROW {
+            if let c = SQLiteDatabase.colInt(q, 0), let p = SQLiteDatabase.colInt(q, 1) {
+                ready.append((c, p))
+            }
+        }
+        for pair in ready {
+            let upd = try SQLiteDatabase.prepare(conn, sql: "UPDATE tasks SET parent_id = ? WHERE id = ?;")
+            defer { sqlite3_finalize(upd) }
+            SQLiteDatabase.bindInt(upd, index: 1, pair.parent)
+            SQLiteDatabase.bindInt(upd, index: 2, pair.child)
+            try SQLiteDatabase.stepDone(upd, conn, context: "归位跨页延迟父子关联 #\(pair.child)->#\(pair.parent)")
+
+            let del = try SQLiteDatabase.prepare(conn, sql: "DELETE FROM deferred_parent_links WHERE child_id = ?;")
+            defer { sqlite3_finalize(del) }
+            SQLiteDatabase.bindInt(del, index: 1, pair.child)
+            try SQLiteDatabase.stepDone(del, conn, context: "移除已完成延迟父子关联")
+        }
+    }
+
     private static func upsertListInTx(_ conn: OpaquePointer, list: TaskList, nowISO: String) throws {
         let stmt = try SQLiteDatabase.prepare(
             conn,
@@ -2275,12 +2996,15 @@ public final class LocalTaskRepository: @unchecked Sendable {
         let recurStr = try task.recur.map { String(data: try JSONEncoder().encode($0), encoding: .utf8) ?? "" }
 
         var safeParentID = task.parent_id
+        var shouldDeferParent = false
         if let pid = safeParentID {
             let pChk = try SQLiteDatabase.prepare(conn, sql: "SELECT 1 FROM tasks WHERE id = ? LIMIT 1;")
             defer { sqlite3_finalize(pChk) }
             SQLiteDatabase.bindInt(pChk, index: 1, pid)
             if sqlite3_step(pChk) != SQLITE_ROW {
+                // 跨分页增量拉取时子任务可能先于父任务到达：暂存延迟外键链接，待后续页父任务落盘后自动归位，绝不永久孤儿化！
                 safeParentID = nil
+                shouldDeferParent = true
             }
         }
 
@@ -2336,6 +3060,22 @@ public final class LocalTaskRepository: @unchecked Sendable {
         SQLiteDatabase.bindText(stmt, index: 19, task.deleted_at)
         SQLiteDatabase.bindText(stmt, index: 20, nowISO)
         try SQLiteDatabase.stepDone(stmt, conn, context: "同步更新任务 #\(task.id)")
+
+        if shouldDeferParent, let desiredPID = task.parent_id {
+            let defIns = try SQLiteDatabase.prepare(
+                conn,
+                sql: "INSERT OR REPLACE INTO deferred_parent_links (child_id, parent_id) VALUES (?, ?);"
+            )
+            defer { sqlite3_finalize(defIns) }
+            SQLiteDatabase.bindInt(defIns, index: 1, task.id)
+            SQLiteDatabase.bindInt(defIns, index: 2, desiredPID)
+            try SQLiteDatabase.stepDone(defIns, conn, context: "登记跨页延迟父子关联")
+        } else {
+            let defClr = try SQLiteDatabase.prepare(conn, sql: "DELETE FROM deferred_parent_links WHERE child_id = ?;")
+            defer { sqlite3_finalize(defClr) }
+            SQLiteDatabase.bindInt(defClr, index: 1, task.id)
+            try SQLiteDatabase.stepDone(defClr, conn, context: "清理已就绪延迟父子关联")
+        }
 
         let delTags = try SQLiteDatabase.prepare(conn, sql: "DELETE FROM task_tags WHERE task_id = ?;")
         defer { sqlite3_finalize(delTags) }
@@ -2721,9 +3461,9 @@ public final class LocalTaskRepository: @unchecked Sendable {
 
     // MARK: - v2.3.0 「四果百戏 · 专属微工坊」延续链、子果重排、收签陈列架与近 14 日回球打卡查询
 
-    /// 获取包含指定任务的整条线性延续链有序成员（从链首至链尾，防环安全）
+    /// 获取包含指定任务的整条线性延续链有序成员（从链首至链尾，仅扫描带 `prev_id` 关联或待办行，跳过无关历史任务）
     public func fetchChainMembers(containing taskID: Int) throws -> [TaskItem] {
-        let rawItems = try fetchAllActiveTasksRaw()
+        let rawItems = try fetchWindowedActiveTasksRaw(pendingOnly: true)
         var topIndexByID: [Int: Int] = [:]
         var successorByPrevID: [Int: Int] = [:]
         for idx in rawItems.indices where rawItems[idx].parent_id == nil {
@@ -2733,7 +3473,12 @@ public final class LocalTaskRepository: @unchecked Sendable {
                 successorByPrevID[pid] = item.id
             }
         }
-        guard topIndexByID[taskID] != nil else { return [] }
+        guard topIndexByID[taskID] != nil else {
+            if let single = try fetchTask(byID: taskID), single.parent_id == nil {
+                return [single]
+            }
+            return []
+        }
         let ids = Self.collectChainMemberIDs(
             startingAt: taskID,
             rawItems: rawItems,
@@ -2751,7 +3496,7 @@ public final class LocalTaskRepository: @unchecked Sendable {
 
     /// 获取指定果子清单下的全部延续链串组（每组长度 >= 2，按链首排布去重）
     public func fetchAllChainGroups(forFruit fruit: FruitKind? = nil) throws -> [[TaskItem]] {
-        let rawItems = try fetchAllActiveTasksRaw()
+        let rawItems = try fetchWindowedActiveTasksRaw(pendingOnly: true)
         var topIndexByID: [Int: Int] = [:]
         var successorByPrevID: [Int: Int] = [:]
         for idx in rawItems.indices where rawItems[idx].parent_id == nil {
@@ -2782,17 +3527,28 @@ public final class LocalTaskRepository: @unchecked Sendable {
         return groups
     }
 
-    /// 获取归属指定果子清单的全部活跃顶层任务（过滤搁置在 `someday` 的暂缓项，供四座果袋专属微工坊全貌呈现）
+    /// 获取归属指定果子清单的活跃顶层任务（仅加载待办与近 16 天内已完成项，跳过久远历史数据）
     public func fetchActiveTasksInFruitList(_ fruit: FruitKind, todayYMD: String, in tz: TimeZone) throws -> [TaskItem] {
-        let top = try fetchAllActiveTasksRaw().filter {
+        let (winStart, winEnd) = Self.utcWindow(aroundYMD: todayYMD, padDaysBefore: 16, padDaysAfter: 3, in: tz)
+        let top = try fetchWindowedActiveTasksRaw(completedFromISO: winStart, completedToISO: winEnd).filter {
             $0.parent_id == nil && $0.bucket == .active && $0.list?.kind.fruit == fruit
         }
         return top.sorted { Self.compareTasksForDisplay($0, $1, todayYMD: todayYMD, in: tz) }
     }
 
-    /// 查询指定顶层任务的当前直接活跃后继（`prev_id == taskID && deleted_at IS NULL`）
+    /// 查询指定顶层任务的当前直接活跃后继（走 `idx_tasks_prev` 索引 $O(1)$ 点查）
     public func fetchDirectActiveSuccessor(of taskID: Int) throws -> TaskItem? {
-        try fetchAllActiveTasksRaw().first { $0.parent_id == nil && $0.prev_id == taskID }
+        let succID: Int? = try db.performSync { conn in
+            let stmt = try SQLiteDatabase.prepare(
+                conn,
+                sql: "SELECT id FROM tasks WHERE prev_id = ? AND parent_id IS NULL AND deleted_at IS NULL ORDER BY id ASC LIMIT 1;"
+            )
+            defer { sqlite3_finalize(stmt) }
+            SQLiteDatabase.bindInt(stmt, index: 1, taskID)
+            return sqlite3_step(stmt) == SQLITE_ROW ? SQLiteDatabase.colInt(stmt, 0) : nil
+        }
+        guard let sid = succID else { return nil }
+        return try fetchTask(byID: sid)
     }
 
     /// 重排父任务下子果的顺序（更新 `sort_order = 1..N`）
@@ -2852,10 +3608,10 @@ public final class LocalTaskRepository: @unchecked Sendable {
         return out
     }
 
-    /// 聚合每条任务自 `sinceYMD` 起在账号时区内的完成打卡日集合（供网球 14 日回球轨迹带渲染）
+    /// 聚合每条任务自 `sinceYMD` 起在账号时区内的完成打卡日集合（走 `idx_completions_at` 范围扫描）
     public func fetchRecentCompletionDaysByTask(sinceYMD: String, in tz: TimeZone) throws -> [Int: Set<String>] {
-        let deletedIDs = try fetchSoftDeletedTaskIDs()
-        let logs = try fetchActiveCompletionLogs(excludingDeletedIDs: deletedIDs)
+        let (sinceStart, _) = Self.utcWindow(aroundYMD: sinceYMD, padDaysBefore: 2, padDaysAfter: 0, in: tz)
+        let logs = try fetchWindowedCompletionLogs(fromISO: sinceStart, toISO: "9999-12-31T23:59:59.999Z", excludingSubtaskIDs: [])
         var map: [Int: Set<String>] = [:]
         for log in logs {
             guard let ymd = TimeZoneHelper.ymd(of: log.completed_at, in: tz), ymd >= sinceYMD else { continue }

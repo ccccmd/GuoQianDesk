@@ -24,26 +24,26 @@ namespace GuoQianDesk.Windows.Views
     {
         public static string AtelierBadgeTitle(FruitKind fruit) => fruit switch
         {
-            FruitKind.Tanghulu => "串签坊",
-            FruitKind.Tennis => "对打场",
-            FruitKind.Bread => "烘焙坊",
-            _ => "破冰台"
+            FruitKind.Tanghulu => "项目看板",
+            FruitKind.Tennis => "打卡记录",
+            FruitKind.Bread => "分时段",
+            _ => "逾期清理"
         };
 
         private static string AtelierHeaderTitle(FruitKind fruit) => fruit switch
         {
-            FruitKind.Tanghulu => "糖葫芦 · 串签坊",
-            FruitKind.Tennis => "网球 · 对打球场",
-            FruitKind.Bread => "面包 · 三炉烘焙坊",
-            _ => "柠檬 · 鲜榨破冰台"
+            FruitKind.Tanghulu => "项目与子任务",
+            FruitKind.Tennis => "循环习惯",
+            FruitKind.Bread => "今日日常",
+            _ => "逾期与轻松开始"
         };
 
         private static string AtelierMotto(FruitKind fruit) => fruit switch
         {
-            FruitKind.Tanghulu => "竹签穿果 · 步步成串 · 满签收印",
-            FruitKind.Tennis => "隔网挥拍 · 十四日落点 · 循环不息",
-            FruitKind.Bread => "朝昼夕三炉 · 单击出炉 · 七片成条",
-            _ => "切一刀五分钟破冰 · 榨酸回甘"
+            FruitKind.Tanghulu => "把大事拆成子任务 · 一步步完成",
+            FruitKind.Tennis => "按周期重复 · 查看近 14 天打卡情况",
+            FruitKind.Bread => "按上午 / 下午 / 晚上整理日常小事",
+            _ => "不想动的事先做 5 分钟 · 轻松开始"
         };
 
         // =====================================================================
@@ -417,7 +417,7 @@ namespace GuoQianDesk.Windows.Views
                     Margin = new Thickness(5, 0, 0, 0),
                     Child = new TextBlock
                     {
-                        Text = isAtTail ? "添加后续" : "接到链尾",
+                        Text = isAtTail ? "添加下一步" : "加到最后一步",
                         FontFamily = OrchardTheme.PrimaryFont,
                         FontSize = 9.8,
                         FontWeight = FontWeights.Bold,
@@ -1943,7 +1943,7 @@ namespace GuoQianDesk.Windows.Views
                     VerticalAlignment = VerticalAlignment.Center,
                     Child = new TextBlock
                     {
-                        Text = recipeDrawerOpen ? "收起配方" : "+ 口粮配方",
+                        Text = recipeDrawerOpen ? "收起常用项" : "+ 常用小事",
                         FontFamily = OrchardTheme.PrimaryFont,
                         FontSize = 9.6,
                         FontWeight = FontWeights.Bold,
@@ -2011,7 +2011,7 @@ namespace GuoQianDesk.Windows.Views
             {
                 col.Children.Add(BuildEmptyAtelierCard(
                     FruitKind.Bread,
-                    "今日烘焙托盘尚空 · 点击上方三款『口粮配方』一键铺盘，或拖任务入〔面包〕果袋",
+                    "今天还没有日常小事 · 可点上方「+ 常用小事」快速添加，或把任务移到「日常」中",
                     palette));
             }
             else
@@ -2053,7 +2053,7 @@ namespace GuoQianDesk.Windows.Views
                     int bakedCount = items.Count(t => t.Status == TaskStatus.Done);
                     var countTb = new TextBlock
                     {
-                        Text = $"出炉 {bakedCount}/{items.Count}",
+                        Text = $"已完成 {bakedCount}/{items.Count}",
                         FontFamily = OrchardTheme.MonoFont,
                         FontSize = 9.5,
                         FontWeight = FontWeights.SemiBold,
@@ -2120,7 +2120,7 @@ namespace GuoQianDesk.Windows.Views
         {
             bool isBaked = task.Status == TaskStatus.Done;
             bool isFutureBlocked = task.VirtualOccurrence;
-            string clockLabel = "日常口粮";
+            string clockLabel = "不限时间";
             if (!string.IsNullOrEmpty(task.EffectiveIso) &&
                 TimeZoneHelper.ParseIso(task.EffectiveIso, store.ActiveTimeZone) is DateTimeOffset dt)
             {
@@ -2147,7 +2147,7 @@ namespace GuoQianDesk.Windows.Views
 
             var tagTb = new TextBlock
             {
-                Text = isBaked ? "已出炉 ✓" : clockLabel,
+                Text = isBaked ? "已完成 ✓" : clockLabel,
                 FontFamily = OrchardTheme.MonoFont,
                 FontSize = 9.2,
                 FontWeight = FontWeights.Bold,
@@ -2177,10 +2177,10 @@ namespace GuoQianDesk.Windows.Views
             col.Children.Add(new TextBlock
             {
                 Text = isFutureBlocked
-                    ? "未来排期 · 到日可烤"
+                    ? "未到日期"
                     : ((task.Streak ?? 0) > 0
-                        ? $"连烤 {task.Streak} 天"
-                        : (isBaked ? "金黄酥皮回温" : "点按烤熟出炉")),
+                        ? $"连续完成 {task.Streak} 天"
+                        : (isBaked ? "今日已完成" : "点击即可完成")),
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 9.0,
                 FontWeight = (!isFutureBlocked && (task.Streak ?? 0) > 0) ? FontWeights.SemiBold : FontWeights.Medium,
@@ -2221,7 +2221,7 @@ namespace GuoQianDesk.Windows.Views
             locateMi.Click += (_, _) => onSelectTask(task);
             ctx.Items.Add(locateMi);
             ctx.Items.Add(new Separator());
-            var delMi = new MenuItem { Header = "抹去此项口粮" };
+            var delMi = new MenuItem { Header = "删除任务" };
             delMi.Click += (_, _) => store.DeleteTaskWithEraser(task);
             ctx.Items.Add(delMi);
             tileBorder.ContextMenu = ctx;
@@ -2268,7 +2268,7 @@ namespace GuoQianDesk.Windows.Views
 
             headGrid.Children.Add(new TextBlock
             {
-                Text = $"全局酸度计 · {snap.LevelLabel}",
+                Text = $"逾期任务概览 · {snap.LevelLabel}",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 11,
                 FontWeight = FontWeights.Bold,
@@ -2287,7 +2287,7 @@ namespace GuoQianDesk.Windows.Views
                     Padding = new Thickness(8, 2.5, 8, 2.5),
                     Child = new TextBlock
                     {
-                        Text = "3D 甩卡清酸",
+                        Text = "逐条快速处理",
                         FontFamily = OrchardTheme.PrimaryFont,
                         FontSize = 9.6,
                         FontWeight = FontWeights.Bold,
@@ -2337,8 +2337,8 @@ namespace GuoQianDesk.Windows.Views
             meterCol.Children.Add(new TextBlock
             {
                 Text = snap.SourTaskCount == 0
-                    ? "今日诸签皆鲜，无积压陈酸 · 保持从容节奏"
-                    : $"共 {snap.SourTaskCount} 颗待榨柠檬 · 先切一刀做 5 分钟即可打破拖延阻力",
+                    ? "当前没有逾期事项 · 保持从容节奏"
+                    : $"共 {snap.SourTaskCount} 项逾期未做 · 不想动的事可以先做 5 分钟轻松开始",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 9.8,
                 Foreground = OrchardTheme.Brush(palette.InkSoft)
@@ -2360,7 +2360,7 @@ namespace GuoQianDesk.Windows.Views
             {
                 col.Children.Add(BuildEmptyAtelierCard(
                     FruitKind.Lemon,
-                    "0° 清甜回甘 · 当前没有任何逾期积压待办",
+                    "清清爽爽 · 当前没有任何逾期待办",
                     palette));
             }
             else
@@ -2442,7 +2442,7 @@ namespace GuoQianDesk.Windows.Views
                 Margin = new Thickness(6, 0, 0, 0),
                 Child = new TextBlock
                 {
-                    Text = overdueDays > 0 ? $"酸 {overdueDays} 天 · {acidDeg}°" : "待破冰 · 1°",
+                    Text = overdueDays > 0 ? $"逾期 {overdueDays} 天" : "待开始",
                     FontFamily = OrchardTheme.MonoFont,
                     FontSize = 9.6,
                     FontWeight = FontWeights.Bold,
@@ -2508,7 +2508,7 @@ namespace GuoQianDesk.Windows.Views
                 Margin = new Thickness(0, 0, 6, 0),
                 Child = new TextBlock
                 {
-                    Text = hasPendingSlice ? "开启 5m 破冰微专注" : "切一刀 · 5m 破冰",
+                    Text = hasPendingSlice ? "先专注 5 分钟" : "拆出 5 分钟第一步",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 10,
                     FontWeight = FontWeights.Bold,
@@ -2529,7 +2529,7 @@ namespace GuoQianDesk.Windows.Views
                 Padding = new Thickness(8, 3.5, 8, 3.5),
                 Child = new TextBlock
                 {
-                    Text = "当场榨汁划毕",
+                    Text = "直接完成",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 10,
                     FontWeight = FontWeights.SemiBold,
@@ -2543,7 +2543,7 @@ namespace GuoQianDesk.Windows.Views
             var deferBtn = OrchardTheme.CreateBareButton(
                 new TextBlock
                 {
-                    Text = "改期明日",
+                    Text = "改到明天",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 10,
                     FontWeight = FontWeights.Medium,

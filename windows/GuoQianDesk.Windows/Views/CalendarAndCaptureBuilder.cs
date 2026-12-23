@@ -620,7 +620,7 @@ namespace GuoQianDesk.Windows.Views
             multiClauseRow.Children.Add(spIcon);
             multiClauseRow.Children.Add(new TextBlock
             {
-                Text = "检测到多段日程描述 · 点此用「灵犀拟签」自动拆成多条待办",
+                Text = "检测到多条事项描述 · 点此批量识别成多条待办",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 10,
                 FontWeight = FontWeights.SemiBold,
@@ -640,7 +640,7 @@ namespace GuoQianDesk.Windows.Views
             };
             var multiClauseBtn = OrchardTheme.CreateBareButton(
                 multiClauseBanner,
-                "转入灵犀拟签台批量提炼多条待办",
+                "打开 AI 批量添加待办",
                 onClick: () =>
                 {
                     if (onOpenAiComposer == null || inputBoxRef == null) return;
@@ -678,7 +678,7 @@ namespace GuoQianDesk.Windows.Views
             var textHostGrid = new Grid { VerticalAlignment = VerticalAlignment.Center };
             var placeholderTb = new TextBlock
             {
-                Text = "记一笔：明早9点组会 @糖葫芦 !!",
+                Text = "添加待办，回车创建（如 明早9点开会 @项目 !!）",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 11.5,
                 Foreground = OrchardTheme.Brush(palette.InkFaint),
@@ -715,7 +715,7 @@ namespace GuoQianDesk.Windows.Views
                 aiInner.Children.Add(aiIc);
                 var aiLabelTb = new TextBlock
                 {
-                    Text = "灵犀",
+                    Text = "AI",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.5,
                     FontWeight = FontWeights.SemiBold,
@@ -747,7 +747,7 @@ namespace GuoQianDesk.Windows.Views
                 };
                 rightActionHost.Children.Add(OrchardTheme.CreateBareButton(
                     aiChip,
-                    "打开「灵犀拟签台」：自然语言段落批量提炼 Todo 或拆解大目标",
+                    "打开「AI 批量添加待办」：粘贴文字批量创建或拆分子任务",
                     onClick: () =>
                     {
                         string seed = inputBox.Text;
@@ -774,7 +774,7 @@ namespace GuoQianDesk.Windows.Views
             };
             var paletteBtn = OrchardTheme.CreateBareButton(
                 paletteChip,
-                "唤出「寻签令」双栖搜签与命令面板（Ctrl+K）",
+                "打开搜索与快速添加（Ctrl+K）",
                 onClick: () => onOpenPalette?.Invoke());
             rightActionHost.Children.Add(paletteBtn);
 

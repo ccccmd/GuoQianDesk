@@ -36,6 +36,8 @@ public final class StickerDragSession: ObservableObject {
     private var timelineCanvasFrame: CGRect?
     private var timelineIsVertical: Bool = true
     private var timelineDayYMD: String = ""
+    private var timelineStartHour: Int = 8
+    private var timelineEndHour: Int = 22
     private var lastSamplePoint: CGPoint?
     private var lastSampleTime: TimeInterval = 0
 
@@ -91,19 +93,29 @@ public final class StickerDragSession: ObservableObject {
         springTriggers.removeValue(forKey: id)
     }
 
-    public func registerTimeline(dayYMD: String, frame: CGRect) {
+    public func registerTimeline(dayYMD: String, frame: CGRect, startHour: Int = 8, endHour: Int = 22) {
         guard frame.width > 20 && frame.height > 10 else { return }
         timelineDayYMD = dayYMD
         timelineViewportFrame = frame
         timelineCanvasFrame = frame
+        timelineStartHour = startHour
+        timelineEndHour = endHour
         timelineIsVertical = false
     }
 
-    public func registerVerticalTimeline(dayYMD: String, viewportFrame: CGRect, canvasFrame: CGRect) {
+    public func registerVerticalTimeline(
+        dayYMD: String,
+        viewportFrame: CGRect,
+        canvasFrame: CGRect,
+        startHour: Int = 8,
+        endHour: Int = 22
+    ) {
         guard viewportFrame.width > 20 && viewportFrame.height > 20 && canvasFrame.height > 40 else { return }
         timelineDayYMD = dayYMD
         timelineViewportFrame = viewportFrame
         timelineCanvasFrame = canvasFrame
+        timelineStartHour = startHour
+        timelineEndHour = endHour
         timelineIsVertical = true
     }
 
@@ -132,7 +144,7 @@ public final class StickerDragSession: ObservableObject {
         }
         pointerInCard = locationInCard
 
-        // 0. 跨折叠面板悬停自动翻开（Spring-Loaded Tab：拖拽任务在 [辰光]/[月历]/[四象限] 标签上悬停 380ms 自动展开目标视图）
+        // 0. 跨折叠面板悬停自动翻开（Spring-Loaded Tab）
         var hitTriggerID: String?
         for (tid, entry) in springTriggers where entry.frame.insetBy(dx: -3, dy: -3).contains(locationInCard) {
             hitTriggerID = tid
@@ -152,7 +164,7 @@ public final class StickerDragSession: ObservableObject {
             firedSpringTriggerID = nil
         }
 
-        // 0b. 优先命中四大磨砂果袋（「拖入果袋即赋性」：转串拆果 / 一键定循环发球 / 入早午晚炉 / 切 5m 破冰）
+        // 0b. 优先命中四大磨砂果袋
         if task.recur == nil && task.status == .pending {
             var matchedFruit: FruitKind?
             for (fk, rect) in basketPocketFrames {
@@ -177,15 +189,27 @@ public final class StickerDragSession: ObservableObject {
             hoveredBasketFruit = nil
         }
 
-        // 1. 优先命中十二时辰刻度光轴（08:00–22:00，15m 磁吸）
+        // 1. 优先命中十二时辰刻度光轴（15m 磁吸，动态适配扩展后的早晚时段范围）
         if let vp = timelineViewportFrame,
            let cf = timelineCanvasFrame,
            vp.insetBy(dx: -4, dy: -4).contains(locationInCard) {
             let slot: TimelineClockSlot
             if timelineIsVertical {
-                slot = Self.computeVerticalClockSlot(atY: locationInCard.y, in: cf, dayYMD: timelineDayYMD)
+                slot = Self.computeVerticalClockSlot(
+                    atY: locationInCard.y,
+                    in: cf,
+                    dayYMD: timelineDayYMD,
+                    startHour: timelineStartHour,
+                    endHour: timelineEndHour
+                )
             } else {
-                slot = Self.computeClockSlot(atX: locationInCard.x, in: cf, dayYMD: timelineDayYMD)
+                slot = Self.computeClockSlot(
+                    atX: locationInCard.x,
+                    in: cf,
+                    dayYMD: timelineDayYMD,
+                    startHour: timelineStartHour,
+                    endHour: timelineEndHour
+                )
             }
             if hoveredClockSlot != slot {
                 hoveredClockSlot = slot
@@ -264,10 +288,11 @@ public final class StickerDragSession: ObservableObject {
         startHour: Int,
         endHour: Int
     ) -> TimelineClockSlot {
-        let totalSpanMinutes = Double((endHour - startHour) * 60)
+        let totalSpanMinutes = Double(max(1, endHour - startHour) * 60)
         let rawMinutesFromStart = Int((ratio * totalSpanMinutes).rounded())
         let snappedOffset = ((rawMinutesFromStart + 7) / 15) * 15
-        let totalMinutes = min(endHour * 60, max(startHour * 60, startHour * 60 + snappedOffset))
+        let maxMinuteCap = min(23 * 60 + 45, endHour * 60)
+        let totalMinutes = min(maxMinuteCap, max(startHour * 60, startHour * 60 + snappedOffset))
         let h = min(23, totalMinutes / 60)
         let q = (totalMinutes % 60 / 15) * 15
         return TimelineClockSlot(dayYMD: dayYMD, hour: h, quarterMinute: q)
@@ -349,29 +374,29 @@ public struct PendulumDraggingTaskOverlay: View {
                 if let fk = dragSession.hoveredBasketFruit {
                     let hint: String = {
                         switch fk {
-                        case .tanghulu: return "入糖葫芦篮 · 展开竹签串入子果"
-                        case .tennis: return "入网球场 · 一键设定循环发球节奏"
-                        case .bread: return "入面包炉 · 归为早/午/晚日常口粮"
-                        case .lemon: return "入鲜榨台 · 切一刀拆出 5m 破冰首步"
+                        case .tanghulu: return "移入「项目」· 支持拆分子任务"
+                        case .tennis: return "移入「习惯」· 设置重复周期"
+                        case .bread: return "移入「日常」· 归入今日日常"
+                        case .lemon: return "拆出 5 分钟第一步 · 轻松开始"
                         }
                     }()
                     Text(hint)
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(palette.fruitCat(fk))
                 } else if let slot = dragSession.hoveredClockSlot {
-                    Text("落入辰光 \(slot.formattedClock)（15m 磁吸）")
+                    Text("安排在 \(slot.formattedClock)")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(palette.brand)
                 } else if let day = dragSession.hoveredDayYMD {
-                    Text("改期至 \(day)")
+                    Text("改到 \(day)")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(palette.brand)
                 } else if let q = dragSession.hoveredQuadrant {
-                    Text("移入四象限 · \(q.title)（\(q.subtitle)）")
+                    Text("移到四象限 · \(q.title)")
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(palette.brand)
                 } else {
-                    Text("拖入果袋赋性，或拖至日历/时辰/四象限调排")
+                    Text("拖到上方切换分类，或拖到日历 / 时间轴修改时间")
                         .font(.system(size: 9, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                 }
@@ -425,22 +450,25 @@ public struct MagneticDropTargetHalo: View {
     }
 }
 
-// MARK: - `08:00 – 22:00` 十二时辰真实时长块 + 外部 `.ics` 日历同屏双车道光轴
+// MARK: - 十二时辰 48pt/小时真实时长块 + 全天托盘 + 外部 `.ics` 日历同屏双车道光轴
 
-/// 十二时辰真实起止时长块 + 外部 `.ics` 日历订阅同屏视图（严守 `AGENTS.md`）：
-/// - 全天 ICS 日程置顶于「全天日程带」；
-/// - 带钟点任务（`duration_min ?? 30`）与非全天外部 ICS 日程统一经 `IcsAndTimelineLayoutEngine.layoutColumnBlocks`（最多 2 车道，首尾恰好相接不算冲突）排布；
-/// - 发生时段重叠时右上角标出朱砂 `撞期` 微标，超过 2 车道的折叠簇提供 `+N` 一键摊开；
-/// - 待办块底缘支持拖拽按 `15m` 步进实时拉伸预计耗时，当前时刻朱砂线严格画在事件块底层。
+/// 十二时辰真实起止时长块 + 全天待办/日程托盘 + 外部 `.ics` 日历同屏视图（严守 `AGENTS.md`）：
+/// - 每小时 `48pt`（30 分钟块高 `22pt` + `2pt` 缝）；存在早于 `08:00` 或晚于 `22:00` 的事项时自动扩展可见时域，绝不静默吞没早晚任务；
+/// - 未定具体时刻（`00:00`）的待办与已完成项统一进入顶部「全天」行（未完项可直接从全天行拖入下方时间轴定时刻！）；
+/// - 订阅日历色标采用圆角小方印（不与圆形果子混淆）；已完成块锁定不可拖，未完成块支持拖移改时刻与底缘 `15m` 拉伸耗时。
 public struct DaylightTimelineView: View {
     public let dayYMD: String
     public let isToday: Bool
     public let isExpanded: Bool
+    public var fillsAvailableHeight: Bool
+    public var isEmbeddedInScheduleStage: Bool = false
+    public let calendarReturnLabel: String
     public let tasks: [TaskItem]
     public let icsEvents: [SubscribedCalendarEvent]
     public let timeZone: TimeZone
     public let palette: OrchardPalette
     @ObservedObject public var dragSession: StickerDragSession
+    public var onEndDragSession: (() -> Void)?
     public var onOpenSmartPlan: (() -> Void)?
     public var onResizeTaskDuration: ((TaskItem, Int) -> Void)?
     public let onSwitchToCalendar: () -> Void
@@ -451,25 +479,27 @@ public struct DaylightTimelineView: View {
     @ViewState private var previewDurationByTaskID: [Int: Int] = [:]
     @ViewState private var latestViewportFrame: CGRect = .zero
     @ViewState private var latestCanvasFrame: CGRect = .zero
+    @ViewState private var isPlanHovered: Bool = false
+    @ViewState private var isCalReturnHovered: Bool = false
 
-    private let startHour = 8
-    private let endHour = 22
-    private let hourHeight: CGFloat = 42
-    private let gutterWidth: CGFloat = 40
-
-    private let branchByHour: [Int: String] = [
-        8: "辰", 10: "巳", 12: "午", 14: "未", 16: "申", 18: "酉", 20: "戌", 22: "亥"
-    ]
+    private let baseStartHour = 8
+    private let baseEndHour = 22
+    private let hourHeight: CGFloat = 48
+    private let gutterWidth: CGFloat = 36
 
     public init(
         dayYMD: String,
         isToday: Bool,
         isExpanded: Bool = false,
+        fillsAvailableHeight: Bool = false,
+        isEmbeddedInScheduleStage: Bool = false,
+        calendarReturnLabel: String? = nil,
         tasks: [TaskItem],
         icsEvents: [SubscribedCalendarEvent] = [],
         timeZone: TimeZone,
         palette: OrchardPalette,
         dragSession: StickerDragSession,
+        onEndDragSession: (() -> Void)? = nil,
         onOpenSmartPlan: (() -> Void)? = nil,
         onResizeTaskDuration: ((TaskItem, Int) -> Void)? = nil,
         onSwitchToCalendar: @escaping () -> Void,
@@ -478,11 +508,15 @@ public struct DaylightTimelineView: View {
         self.dayYMD = dayYMD
         self.isToday = isToday
         self.isExpanded = isExpanded
+        self.fillsAvailableHeight = fillsAvailableHeight
+        self.isEmbeddedInScheduleStage = isEmbeddedInScheduleStage
+        self.calendarReturnLabel = calendarReturnLabel ?? (isExpanded ? "月历" : "周历")
         self.tasks = tasks
         self.icsEvents = icsEvents
         self.timeZone = timeZone
         self.palette = palette
         self.dragSession = dragSession
+        self.onEndDragSession = onEndDragSession
         self.onOpenSmartPlan = onOpenSmartPlan
         self.onResizeTaskDuration = onResizeTaskDuration
         self.onSwitchToCalendar = onSwitchToCalendar
@@ -506,7 +540,50 @@ public struct DaylightTimelineView: View {
         icsEvents.filter(\.all_day)
     }
 
-    private var rawTimedEntries: [RawTimeEntry] {
+    /// 未定具体时刻（无 `effectiveISO` 或 `00:00`）的待办与已完成任务统一归入顶部「全天」行（严守 `AGENTS.md`）
+    private var untimedAllDayTasks: [TaskItem] {
+        tasks.filter { task in
+            guard let iso = task.effectiveISO,
+                  let dt = TimeZoneHelper.parseISO(iso, defaultTimeZone: timeZone) else {
+                return true
+            }
+            let wp = TimeZoneHelper.wallParts(of: dt, in: timeZone)
+            return wp.hour == 0 && wp.minute == 0
+        }
+    }
+
+    private var effectiveHourBounds: (start: Int, end: Int) {
+        var minH = baseStartHour
+        var maxH = baseEndHour
+
+        for task in tasks {
+            guard let iso = task.effectiveISO,
+                  let dt = TimeZoneHelper.parseISO(iso, defaultTimeZone: timeZone) else { continue }
+            let wp = TimeZoneHelper.wallParts(of: dt, in: timeZone)
+            if wp.hour == 0 && wp.minute == 0 { continue }
+            let dur = previewDurationByTaskID[task.id] ?? task.duration_min ?? 30
+            let endTotal = wp.hour * 60 + wp.minute + max(15, dur)
+            minH = min(minH, wp.hour)
+            maxH = max(maxH, min(24, (endTotal + 59) / 60))
+        }
+
+        for ev in icsEvents where !ev.all_day {
+            guard let sDt = TimeZoneHelper.parseISO(ev.start_iso, defaultTimeZone: timeZone),
+                  let eDt = TimeZoneHelper.parseISO(ev.end_iso, defaultTimeZone: timeZone) else { continue }
+            let sWP = TimeZoneHelper.wallParts(of: sDt, in: timeZone)
+            let eWP = TimeZoneHelper.wallParts(of: eDt, in: timeZone)
+            if sWP.ymd >= dayYMD {
+                minH = min(minH, sWP.hour)
+            }
+            if eWP.ymd <= dayYMD {
+                let endTotal = eWP.hour * 60 + eWP.minute
+                maxH = max(maxH, min(24, (endTotal + 59) / 60))
+            }
+        }
+        return (max(0, minH), min(24, max(minH + 4, maxH)))
+    }
+
+    private func buildRawTimedEntries(startHour: Int, endHour: Int) -> [RawTimeEntry] {
         var list: [RawTimeEntry] = []
         let minWin = Double(startHour * 60)
         let maxWin = Double(endHour * 60)
@@ -515,7 +592,6 @@ public struct DaylightTimelineView: View {
             guard let iso = task.effectiveISO,
                   let dt = TimeZoneHelper.parseISO(iso, defaultTimeZone: timeZone) else { continue }
             let wp = TimeZoneHelper.wallParts(of: dt, in: timeZone)
-            // 00:00 视作未定钟点的全天待办，不塞进时间轴
             if wp.hour == 0 && wp.minute == 0 { continue }
             let startM = Double(wp.hour * 60 + wp.minute)
             let dur = Double(previewDurationByTaskID[task.id] ?? task.duration_min ?? 30)
@@ -563,7 +639,7 @@ public struct DaylightTimelineView: View {
         return list
     }
 
-    private func preferredAnchorHour(entries: [RawTimeEntry]) -> Int {
+    private func preferredAnchorHour(entries: [RawTimeEntry], startHour: Int, endHour: Int) -> Int {
         if let firstMin = entries.map(\.startMin).min() {
             return max(startHour, min(endHour - 3, Int(firstMin / 60.0)))
         }
@@ -571,11 +647,14 @@ public struct DaylightTimelineView: View {
             let wp = TimeZoneHelper.wallParts(of: Date(), in: timeZone)
             return max(startHour, min(endHour - 3, wp.hour - 1))
         }
-        return 9
+        return max(startHour, min(endHour - 3, 9))
     }
 
     public var body: some View {
-        let entries = rawTimedEntries
+        let bounds = effectiveHourBounds
+        let startHour = bounds.start
+        let endHour = bounds.end
+        let entries = buildRawTimedEntries(startHour: startHour, endHour: endHour)
         let inputBlocks = entries.map {
             IcsAndTimelineLayoutEngine.TimelineInputBlock(startMinute: $0.startMin, endMinute: $0.endMin)
         }
@@ -583,7 +662,6 @@ public struct DaylightTimelineView: View {
             inputBlocks,
             maxLanes: expandAllLanes ? 4 : 2
         )
-        // 仅在未完成待办与外部有效 ICS 日程之间判定真实撞期（已完成任务不触发虚假红色「撞期」警报）
         let activeEntries = entries.filter { entry in
             if case .task(let t) = entry.payload, t.status == .done { return false }
             return true
@@ -599,30 +677,37 @@ public struct DaylightTimelineView: View {
         )
         let conflictCount = activeConflictIDs.count
         let totalCanvasHeight = CGFloat(endHour - startHour) * hourHeight
+        let allDayTasks = untimedAllDayTasks
 
         VStack(alignment: .leading, spacing: 5) {
-            // 1. 顶栏：十二时辰标题 + 撞期提示/悬停时刻 + [✦ 智能排程] + [日历]
+            // 1. 顶栏
             HStack(spacing: 5) {
                 HStack(spacing: 4) {
                     Image(systemName: "sun.horizon")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(palette.brand)
-                    Text("十二时辰光轴")
-                        .font(.system(size: 10.5, weight: .semibold, design: .serif))
+                    Text(isToday ? "今日时间轴" : "日程时间轴")
+                        .font(.system(size: 10.5, weight: .bold, design: .serif))
                         .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
 
                 if let slot = dragSession.hoveredClockSlot, slot.dayYMD == dayYMD {
-                    Text("磁吸 \(slot.formattedClock)")
+                    Text("排至 \(slot.formattedClock)")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(palette.onBrand)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
                         .background(palette.brand, in: Capsule())
                 } else if conflictCount > 0 {
-                    Text("撞期 \(conflictCount) 项")
+                    Text("时间冲突 \(conflictCount) 项")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(palette.brand)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 5.5)
                         .padding(.vertical, 1.5)
                         .background(palette.brandSoft, in: Capsule())
@@ -632,7 +717,7 @@ public struct DaylightTimelineView: View {
                         .foregroundStyle(palette.inkSoft)
                         .lineLimit(1)
                 } else {
-                    Text("真实时长块 · 底缘可拖调耗时")
+                    Text("拖动任务安排时间 · 拖动底边改时长")
                         .font(.system(size: 9, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                         .lineLimit(1)
@@ -646,94 +731,171 @@ public struct DaylightTimelineView: View {
                         openPlan()
                     } label: {
                         HStack(spacing: 2.5) {
-                            Image(systemName: "sun.horizon")
+                            Image(systemName: "wand.and.stars")
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(palette.brand)
-                            Text("朝排")
+                            Text("自动排时间")
                                 .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(palette.inkSoft)
+                                .foregroundStyle(isPlanHovered ? palette.ink : palette.inkSoft)
                         }
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 2.5)
-                        .background(palette.card, in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.9))
+                        .background(isPlanHovered ? palette.cardRaised : palette.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(isPlanHovered ? palette.lineStrong : palette.line, lineWidth: 0.9))
                     }
-                    .buttonStyle(.plain)
-                    .help("朝理辰光：避开外部会议，智能将待办排入今日空闲时间盒")
+                    .buttonStyle(OrchardPressScaleStyle())
+                    .onHover { isPlanHovered = $0 }
+                    .help("自动避开已有日程，将待办安排进空闲时段")
                 }
 
-                Button {
-                    HapticsEngine.tick()
-                    onSwitchToCalendar()
-                } label: {
-                    HStack(spacing: 2.5) {
-                        Image(systemName: "calendar")
-                            .font(.system(size: 9.5, weight: .semibold))
-                        Text(isExpanded ? "月历" : "周历")
-                            .font(.system(size: 9.5, weight: .semibold))
+                if !isEmbeddedInScheduleStage {
+                    Button {
+                        HapticsEngine.tick()
+                        onSwitchToCalendar()
+                    } label: {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "calendar")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(calendarReturnLabel)
+                                .font(.system(size: 9.5, weight: .semibold))
+                        }
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(isCalReturnHovered ? palette.ink : palette.inkSoft)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2.5)
+                        .background(isCalReturnHovered ? palette.cardRaised : palette.trayBg, in: Capsule())
+                        .overlay(Capsule().strokeBorder(isCalReturnHovered ? palette.lineStrong : palette.line, lineWidth: 0.9))
                     }
-                    .foregroundStyle(palette.inkSoft)
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 2.5)
-                    .background(palette.trayBg, in: Capsule())
-                    .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.9))
+                    .buttonStyle(OrchardPressScaleStyle())
+                    .onHover { isCalReturnHovered = $0 }
+                    .background(
+                        GeometryReader { btnGeo in
+                            Color.clear
+                                .onAppear {
+                                    dragSession.registerSpringTrigger(
+                                        id: "timeline-to-calendar",
+                                        frame: btnGeo.frame(in: .named("StickerCardSpace")),
+                                        action: onSwitchToCalendar
+                                    )
+                                }
+                                .onChange(of: btnGeo.frame(in: .named("StickerCardSpace"))) { _, nf in
+                                    dragSession.registerSpringTrigger(id: "timeline-to-calendar", frame: nf, action: onSwitchToCalendar)
+                                }
+                                .onDisappear {
+                                    dragSession.unregisterSpringTrigger(id: "timeline-to-calendar")
+                                }
+                        }
+                    )
+                    .help("切回日历视图（拖拽任务悬停此处可自动切换）")
                 }
-                .buttonStyle(.plain)
-                .background(
-                    GeometryReader { btnGeo in
-                        Color.clear
-                            .onAppear {
-                                dragSession.registerSpringTrigger(
-                                    id: "timeline-to-calendar",
-                                    frame: btnGeo.frame(in: .named("StickerCardSpace")),
-                                    action: onSwitchToCalendar
-                                )
-                            }
-                            .onChange(of: btnGeo.frame(in: .named("StickerCardSpace"))) { _, nf in
-                                dragSession.registerSpringTrigger(id: "timeline-to-calendar", frame: nf, action: onSwitchToCalendar)
-                            }
-                            .onDisappear {
-                                dragSession.unregisterSpringTrigger(id: "timeline-to-calendar")
-                            }
-                    }
-                )
-                .help("切回折页日历视图（拖着任务悬停此处可自动翻回日历改期）")
             }
 
-            // 2. 全天外部 ICS 日程带（存在全天订阅事件时置顶展示）
-            if !allDayIcsEvents.isEmpty {
+            // 2. 全天托盘（同时承载全天 ICS 日程与无具体时刻 `00:00` 待办/已完成项，严守 `AGENTS.md`）
+            if !allDayIcsEvents.isEmpty || !allDayTasks.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
                         Text("全天")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(palette.inkFaint)
-                            .padding(.horizontal, 4.5)
-                            .padding(.vertical, 1.5)
-                            .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 3.5))
+                            .font(.system(size: 8.8, weight: .bold, design: .serif))
+                            .foregroundStyle(palette.inkSoft)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .strokeBorder(palette.line, lineWidth: 0.8)
+                            )
 
                         ForEach(allDayIcsEvents) { ev in
                             let c = Color(hex: ev.color)
-                            HStack(spacing: 3.5) {
-                                Circle()
+                            HStack(spacing: 4) {
+                                // 圆角小方印区分订阅日历归属（绝不用圆点以免和四果混淆）
+                                RoundedRectangle(cornerRadius: 2.0, style: .continuous)
                                     .fill(c)
-                                    .frame(width: 5.5, height: 5.5)
+                                    .frame(width: 6.5, height: 6.5)
                                 Text("[\(ev.source_name)] \(ev.summary)")
                                     .font(.system(size: 9.5, weight: .semibold))
                                     .foregroundStyle(palette.ink)
                                     .lineLimit(1)
                             }
                             .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2)
+                            .padding(.vertical, 2.5)
                             .background(c.opacity(palette.isDark ? 0.22 : 0.12), in: Capsule())
-                            .overlay(Capsule().strokeBorder(c.opacity(0.45), lineWidth: 0.8))
+                            .overlay(Capsule().strokeBorder(c.opacity(0.45), lineWidth: 0.85))
+                        }
+
+                        ForEach(allDayTasks) { item in
+                            let isDone = (item.status == .done)
+                            let canDrag = (!isDone && !item.isSyntheticCompletionRow && item.recur == nil && !item.virtualOccurrence)
+                            Button {
+                                HapticsEngine.tick()
+                                onSelectTask(item)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    if let fk = item.fruitKind {
+                                        FruitEmblemCanvas(
+                                            kind: fk,
+                                            size: 11.5,
+                                            mode: isDone ? .flat : .line,
+                                            solo: true,
+                                            tiny: true,
+                                            palette: palette
+                                        )
+                                    } else {
+                                        PlainRingOrStampView(
+                                            size: 10.5,
+                                            isDone: isDone,
+                                            customColorHex: item.list?.color,
+                                            palette: palette
+                                        )
+                                    }
+                                    Text(item.title)
+                                        .font(.system(size: 9.5, weight: isDone ? .regular : .medium))
+                                        .foregroundStyle(isDone ? palette.inkFaint : palette.ink)
+                                        .strikethrough(isDone, color: palette.inkFaint)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    isDone
+                                        ? palette.trayBg.opacity(0.85)
+                                        : (item.fruitKind.map { palette.fruitTone($0) } ?? palette.cardRaised),
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        isDone
+                                            ? palette.line
+                                            : (item.fruitKind.map { palette.fruitCat($0).opacity(0.55) } ?? palette.lineStrong),
+                                        lineWidth: 0.85
+                                    )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .simultaneousGesture(
+                                canDrag
+                                    ? DragGesture(minimumDistance: 4, coordinateSpace: .named("StickerCardSpace"))
+                                        .onChanged { g in
+                                            dragSession.beginOrUpdateDrag(task: item, locationInCard: g.location)
+                                        }
+                                        .onEnded { _ in
+                                            onEndDragSession?()
+                                        }
+                                    : nil
+                            )
+                            .help(canDrag ? "全天待办：点击定位，或向下拖入时间轴排定具体时刻" : item.title)
                         }
                     }
+                    .padding(.vertical, 0.5)
                 }
             }
 
-            // 3. 纵向 08:00–22:00 真实比例双车道时间盒舞台
+            // 3. 纵向 48pt/小时真实比例双车道时间盒舞台（零原生灰色滚动条）
             ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: true) {
+                ScrollView(.vertical, showsIndicators: false) {
                     TimelineView(.everyMinute) { tl in
                         GeometryReader { canvasGeo in
                             let laneTotalW = max(60, canvasGeo.size.width - gutterWidth - 6)
@@ -741,29 +903,29 @@ public struct DaylightTimelineView: View {
                             let nowMins = Double(wp.hour * 60 + wp.minute)
 
                             ZStack(alignment: .topLeading) {
-                                // A. 整点水平标尺线与支辰锚点（供 ScrollViewReader 自动定位）
+                                // A. 整点水平标尺线与半点微虚刻线
                                 ForEach(startHour...endHour, id: \.self) { hr in
                                     let yOffset = CGFloat(hr - startHour) * hourHeight
                                     HStack(spacing: 4) {
-                                        HStack(spacing: 2) {
-                                            Text(String(format: "%02d", hr))
-                                                .font(.system(size: 9, weight: .medium, design: .monospaced))
-                                                .foregroundStyle(palette.inkFaint)
-                                            if let br = branchByHour[hr] {
-                                                Text(br)
-                                                    .font(.system(size: 8.5, weight: .regular, design: .serif))
-                                                    .foregroundStyle(palette.inkFaint.opacity(0.8))
-                                            }
-                                        }
-                                        .frame(width: gutterWidth - 4, alignment: .trailing)
+                                        Text(String(format: "%02d:00", hr))
+                                            .font(.system(size: 8.8, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(palette.inkFaint)
+                                            .frame(width: gutterWidth - 4, alignment: .trailing)
 
                                         Rectangle()
-                                            .fill(palette.line.opacity(0.68))
+                                            .fill(palette.line.opacity(0.72))
                                             .frame(height: 0.8)
                                     }
                                     .frame(width: canvasGeo.size.width, alignment: .leading)
                                     .offset(y: max(0, min(totalCanvasHeight - 12, yOffset - 5)))
                                     .id("tl-hour-\(hr)")
+
+                                    if hr < endHour {
+                                        Rectangle()
+                                            .fill(palette.line.opacity(0.28))
+                                            .frame(width: laneTotalW, height: 0.6)
+                                            .offset(x: gutterWidth + 2, y: yOffset + hourHeight * 0.5)
+                                    }
                                 }
 
                                 // B. 当前时刻朱砂日晷线（严守 `AGENTS.md`：画在事件块底层！）
@@ -787,7 +949,7 @@ public struct DaylightTimelineView: View {
                                     let slotMins = Double(slot.hour * 60 + slot.quarterMinute)
                                     let sy = CGFloat(slotMins - Double(startHour * 60)) / 60.0 * hourHeight
                                     let previewDur = CGFloat(dragSession.draggingTask?.duration_min ?? 30)
-                                    let sh = max(18, previewDur / 60.0 * hourHeight - 2)
+                                    let sh = max(20, previewDur / 60.0 * hourHeight - 2)
                                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                                         .fill(palette.brand.opacity(0.14))
                                         .overlay(
@@ -798,7 +960,7 @@ public struct DaylightTimelineView: View {
                                         .offset(x: gutterWidth + 2, y: sy)
                                 }
 
-                                // D. 双车道真实时长块（待办果签块 + 外部 ICS 日历块）
+                                // D. 双车道真实时长块（30 分钟标准块高 22pt + 2pt 呼吸缝，严守 `AGENTS.md`）
                                 ForEach(Array(entries.enumerated()), id: \.element.id) { idx, entry in
                                     let placement = idx < layout.placements.count
                                         ? layout.placements[idx]
@@ -811,7 +973,7 @@ public struct DaylightTimelineView: View {
                                         let blockX = gutterWidth + 2 + CGFloat(placement.lane) * (blockW + gap)
                                         let blockY = CGFloat(entry.startMin - Double(startHour * 60)) / 60.0 * hourHeight
                                         let rawH = CGFloat(entry.endMin - entry.startMin) / 60.0 * hourHeight
-                                        let blockH = max(21, rawH - 2) // 首尾相接留 2pt 呼吸缝（严守 `AGENTS.md`）
+                                        let blockH = max(22, rawH - 2)
 
                                         timeBlockView(
                                             entry: entry,
@@ -840,18 +1002,18 @@ public struct DaylightTimelineView: View {
                                         HStack(spacing: 3) {
                                             Text("+\(cluster.count) 项重叠")
                                                 .font(.system(size: 9.5, weight: .bold))
-                                            Text("点此摊开")
+                                            Text("点击展开")
                                                 .font(.system(size: 8.5, weight: .medium))
                                         }
                                         .foregroundStyle(palette.brand)
-                                        .frame(width: blockW, height: 21)
+                                        .frame(width: blockW, height: 22)
                                         .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 5, style: .continuous)
                                                 .strokeBorder(palette.brand.opacity(0.65), lineWidth: 1)
                                         )
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(OrchardPressScaleStyle())
                                     .offset(x: blockX, y: blockY)
                                 }
                             }
@@ -860,38 +1022,41 @@ public struct DaylightTimelineView: View {
                                     Color.clear
                                         .onAppear {
                                             latestCanvasFrame = innerGeo.frame(in: .named("StickerCardSpace"))
-                                            syncTimelineRegistration()
+                                            syncTimelineRegistration(startHour: startHour, endHour: endHour)
                                         }
                                         .onChange(of: innerGeo.frame(in: .named("StickerCardSpace"))) { _, next in
                                             latestCanvasFrame = next
-                                            syncTimelineRegistration()
+                                            syncTimelineRegistration(startHour: startHour, endHour: endHour)
                                         }
                                 }
                             )
                         }
-                        .frame(height: totalCanvasHeight + 10)
+                        .frame(height: totalCanvasHeight + 12)
                     }
                 }
-                .frame(height: isExpanded ? 176 : 92)
+                .frame(
+                    minHeight: isExpanded ? 156 : 96,
+                    maxHeight: fillsAvailableHeight ? .infinity : (isExpanded ? 156 : 96)
+                )
                 .background(
                     GeometryReader { vpGeo in
                         Color.clear
                             .onAppear {
                                 latestViewportFrame = vpGeo.frame(in: .named("StickerCardSpace"))
-                                syncTimelineRegistration()
+                                syncTimelineRegistration(startHour: startHour, endHour: endHour)
                             }
                             .onChange(of: vpGeo.frame(in: .named("StickerCardSpace"))) { _, next in
                                 latestViewportFrame = next
-                                syncTimelineRegistration()
+                                syncTimelineRegistration(startHour: startHour, endHour: endHour)
                             }
                             .onChange(of: dayYMD) { _, _ in
                                 expandAllLanes = false
-                                syncTimelineRegistration()
+                                syncTimelineRegistration(startHour: startHour, endHour: endHour)
                             }
                     }
                 )
                 .onAppear {
-                    let targetHr = preferredAnchorHour(entries: entries)
+                    let targetHr = preferredAnchorHour(entries: entries, startHour: startHour, endHour: endHour)
                     DispatchQueue.main.async {
                         proxy.scrollTo("tl-hour-\(targetHr)", anchor: .top)
                     }
@@ -903,7 +1068,7 @@ public struct DaylightTimelineView: View {
         .background(
             ZStack {
                 RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
-                    .fill(palette.card.opacity(0.84))
+                    .fill(palette.card.opacity(0.86))
                 if dragSession.hoveredClockSlot != nil {
                     MagneticDropTargetHalo(color: palette.brand, cornerRadius: OrchardRadius.m)
                 }
@@ -918,12 +1083,14 @@ public struct DaylightTimelineView: View {
         }
     }
 
-    private func syncTimelineRegistration() {
+    private func syncTimelineRegistration(startHour: Int, endHour: Int) {
         guard latestViewportFrame.width > 20 && latestCanvasFrame.height > 40 else { return }
         dragSession.registerVerticalTimeline(
             dayYMD: dayYMD,
             viewportFrame: latestViewportFrame,
-            canvasFrame: latestCanvasFrame
+            canvasFrame: latestCanvasFrame,
+            startHour: startHour,
+            endHour: endHour
         )
     }
 
@@ -940,6 +1107,7 @@ public struct DaylightTimelineView: View {
             let accent = task.fruitKind.map { palette.fruitCat($0) } ?? palette.brand
             let tone = task.fruitKind.map { palette.fruitTone($0) } ?? palette.cardRaised
             let canResize = (!isDone && !task.isSyntheticCompletionRow && onResizeTaskDuration != nil)
+            let canMoveClock = (!isDone && !task.isSyntheticCompletionRow && task.recur == nil && !task.virtualOccurrence)
 
             ZStack(alignment: .bottom) {
                 Button {
@@ -975,7 +1143,7 @@ public struct DaylightTimelineView: View {
                             Spacer(minLength: 2)
 
                             if hasActiveConflict && !isDone {
-                                Text("撞期")
+                                Text("冲突")
                                     .font(.system(size: 8, weight: .bold))
                                     .foregroundStyle(palette.onBrand)
                                     .padding(.horizontal, 4)
@@ -984,7 +1152,7 @@ public struct DaylightTimelineView: View {
                             }
                         }
 
-                        if height >= 32 {
+                        if height >= 34 {
                             Text(entry.timeLabel)
                                 .font(.system(size: 8.5, weight: .medium, design: .monospaced))
                                 .foregroundStyle(palette.inkFaint)
@@ -998,31 +1166,42 @@ public struct DaylightTimelineView: View {
                     .frame(width: width, height: height, alignment: .topLeading)
                     .background(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(isDone ? palette.trayBg.opacity(0.85) : tone.opacity(palette.isDark ? 0.88 : 0.92))
+                            .fill(isDone ? palette.trayBg.opacity(0.86) : tone.opacity(palette.isDark ? 0.88 : 0.94))
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .strokeBorder(
-                                hasActiveConflict && !isDone ? palette.brand : accent.opacity(isDone ? 0.32 : 0.62),
+                                hasActiveConflict && !isDone ? palette.brand : accent.opacity(isDone ? 0.35 : 0.65),
                                 lineWidth: hasActiveConflict && !isDone ? 1.2 : 0.9
                             )
                     )
                 }
                 .buttonStyle(.plain)
+                .simultaneousGesture(
+                    canMoveClock
+                        ? DragGesture(minimumDistance: 5, coordinateSpace: .named("StickerCardSpace"))
+                            .onChanged { g in
+                                dragSession.beginOrUpdateDrag(task: task, locationInCard: g.location)
+                            }
+                            .onEnded { _ in
+                                onEndDragSession?()
+                            }
+                        : nil
+                )
                 .onHover { h in
                     hoveredSummary = h ? "\(entry.timeLabel) · \(task.title)" : nil
                 }
                 .help("\(entry.timeLabel) · \(task.title)")
 
-                // 底缘 15m 步进时长拉伸手把
+                // 底缘 15m 步进时长拉伸手把（严守 `AGENTS.md`：已完成块锁定不可拖）
                 if canResize {
                     Capsule()
-                        .fill(accent.opacity(0.45))
+                        .fill(accent.opacity(0.48))
                         .frame(width: min(26, width * 0.35), height: 2.5)
                         .padding(.bottom, 2)
                         .frame(width: width, height: 8)
                         .contentShape(Rectangle())
-                        .gesture(
+                        .highPriorityGesture(
                             DragGesture(minimumDistance: 2)
                                 .onChanged { val in
                                     let baseDur = task.duration_min ?? 30
@@ -1030,7 +1209,7 @@ public struct DaylightTimelineView: View {
                                     let snapped = max(15, min(360, ((baseDur + deltaMins + 7) / 15) * 15))
                                     if previewDurationByTaskID[task.id] != snapped {
                                         previewDurationByTaskID[task.id] = snapped
-                                        hoveredSummary = "调整耗时：\(snapped) 分钟 · \(task.title)"
+                                        hoveredSummary = "预计时长：\(snapped) 分钟 · \(task.title)"
                                         HapticsEngine.tick()
                                     }
                                 }
@@ -1041,7 +1220,7 @@ public struct DaylightTimelineView: View {
                                     hoveredSummary = nil
                                 }
                         )
-                        .help("上下拖拽底缘，按 15 分钟步进调整预计耗时")
+                        .help("上下拖动底部边缘，调整预计时长（每次 15 分钟）")
                 }
             }
             .frame(width: width, height: height)
@@ -1063,7 +1242,7 @@ public struct DaylightTimelineView: View {
                         Spacer(minLength: 2)
 
                         if hasActiveConflict {
-                            Text("撞期")
+                            Text("冲突")
                                 .font(.system(size: 8, weight: .bold))
                                 .foregroundStyle(palette.brand)
                                 .padding(.horizontal, 3.5)
@@ -1072,7 +1251,7 @@ public struct DaylightTimelineView: View {
                         }
                     }
 
-                    if height >= 32 {
+                    if height >= 34 {
                         Text(entry.timeLabel)
                             .font(.system(size: 8.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(palette.inkSoft)

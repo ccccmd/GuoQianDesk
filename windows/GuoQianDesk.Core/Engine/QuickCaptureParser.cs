@@ -55,9 +55,9 @@ namespace GuoQianDesk.Core.Engine
             string work = $" {raw} ";
             var chips = new List<CaptureChip>();
 
-            // 1. ~搁置 / @搁置
+            // 1. ~待定 / ~暂缓 / ~搁置
             var bucket = TaskBucket.Active;
-            work = Regex.Replace(work, @"(?:^|\s)(?:~搁置|@搁置)(?=\s|$)", _ =>
+            work = Regex.Replace(work, @"(?:^|\s)(?:~|@)(?:待定|暂缓|搁置|以后再做)(?=\s|$)", _ =>
             {
                 bucket = TaskBucket.Someday;
                 return " ";
@@ -74,10 +74,10 @@ namespace GuoQianDesk.Core.Engine
                     item.Name == token ||
                     item.ShortName == token ||
                     item.Name.StartsWith(token, StringComparison.Ordinal) ||
-                    (token == "项目" && item.Kind == ListKind.Tanghulu) ||
-                    (token == "循环" && item.Kind == ListKind.Tennis) ||
-                    (token == "日常" && item.Kind == ListKind.Bread) ||
-                    (token == "逾期" && item.Kind == ListKind.Lemon));
+                    ((token == "项目" || token == "糖葫芦") && item.Kind == ListKind.Tanghulu) ||
+                    ((token == "习惯" || token == "循环" || token == "网球") && item.Kind == ListKind.Tennis) ||
+                    ((token == "日常" || token == "面包") && item.Kind == ListKind.Bread) ||
+                    ((token == "逾期" || token == "柠檬") && item.Kind == ListKind.Lemon));
                 if (hit != null)
                 {
                     listId = hit.Id;
@@ -113,7 +113,7 @@ namespace GuoQianDesk.Core.Engine
             work = Regex.Replace(work, @"(?:^|\s)([!！]{1,2})(?=\s|$)", m =>
             {
                 priority = m.Groups[1].Value.Length >= 2 ? 2 : 1;
-                chips.Add(new CaptureChip(ChipKind.Priority, priority == 2 ? "急" : "要紧"));
+                chips.Add(new CaptureChip(ChipKind.Priority, priority == 2 ? "紧急" : "重要"));
                 return " ";
             });
 
@@ -595,7 +595,7 @@ namespace GuoQianDesk.Core.Engine
                 if (recur != null || targetYmd != null)
                     bucket = TaskBucket.Active;
                 else
-                    chips.Add(new CaptureChip(ChipKind.Bucket, "搁置"));
+                    chips.Add(new CaptureChip(ChipKind.Bucket, "待定"));
             }
 
             string? planIso = null;

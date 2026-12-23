@@ -23,12 +23,20 @@ public extension Notification.Name {
 public final class SurfaceVisibilityBox: ObservableObject {
     @Published public var isSurfaceVisible: Bool
     @Published public var ownsGlobalSheets: Bool
+    @Published public var isWindowUnoccluded: Bool = true
+    @Published public var isScreenAwake: Bool = true
+    @Published public var isLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
     /// 当鼠标悬停在顶栏/竹签区内的可点击按钮或印章上时置为 >0，阻止窗口拖拽拦截点击手势
     public var interactiveHoverDepth: Int = 0
 
     public init(isSurfaceVisible: Bool, ownsGlobalSheets: Bool) {
         self.isSurfaceVisible = isSurfaceVisible
         self.ownsGlobalSheets = ownsGlobalSheets
+    }
+
+    /// 零瓦特待机总门禁：仅当表面可见、未被全屏窗口遮挡、屏幕亮起且未开系统低电量模式时允许持续帧循环
+    public var canRunContinuousAnimation: Bool {
+        isSurfaceVisible && isWindowUnoccluded && isScreenAwake && !isLowPowerMode
     }
 
     public func updateInteractiveHover(_ hovering: Bool) {
@@ -60,9 +68,27 @@ public final class FloatingStickerPanel: NSPanel {
     private var windowDragStartScreenPt: NSPoint?
     private var windowDragStartOrigin: NSPoint?
     private var isActivelyDraggingWindow: Bool = false
+    private var savedCompactOriginBeforeExpand: NSPoint?
+    private var lastKnownStage: WorkspaceCoordinator.CardStage
     private nonisolated(unsafe) var didMoveObserver: NSObjectProtocol?
     private nonisolated(unsafe) var beginElevObserver: NSObjectProtocol?
     private nonisolated(unsafe) var endElevObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var occlusionObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var screenSleepObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var screenWakeObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var powerModeObserver: NSObjectProtocol?
+
+    /// 当前桌面面板是否正承载活跃的模态 Sheet 或草稿输入层（菜单栏点击时优先唤醒现有草稿，绝不强拆丢失）
+    public var hasActiveModalOrSheet: Bool {
+        guard isVisible && !isYieldedToMenuBarPopover else { return false }
+        if !sheets.isEmpty { return true }
+        return store.isAiComposerOpen
+            || store.isDailyPlanSheetOpen
+            || store.isDailyReviewSheetOpen
+            || store.isCountdownCabinetOpen
+            || store.isTrashSheetOpen
+            || store.isBirthdayCeremonyPresented
+    }
 
     public static func size(for stage: WorkspaceCoordinator.CardStage) -> NSSize {
         switch stage {
@@ -71,14 +97,15 @@ public final class FloatingStickerPanel: NSPanel {
         case .focusPill:
             return NSSize(width: 186, height: 38)
         case .compact:
-            return NSSize(width: 368, height: 364)
+            return NSSize(width: 368, height: 384)
         case .expanded:
-            return NSSize(width: 404, height: 736)
+            return NSSize(width: 404, height: 576)
         }
     }
 
     public init(store: WorkspaceCoordinator) {
         self.store = store
+        self.lastKnownStage = store.desktopStage
         let initiallyVisible = (store.pinMode != .menuBarOnly)
         self.visibilityBox = SurfaceVisibilityBox(isSurfaceVisible: initiallyVisible, ownsGlobalSheets: initiallyVisible)
         self.dockedSide = (store.dockedEdgeRaw == "left") ? .left : .right
@@ -167,6 +194,15 @@ public final class FloatingStickerPanel: NSPanel {
             }
             .store(in: &cancellables)
 
+        self.appearance = NSAppearance(named: store.themeStyle.isDark ? .darkAqua : .aqua)
+        store.$themeStyle
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] style in
+                self?.appearance = NSAppearance(named: style.isDark ? .darkAqua : .aqua)
+            }
+            .store(in: &cancellables)
+
         didMoveObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didMoveNotification,
             object: self,
@@ -196,12 +232,61 @@ public final class FloatingStickerPanel: NSPanel {
                 self?.popInteractiveElevation()
             }
         }
+
+        // 零瓦特后台待机：实时追踪窗口遮挡（如被全屏 IDE/浏览器遮盖）、显示器休眠与系统低电量模式
+        occlusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification,
+            object: self,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                let visibleNow = self.occlusionState.contains(.visible)
+                if self.visibilityBox.isWindowUnoccluded != visibleNow {
+                    self.visibilityBox.isWindowUnoccluded = visibleNow
+                }
+            }
+        }
+
+        screenSleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.visibilityBox.isScreenAwake = false
+            }
+        }
+
+        screenWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.visibilityBox.isScreenAwake = true
+            }
+        }
+
+        powerModeObserver = NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.visibilityBox.isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+            }
+        }
     }
 
     deinit {
         if let obs = didMoveObserver { NotificationCenter.default.removeObserver(obs) }
         if let obs = beginElevObserver { NotificationCenter.default.removeObserver(obs) }
         if let obs = endElevObserver { NotificationCenter.default.removeObserver(obs) }
+        if let obs = occlusionObserver { NotificationCenter.default.removeObserver(obs) }
+        if let obs = screenSleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(obs) }
+        if let obs = screenWakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(obs) }
+        if let obs = powerModeObserver { NotificationCenter.default.removeObserver(obs) }
     }
 
     public override var canBecomeKey: Bool { true }
@@ -255,6 +340,7 @@ public final class FloatingStickerPanel: NSPanel {
             windowDragStartOrigin = nil
             isActivelyDraggingWindow = false
             if wasDragging {
+                savedCompactOriginBeforeExpand = nil
                 checkMagneticEdgeSnapAfterDrag()
                 store.saveWindowOrigin(x: self.frame.origin.x, y: self.frame.origin.y)
             }
@@ -272,9 +358,9 @@ public final class FloatingStickerPanel: NSPanel {
            (hitView is NSControl || hitView is NSTextView) {
             return false
         }
-        if store.isCommandPaletteOpen || store.isOverdueTriageOpen || store.isIncenseCurtainOpen || store.activeSealCeremonyTitle != nil {
-            // 焚香专注幕或弹层开启时，仅允许拖动顶部 44pt 空白边缘
-            return locInWindow.y >= self.frame.height - 44
+        if store.isBirthdayCeremonyPresented || store.isCommandPaletteOpen || store.isOverdueTriageOpen || store.isIncenseCurtainOpen || store.activeSealCeremonyTitle != nil {
+            // 庆生开屏礼帖、焚香专注幕或弹层开启时，仅允许拖动顶部 40pt 空白边缘（按钮已通过 interactiveHoverDepth 排除）
+            return locInWindow.y >= self.frame.height - 40
         }
         switch store.desktopStage {
         case .focusPill, .edgeRibbon:
@@ -313,11 +399,13 @@ public final class FloatingStickerPanel: NSPanel {
     }
 
     private func pushInteractiveElevation() {
+        guard visibilityBox.ownsGlobalSheets && !isYieldedToMenuBarPopover else { return }
         interactiveElevationDepth += 1
         refreshEffectiveWindowLevel(activateIfNeeded: isVisible)
     }
 
     private func popInteractiveElevation() {
+        guard interactiveElevationDepth > 0 else { return }
         interactiveElevationDepth = max(0, interactiveElevationDepth - 1)
         refreshEffectiveWindowLevel(activateIfNeeded: false)
     }
@@ -362,6 +450,8 @@ public final class FloatingStickerPanel: NSPanel {
     /// 顶部菜单栏 `NSPopover` 打开前调用：桌面贴纸 120ms 柔和淡隐礼让并让出 Sheet 宿主权，防止同屏双胞胎窗口与双 `.sheet` 冲突
     public func yieldToMenuBarPopover() {
         isYieldedToMenuBarPopover = true
+        interactiveElevationDepth = 0
+        isTextEditingElevated = false
         visibilityBox.isSurfaceVisible = false
         visibilityBox.ownsGlobalSheets = false
         if isVisible {
@@ -437,6 +527,11 @@ public final class FloatingStickerPanel: NSPanel {
             height: min(rawSize.height, max(38, visible.height - 20))
         )
         let oldFrame = self.frame
+        if lastKnownStage == .compact && stage == .expanded {
+            savedCompactOriginBeforeExpand = oldFrame.origin
+        }
+        lastKnownStage = stage
+
         if abs(oldFrame.width - targetSize.width) < 1 && abs(oldFrame.height - targetSize.height) < 1 && stage != .edgeRibbon {
             return
         }
@@ -444,7 +539,11 @@ public final class FloatingStickerPanel: NSPanel {
         var newX: CGFloat
         var newY = oldFrame.maxY - targetSize.height
 
-        if stage == .edgeRibbon {
+        if stage == .compact, let savedCompact = savedCompactOriginBeforeExpand {
+            savedCompactOriginBeforeExpand = nil
+            newX = min(visible.maxX - targetSize.width - 10, max(visible.minX + 10, savedCompact.x))
+            newY = min(visible.maxY - targetSize.height - 10, max(visible.minY + 12, savedCompact.y))
+        } else if stage == .edgeRibbon {
             let midX = oldFrame.midX
             if midX < visible.midX {
                 dockedSide = .left
@@ -613,8 +712,10 @@ public final class SpotlightQuickCapturePanel: NSPanel {
                 self?.orderOut(nil)
             }
         )
-        .frame(width: 452, height: 288)
+        .frame(width: 452, height: 296, alignment: .top)
+        .environment(\.colorScheme, palette.isDark ? .dark : .light)
 
+        self.appearance = NSAppearance(named: palette.isDark ? .darkAqua : .aqua)
         self.contentView = NSHostingView(rootView: view)
     }
 }

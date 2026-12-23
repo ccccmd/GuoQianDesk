@@ -17,8 +17,8 @@ public struct CoinSlotActionPill: View {
     @ViewState private var lastTick: Int = 0
 
     public init(
-        promptText: String = "推动果币入匣 · 将单机数据合并上云",
-        doneText: String = "已合并入云匣",
+        promptText: String = "向右滑动 · 将本地数据合并到云端",
+        doneText: String = "本地数据已合并至云端",
         palette: OrchardPalette,
         isBusy: Bool = false,
         onTriggered: @escaping () async -> Bool
@@ -41,13 +41,15 @@ public struct CoinSlotActionPill: View {
             let coinX = 5 + progress * travel
 
             ZStack(alignment: .leading) {
-                // 1. 胡桃松烟墨漆内凹导轨胶囊（契合「四果铺」宣纸与松烟墨暖调）
+                // 1. 松烟大漆 / 青金夜漆内凹导轨胶囊
                 Capsule()
                     .fill(
                         LinearGradient(
-                            colors: palette.isDark
-                                ? [Color(hex: "#211B16"), Color(hex: "#171310")]
-                                : [Color(hex: "#312820"), Color(hex: "#231C16")],
+                            colors: palette.style == .indigoStarlight
+                                ? [Color(hex: "#121E38"), Color(hex: "#0A1122")]
+                                : (palette.isDark
+                                    ? [Color(hex: "#211B16"), Color(hex: "#171310")]
+                                    : [Color(hex: "#312820"), Color(hex: "#231C16")]),
                             startPoint: .top,
                             endPoint: .bottom
                         )
@@ -73,7 +75,7 @@ public struct CoinSlotActionPill: View {
                         .padding(.trailing, 18)
                         .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 } else {
-                    Text(isBusy ? "正在同步入云匣…" : promptText)
+                    Text(isBusy ? "正在合并到云端…" : promptText)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(Color(hex: "#F5EFE4").opacity(0.92))
                         .frame(maxWidth: .infinity)
@@ -91,14 +93,14 @@ public struct CoinSlotActionPill: View {
                 ZStack {
                     if slotMorphedToCheck {
                         Circle()
-                            .fill(Color(hex: "#4B8F52"))
+                            .fill(palette.statusJadeFill)
                             .frame(width: 22, height: 22)
                             .overlay(
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(Color(hex: "#FBF8F1"))
+                                    .foregroundStyle(palette.onStatusJade)
                             )
-                            .shadow(color: Color(hex: "#4B8F52").opacity(0.45), radius: 5)
+                            .shadow(color: palette.statusJade.opacity(0.42), radius: 5)
                             .transition(.scale(scale: 0.4).combined(with: .opacity))
                     } else {
                         ZStack {
@@ -158,7 +160,7 @@ public struct CoinSlotActionPill: View {
                         .onTapGesture {
                             triggerAutoInsert()
                         }
-                        .help("向右滑入投币口（或单击果币自动滑入）")
+                        .help("向右滑动或点击圆钮，将本地数据合并到云端")
                 }
             }
             .accessibilityElement(children: .ignore)

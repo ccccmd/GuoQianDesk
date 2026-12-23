@@ -2,8 +2,7 @@ import AppKit
 import GuoQianDeskCore
 import SwiftUI
 
-/// 「灵犀拟签台」——三合一自然语言段落批量提炼、模糊大目标拆解与审阅确认笺：
-/// 联机复用果签服务端 `/api/v1/ai/parse-batch` -> 单机 Keychain 加密密钥直连 DeepSeek/千问/OpenAI/本地 Ollama -> 离线多句上下文日期继承分词秒级兜底。
+/// 「灵犀拟签台」珍宝匣模态工坊（统一 `388pt` 黄金宽度、信笺手稿输入框、竖竹签子步骤串与全清单归属快选）。
 public struct AiDraftComposerSheetView: View {
     @ObservedObject public var store: WorkspaceCoordinator
     public let palette: OrchardPalette
@@ -14,6 +13,7 @@ public struct AiDraftComposerSheetView: View {
     @ViewState private var isGenerating: Bool = false
     @ViewState private var engineBadge: String?
     @ViewState private var noticeText: String?
+    @ViewState private var activeListPickerDraftID: String? = nil
 
     public init(store: WorkspaceCoordinator, palette: OrchardPalette, onClose: @escaping () -> Void) {
         self.store = store
@@ -26,136 +26,99 @@ public struct AiDraftComposerSheetView: View {
         drafts.filter { $0.selected && !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
     }
 
+    private var isInputEmpty: Bool {
+        rawInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // 顶部标题栏
-            HStack {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(palette.brand)
-                    Text("灵犀拟签 · 自然语言自动生签与拆解")
-                        .font(.system(size: 13.5, weight: .bold, design: .serif))
-                        .foregroundStyle(palette.ink)
-                    if let badge = engineBadge {
-                        Text(badge)
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(palette.brand)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(palette.brandSoft, in: Capsule())
-                    }
-                }
-                Spacer()
-                Button {
-                    onClose()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(palette.inkFaint)
-                }
-                .buttonStyle(.plain)
+        OrchardSheetScaffold(
+            title: "AI 批量添加待办",
+            subtitle: "粘贴聊天消息、工作安排或目标，自动识别时间、提醒与子任务",
+            badgeText: engineBadge,
+            width: 388,
+            palette: palette,
+            onClose: onClose,
+            leadingIcon: {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(palette.brand)
             }
-
-            Text("粘贴会议纪要、微信通知或输入模糊目标（如“下周五下午3点项目答辩”），自动提炼待办、排期、提醒与子任务串")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(palette.inkFaint)
-
-            // 一键填入示例灵感胶囊（精简字数单行全显，彻底消除横向半字切边）
-            HStack(spacing: 6) {
-                exampleChip("示例：明日三段行程") {
-                    rawInput = "明早9点半组会汇报 提前15分钟提醒 #科研 !!；下午2点半核对第三章消融实验图表 45m，晚上8点有氧慢跑30分钟"
+        ) {
+            // 一键填入示例灵感胶囊
+            HStack(spacing: 5) {
+                exampleChip("示例：一天多件事") {
+                    rawInput = "明早9点半开周会 提前15分钟提醒 #工作 !!；下午2点半整理报销单 30m，晚上8点慢跑30分钟"
                     runOfflineInstantParse()
                 }
-                exampleChip("示例：周五答辩拆解") {
-                    rawInput = "下周五下午3点毕业开题答辩（梳理核心结论大纲、汇总实验对比图表、完成PPT排版与讲稿、计时试讲演练） 提前30分钟提醒 !!"
+                exampleChip("示例：大目标拆子任务") {
+                    rawInput = "周五下午3点项目汇报（梳理汇报提纲、准备演示PPT、核对数据图表、提前试讲一遍） 提前30分钟提醒 !!"
                     runSmartParse()
                 }
-                exampleChip("示例：带缩进子任务") {
+                exampleChip("示例：多行清单") {
                     rawInput = """
-                    1. 周三前发布果签桌面端新版 @糖葫芦 !
-                      - 核验双端 SQLite Schema v3 迁移测试
-                      - 导出 2x Retina 宣纸视觉快照
-                    2. 每天早上8点半晨间理签与温水 @网球
+                    1. 周五前完成旅行出行准备 @项目 !
+                      - 预订往返车票和酒店
+                      - 整理随身行李清单
+                    2. 每天早上8点半喝杯温水 @习惯
+                    3. 下午顺路取快递并买份水果 @日常
                     """
                     runOfflineInstantParse()
                 }
                 Spacer(minLength: 0)
             }
 
-            // 多行自然语言输入区
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $rawInput)
-                    .font(.system(size: 12))
-                    .scrollContentBackground(.hidden)
-                    .foregroundStyle(palette.ink)
-                    .padding(6)
-                    .frame(height: 84)
-                    .background(palette.cardRaised, in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                            .strokeBorder(palette.lineStrong, lineWidth: 1)
-                    )
+            // 多行宣纸信笺输入区（彻底淘汰原生裸 `TextEditor`）
+            OrchardManuscriptEditor(
+                placeholder: "在这里粘贴聊天通知、会议安排或多行待办文字…",
+                text: $rawInput,
+                height: 86,
+                palette: palette
+            )
 
-                if rawInput.isEmpty {
-                    Text("在此粘贴多行文字、通知纪要或大目标描述…")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(palette.inkFaint)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 13)
-                        .allowsHitTesting(false)
-                }
-            }
-
-            // 操作按钮栏
+            // 操作按钮栏（使用 `OrchardButton` 正确呈现禁用灰态，不亮刺眼朱砂）
             HStack(spacing: 8) {
-                Button {
+                OrchardButton(
+                    isGenerating ? "正在识别…" : "AI 智能识别",
+                    systemImage: "sparkles",
+                    variant: .primaryVermilion,
+                    compact: true,
+                    isLoading: isGenerating,
+                    isDisabled: isInputEmpty,
+                    palette: palette
+                ) {
                     runSmartParse()
-                } label: {
-                    HStack(spacing: 4) {
-                        if isGenerating {
-                            ProgressView()
-                                .controlSize(.mini)
-                        } else {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 11, weight: .bold))
-                        }
-                        Text(isGenerating ? "灵犀推演中…" : "灵犀智能生签")
-                            .font(.system(size: 11, weight: .bold))
-                    }
-                    .foregroundStyle(palette.onBrand)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5)
-                    .background(palette.brand, in: Capsule())
                 }
-                .buttonStyle(.plain)
-                .disabled(isGenerating || rawInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                Button {
+                OrchardButton(
+                    "按行快速识别",
+                    systemImage: "bolt.fill",
+                    variant: .secondaryPaper,
+                    compact: true,
+                    isDisabled: isInputEmpty,
+                    palette: palette
+                ) {
                     runOfflineInstantParse()
-                } label: {
-                    HStack(spacing: 3.5) {
-                        Image(systemName: "bolt.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text("离线秒拆")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(palette.ink)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(palette.card, in: Capsule())
-                    .overlay(Capsule().strokeBorder(palette.lineStrong, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
-                .disabled(rawInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                Spacer()
+                Spacer(minLength: 2)
 
                 if !store.aiConfig.enabled && store.storageMode == .standalone {
-                    Text("设置可配直连大模型")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(palette.inkFaint)
-                        .lineLimit(1)
+                    Button {
+                        HapticsEngine.tick()
+                        onClose()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                            NotificationCenter.default.post(
+                                name: .gqPresentSurfaceSheet,
+                                object: SurfaceSheetRequest.settings.rawValue
+                            )
+                        }
+                    } label: {
+                        Text("去设置开启 AI ▸")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(palette.brand)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
 
@@ -168,21 +131,28 @@ public struct AiDraftComposerSheetView: View {
 
             // 拟签审阅列表
             if drafts.isEmpty {
-                VStack(spacing: 6) {
-                    FruitEmblemCanvas(kind: .tanghulu, size: 28, mode: .line, solo: true, palette: palette)
-                    Text("输入自然语言描述后点击「灵犀智能生签」，在此审阅并微调拟建果签")
+                VStack(spacing: 7) {
+                    // 严守 `AGENTS.md`：展示/装饰位果子一律实色 `.flat`
+                    HStack(spacing: 8) {
+                        ForEach([FruitKind.tanghulu, .tennis, .bread]) { fk in
+                            FruitEmblemCanvas(kind: fk, size: 20, mode: .flat, solo: true, palette: palette)
+                        }
+                    }
+                    Text("粘贴文字后点「AI 智能识别」或「按行快速识别」，就能在这里预览和修改待办")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 158)
+                .frame(height: 152)
                 .background(palette.card.opacity(0.65), in: RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
-                        .strokeBorder(palette.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .strokeBorder(palette.line, lineWidth: 1)
                 )
             } else {
-                ScrollView(.vertical, showsIndicators: true) {
+                ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 6) {
                         ForEach($drafts) { $draft in
                             draftCardRow(draft: $draft)
@@ -190,11 +160,12 @@ public struct AiDraftComposerSheetView: View {
                     }
                     .padding(2)
                 }
-                .frame(maxHeight: 244)
+                .frame(maxHeight: 208)
 
                 // 底部批量确认栏
-                HStack {
+                HStack(spacing: 8) {
                     Button(selectedCount == drafts.count ? "取消全选" : "全选 (\(drafts.count))") {
+                        HapticsEngine.tick()
                         let selectAll = selectedCount < drafts.count
                         for idx in drafts.indices {
                             drafts[idx].selected = selectAll
@@ -206,34 +177,24 @@ public struct AiDraftComposerSheetView: View {
 
                     Spacer()
 
-                    Button("取消") {
-                        onClose()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    OrchardButton("取消", variant: .secondaryPaper, compact: true, palette: palette, action: onClose)
 
-                    Button {
+                    OrchardButton(
+                        "确认添加（\(selectedCount) 项）",
+                        variant: .primaryVermilion,
+                        compact: true,
+                        isDisabled: selectedCount == 0,
+                        palette: palette
+                    ) {
                         HapticsEngine.stamp()
                         _ = store.commitProposedBatch(drafts)
                         onClose()
-                    } label: {
-                        Text("一并入签（\(selectedCount) 项）")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(palette.onBrand)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .background(selectedCount > 0 ? palette.brand : palette.inkFaint, in: Capsule())
                     }
-                    .buttonStyle(.plain)
-                    .disabled(selectedCount == 0)
                 }
             }
         }
-        .padding(14)
-        .frame(width: 392)
-        .background(palette.bg)
         .onAppear {
-            if !rawInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && drafts.isEmpty {
+            if !isInputEmpty && drafts.isEmpty {
                 runOfflineInstantParse()
             }
         }
@@ -247,123 +208,181 @@ public struct AiDraftComposerSheetView: View {
             Text(label)
                 .font(.system(size: 9.5, weight: .medium))
                 .foregroundStyle(palette.inkSoft)
+                .lineLimit(1)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(palette.card, in: Capsule())
                 .overlay(Capsule().strokeBorder(palette.line, lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OrchardPressScaleStyle())
     }
 
     @ViewBuilder
     private func draftCardRow(draft: Binding<ProposedTaskDraft>) -> some View {
         let item = draft.wrappedValue
         let tz = store.activeTimeZone
-        let fk = item.fruitKind ?? .bread
+        let resolvedList = item.listId.flatMap { id in store.lists.first(where: { $0.id == id }) }
+        let resolvedFruit = resolvedList?.kind.fruit ?? item.fruitKind
 
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                // 朱砂描边多选框（遵守 `AGENTS.md`：朱砂描边+朱砂勾、不填满红底）
+                OrchardCheckbox(isOn: draft.selected, palette: palette)
+
+                // 清单归属选择（支持收集箱空心方框 + 三大四果 + 自建矿物色签清单）
                 Button {
                     HapticsEngine.tick()
-                    draft.wrappedValue.selected.toggle()
+                    activeListPickerDraftID = (activeListPickerDraftID == item.id) ? nil : item.id
                 } label: {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                            .strokeBorder(item.selected ? palette.brand : palette.lineStrong, lineWidth: 1.3)
-                            .frame(width: 14, height: 14)
-                        if item.selected {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(palette.brand)
+                    HStack(spacing: 2.5) {
+                        if let fk = resolvedFruit {
+                            FruitEmblemCanvas(kind: fk, size: 14, mode: .flat, solo: true, tiny: true, palette: palette)
+                        } else if let lst = resolvedList {
+                            RoundedRectangle(cornerRadius: 2.2, style: .continuous)
+                                .fill(Color(hex: lst.color))
+                                .frame(width: 9.5, height: 9.5)
+                        } else {
+                            RoundedRectangle(cornerRadius: 2.2, style: .continuous)
+                                .strokeBorder(palette.inkSoft, lineWidth: 1.15)
+                                .frame(width: 9.5, height: 9.5)
+                        }
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 7, weight: .bold))
+                            .foregroundStyle(palette.inkFaint)
+                    }
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 3)
+                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            .strokeBorder(palette.line, lineWidth: 0.8)
+                    )
+                }
+                .buttonStyle(OrchardPressScaleStyle())
+                .popover(
+                    isPresented: Binding(
+                        get: { activeListPickerDraftID == item.id },
+                        set: { if !$0 && activeListPickerDraftID == item.id { activeListPickerDraftID = nil } }
+                    ),
+                    arrowEdge: .bottom
+                ) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        OrchardMenuRow("收集箱", systemImage: "tray", palette: palette) {
+                            draft.wrappedValue.listId = nil
+                            draft.wrappedValue.fruitKind = nil
+                            activeListPickerDraftID = nil
+                        }
+                        ForEach(store.lists.filter { $0.kind != .lemon }) { lst in
+                            OrchardMenuRow(
+                                lst.shortName,
+                                systemImage: lst.kind.fruit != nil ? "circle.fill" : "square.fill",
+                                accentTint: lst.kind.fruit.map { palette.fruitCat($0) } ?? Color(hex: lst.color),
+                                palette: palette
+                            ) {
+                                draft.wrappedValue.listId = lst.id
+                                draft.wrappedValue.fruitKind = lst.kind.fruit
+                                activeListPickerDraftID = nil
+                            }
                         }
                     }
+                    .padding(7)
+                    .frame(width: 154)
+                    .orchardPopoverChrome(palette: palette)
                 }
-                .buttonStyle(.plain)
 
-                // 点击循环切换归属果篮（实色展示位果子，遵守 `AGENTS.md`）
-                Button {
-                    HapticsEngine.tick()
-                    let cycle: [FruitKind] = [.tanghulu, .tennis, .bread]
-                    let nextIdx = ((cycle.firstIndex(of: fk) ?? 0) + 1) % cycle.count
-                    let nextFruit = cycle[nextIdx]
-                    draft.wrappedValue.fruitKind = nextFruit
-                    draft.wrappedValue.listId = store.lists.first(where: { $0.kind.fruit == nextFruit })?.id
-                } label: {
-                    FruitEmblemCanvas(kind: fk, size: 15, mode: .flat, solo: true, tiny: true, palette: palette)
-                }
-                .buttonStyle(.plain)
-                .help("点击切换果篮（当前：\(fk.label)）")
-
-                TextField("待办标题", text: draft.title)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(item.selected ? palette.ink : palette.inkFaint)
+                OrchardTextField("待办标题", text: draft.title, compact: true, fontWeight: .semibold, palette: palette)
 
                 // 优先级循环胶囊
                 Button {
+                    HapticsEngine.tick()
                     draft.wrappedValue.priority = (item.priority + 1) % 3
                 } label: {
-                    let pLabel = item.priority == 2 ? "急" : (item.priority == 1 ? "要紧" : "平常")
+                    let pLabel = item.priority == 2 ? "紧急" : (item.priority == 1 ? "重要" : "普通")
+                    let pInk = item.priority == 2 ? palette.brand : (item.priority == 1 ? palette.priorityImportantInk : palette.inkFaint)
                     Text(pLabel)
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(item.priority > 0 ? palette.brand : palette.inkFaint)
+                        .foregroundStyle(pInk)
                         .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
+                        .padding(.vertical, 2)
                         .background(item.priority > 0 ? palette.brandSoft : palette.trayBg, in: RoundedRectangle(cornerRadius: 4))
                 }
+                .buttonStyle(OrchardPressScaleStyle())
+
+                Button {
+                    HapticsEngine.tick()
+                    drafts.removeAll { $0.id == item.id }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(palette.inkSoft)
+                        .frame(width: 17, height: 17)
+                        .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4))
+                }
                 .buttonStyle(.plain)
+                .help("移除此条草稿")
             }
 
             // 时间、提醒、耗时与标签摘要行
-            HStack(spacing: 5) {
-                if let iso = item.dueISO ?? item.planISO,
-                   let ymd = TimeZoneHelper.ymd(of: iso, in: tz) {
-                    let hm = TimeZoneHelper.hm(of: iso, in: tz)
-                    let clockPart = (hm != nil && hm != "00:00") ? " \(hm!)" : ""
-                    let prefix = item.dueISO != nil ? "截止 " : ""
-                    metaBadge("\(prefix)\(ymd.suffix(5))\(clockPart)", tint: palette.fruitCat(.bread), bg: palette.fruitTone(.lemon))
-                }
-                if let rem = item.reminderISO, let rhm = TimeZoneHelper.hm(of: rem, in: tz) {
-                    metaBadge("铃 \(rhm)", tint: palette.brand, bg: palette.brandSoft)
-                }
-                if let dur = item.durationMin {
-                    metaBadge("\(dur)m", tint: palette.inkSoft, bg: palette.trayBg)
-                }
-                ForEach(item.tagNames, id: \.self) { tg in
-                    metaBadge("#\(tg)", tint: palette.inkSoft, bg: palette.trayBg)
-                }
-                if !item.subtasks.isEmpty {
-                    metaBadge("串 \(item.subtasks.count) 步", tint: palette.fruitCat(.tanghulu), bg: palette.fruitTone(.tanghulu))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    if let iso = item.dueISO ?? item.planISO,
+                       let ymd = TimeZoneHelper.ymd(of: iso, in: tz) {
+                        let hm = TimeZoneHelper.hm(of: iso, in: tz)
+                        let clockPart = (hm != nil && hm != "00:00") ? " \(hm!)" : ""
+                        let prefix = item.dueISO != nil ? "截止 " : ""
+                        metaBadge("\(prefix)\(ymd.suffix(5))\(clockPart)", tint: palette.fruitCat(.bread), bg: palette.fruitTone(.lemon))
+                    }
+                    if let rem = item.reminderISO, let rhm = TimeZoneHelper.hm(of: rem, in: tz) {
+                        metaBadge("提醒 \(rhm)", tint: palette.brand, bg: palette.brandSoft)
+                    }
+                    if let dur = item.durationMin {
+                        metaBadge("\(dur)m", tint: palette.inkSoft, bg: palette.trayBg)
+                    }
+                    ForEach(item.tagNames, id: \.self) { tg in
+                        metaBadge("#\(tg)", tint: palette.inkSoft, bg: palette.trayBg)
+                    }
+                    if !item.subtasks.isEmpty {
+                        metaBadge("子任务 \(item.subtasks.count) 项", tint: palette.fruitCat(.tanghulu), bg: palette.fruitTone(.tanghulu))
+                    }
                 }
             }
             .padding(.leading, 20)
 
-            // 嵌套子任务串预览
+            // 嵌套子任务串预览（严守 `AGENTS.md`：凡是表达「串」的地方用竹签串果，不用孤立圆点！）
             if !item.subtasks.isEmpty {
-                VStack(alignment: .leading, spacing: 2.5) {
-                    ForEach(Array(item.subtasks.enumerated()), id: \.offset) { sIdx, subTitle in
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(palette.fruitCat(.tanghulu))
-                                .frame(width: 4.5, height: 4.5)
-                            Text(subTitle)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(palette.inkSoft)
-                                .lineLimit(1)
-                            Spacer()
-                            Button {
-                                draft.wrappedValue.subtasks.remove(at: sIdx)
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 8, weight: .bold))
-                                    .foregroundStyle(palette.inkFaint)
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(palette.stickCore)
+                        .frame(width: 2)
+                        .padding(.leading, 5.5)
+                        .padding(.vertical, 3)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(item.subtasks.enumerated()), id: \.offset) { sIdx, subTitle in
+                            HStack(spacing: 5.5) {
+                                if let fk = resolvedFruit {
+                                    FruitEmblemCanvas(kind: fk, size: 12.5, mode: .line, solo: true, tiny: true, palette: palette)
+                                } else {
+                                    PlainRingOrStampView(size: 11.5, isDone: false, customColorHex: resolvedList?.color, palette: palette)
+                                }
+                                Text(subTitle)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(palette.inkSoft)
+                                    .lineLimit(1)
+                                Spacer()
+                                Button {
+                                    HapticsEngine.tick()
+                                    draft.wrappedValue.subtasks.remove(at: sIdx)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8, weight: .bold))
+                                        .foregroundStyle(palette.inkFaint)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
-                .padding(.leading, 24)
+                .padding(.leading, 20)
                 .padding(.top, 1)
             }
         }
@@ -371,7 +390,7 @@ public struct AiDraftComposerSheetView: View {
         .background(palette.card, in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                .strokeBorder(item.selected ? palette.brand.opacity(0.38) : palette.line, lineWidth: 1)
+                .strokeBorder(item.selected ? palette.brand.opacity(0.42) : palette.line, lineWidth: 1)
         )
     }
 
@@ -379,6 +398,8 @@ public struct AiDraftComposerSheetView: View {
         Text(text)
             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
             .foregroundStyle(tint)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
             .background(bg, in: RoundedRectangle(cornerRadius: 4))

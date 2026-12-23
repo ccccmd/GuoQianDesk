@@ -70,27 +70,38 @@ public enum QuickCaptureParser {
         var work = " \(raw) "
         var chips: [CaptureChip] = []
 
-        // 1. ~搁置 / @搁置
+        // 1. ~待定 / @待定（兼容 ~搁置 / @搁置 / ~暂缓 / @暂缓 / @以后再做）
         var bucket: TaskBucket = .active
-        work = replaceRegex(in: work, pattern: #"(?:^|\s)(?:~搁置|@搁置)(?=\s|$)"#) { _ in
+        work = replaceRegex(in: work, pattern: #"(?:^|\s)(?:~|@)(?:待定|暂缓|搁置|以后再做)(?=\s|$)"#) { _ in
             bucket = .someday
             return " "
         }
 
-        // 2. @清单
+        // 2. @清单（柠檬仅作智能逾期视图，不支持手动绑定为静态所属清单；支持 @收集箱 / @未分类 显式置空清单）
         var listId: Int?
         var listName: String?
         var matchedFruit: FruitKind?
+        var explicitInbox = false
         work = replaceRegex(in: work, pattern: #"@([^\s#@!！]+)"#) { groups in
             let token = groups[1]
+            if token == "收集箱" || token == "未分类" || token.lowercased() == "inbox" {
+                explicitInbox = true
+                listId = nil
+                listName = "收集箱"
+                matchedFruit = nil
+                chips.append(CaptureChip(kind: .list, text: "收集箱", fruitKind: nil))
+                return " "
+            }
             let hit = lists.first { item in
-                item.name == token ||
-                item.shortName == token ||
-                item.name.hasPrefix(token) ||
-                (token == "项目" && item.kind == .tanghulu) ||
-                (token == "循环" && item.kind == .tennis) ||
-                (token == "日常" && item.kind == .bread) ||
-                (token == "逾期" && item.kind == .lemon)
+                guard item.kind != .lemon else { return false }
+                return item.name == token ||
+                    item.shortName == token ||
+                    item.name.hasPrefix(token) ||
+                    item.kind.fruit?.label == token ||
+                    item.kind.fruit?.roleTag == token ||
+                    (token == "项目" && item.kind == .tanghulu) ||
+                    ((token == "循环" || token == "习惯") && item.kind == .tennis) ||
+                    (token == "日常" && item.kind == .bread)
             }
             if let found = hit {
                 listId = found.id
@@ -125,7 +136,7 @@ public enum QuickCaptureParser {
         work = replaceRegex(in: work, pattern: #"(?:^|\s)([!！]{1,2})(?=\s|$)"#) { groups in
             let bang = groups[1]
             priority = bang.count >= 2 ? 2 : 1
-            chips.append(CaptureChip(kind: .priority, text: priority == 2 ? "急" : "要紧"))
+            chips.append(CaptureChip(kind: .priority, text: priority == 2 ? "紧急" : "重要"))
             return " "
         }
 
@@ -228,11 +239,15 @@ public enum QuickCaptureParser {
             }
         }
 
-        if recur != nil && listId == nil, let tennis = lists.first(where: { $0.kind == .tennis }) {
-            listId = tennis.id
-            listName = tennis.shortName
-            matchedFruit = .tennis
-            chips.append(CaptureChip(kind: .list, text: tennis.shortName, fruitKind: .tennis))
+        if recur != nil && !explicitInbox, let tennis = lists.first(where: { $0.kind == .tennis }) {
+            // 正交化规则：一切带周期重复的习惯统一归入「网球」（若未指定或原选了单次「面包」，自动归入网球）
+            if listId == nil || matchedFruit == .bread {
+                listId = tennis.id
+                listName = tennis.shortName
+                matchedFruit = .tennis
+                chips.removeAll { $0.kind == .list }
+                chips.append(CaptureChip(kind: .list, text: tennis.shortName, fruitKind: .tennis))
+            }
         }
 
         // 6. 截止/死线标记（无需前导空格，精准支持 `"周五截止 终稿"` 与 `"截止 10-20 论文"`）
@@ -544,7 +559,7 @@ public enum QuickCaptureParser {
             if recur != nil || targetYMD != nil {
                 bucket = .active
             } else {
-                chips.append(CaptureChip(kind: .bucket, text: "搁置"))
+                chips.append(CaptureChip(kind: .bucket, text: "待定"))
             }
         }
 
@@ -561,7 +576,7 @@ public enum QuickCaptureParser {
             remindOffsetMin = 0
             let wp = TimeZoneHelper.wallParts(of: relDt, in: tz)
             chips.insert(CaptureChip(kind: .date, text: String(format: "今天 %02d:%02d", wp.hour, wp.minute)), at: 0)
-            chips.append(CaptureChip(kind: .reminder, text: String(format: "铃 %02d:%02d", wp.hour, wp.minute)))
+            chips.append(CaptureChip(kind: .reminder, text: String(format: "提醒 %02d:%02d", wp.hour, wp.minute)))
         } else if let ymdStr = targetYMD, let (y, m, d) = TimeZoneHelper.parseYMD(ymdStr) {
             let hh = targetHour ?? 9
             let mm = targetMinute ?? 0
@@ -589,18 +604,18 @@ public enum QuickCaptureParser {
                 reminderISO = TimeZoneHelper.formatISO(relDt)
                 remindOffsetMin = 0
                 let wp = TimeZoneHelper.wallParts(of: relDt, in: tz)
-                chips.append(CaptureChip(kind: .reminder, text: String(format: "铃 %02d:%02d", wp.hour, wp.minute)))
+                chips.append(CaptureChip(kind: .reminder, text: String(format: "提醒 %02d:%02d", wp.hour, wp.minute)))
             } else if let offset = advanceRemindOffsetMin, let anchor = anchorDateForReminder {
                 let rDt = anchor.addingTimeInterval(Double(-offset * 60))
                 reminderISO = TimeZoneHelper.formatISO(rDt)
                 remindOffsetMin = offset
                 let wp = TimeZoneHelper.wallParts(of: rDt, in: tz)
-                chips.append(CaptureChip(kind: .reminder, text: String(format: "铃 %02d:%02d", wp.hour, wp.minute)))
+                chips.append(CaptureChip(kind: .reminder, text: String(format: "提醒 %02d:%02d", wp.hour, wp.minute)))
             } else if punctualRemindRequested, let anchor = anchorDateForReminder {
                 reminderISO = TimeZoneHelper.formatISO(anchor)
                 remindOffsetMin = 0
                 let wp = TimeZoneHelper.wallParts(of: anchor, in: tz)
-                chips.append(CaptureChip(kind: .reminder, text: String(format: "铃 %02d:%02d", wp.hour, wp.minute)))
+                chips.append(CaptureChip(kind: .reminder, text: String(format: "提醒 %02d:%02d", wp.hour, wp.minute)))
             }
         }
 

@@ -5,13 +5,14 @@ import SwiftUI
 
 /// macOS 顶部状态栏常驻果签控制器：
 /// - 实时绘制手绘迷你竹签山楂矢量图标 + 今日进度（如 `2/5` 或番茄专注倒计时 `24:59`）；
-/// - 左键按下（`leftMouseDown`）立即弹出与桌面贴纸同源同步、但独立持有折笺尺寸（`popoverStage`）的 `NSPopover` 签匣；
-/// - 右键按下呼出原生快捷菜单（自动先收起已打开的弹窗防遮挡）；在打开系统文件选择器期间临时锁定弹窗防意外消失。
+/// - 左键按下（`leftMouseDown`）立即弹出与桌面贴纸同源同步、独立持有折笺尺寸（`popoverStage`）的 `NSPopover` 签匣；
+/// - 右键按下呼出全定制宋韵「状态栏快控匣」（`OrchardMenuBarQuickPopoverView`，彻底根除原生冷灰 `NSMenu`）。
 @MainActor
 public final class MenuBarController: NSObject, NSPopoverDelegate {
     private let store: WorkspaceCoordinator
     private let statusItem: NSStatusItem
     private let popover: NSPopover
+    private let quickControlPopover: NSPopover
     private let popoverVisibilityBox = SurfaceVisibilityBox(isSurfaceVisible: false, ownsGlobalSheets: false)
     private weak var stickerPanel: FloatingStickerPanel?
     private weak var quickCapturePanel: SpotlightQuickCapturePanel?
@@ -20,7 +21,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     private nonisolated(unsafe) var endModalObserver: NSObjectProtocol?
 
     public var isPopoverShown: Bool {
-        popover.isShown
+        popover.isShown || quickControlPopover.isShown
     }
 
     public init(
@@ -33,14 +34,19 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         self.quickCapturePanel = quickCapturePanel
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.popover = NSPopover()
+        self.quickControlPopover = NSPopover()
         super.init()
 
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
         updatePopoverSize(for: store.popoverStage)
-        // 空占位：仅当点击菜单栏真正打开弹窗时才挂载 `StickerRootView`，彻底消除后台双视图并发与 `.sheet` 冲突
         popover.contentViewController = NSViewController()
+
+        quickControlPopover.behavior = .transient
+        quickControlPopover.animates = true
+        quickControlPopover.delegate = self
+        quickControlPopover.contentViewController = NSViewController()
 
         if let btn = statusItem.button {
             btn.image = Self.makeHawthornSkewerIcon()
@@ -55,7 +61,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             store.$todayTasks,
             store.$arrivingKeys,
             store.$isFocusLocked,
-            store.$focusRemainingSeconds
+            store.focusSession.$remainingSeconds
         )
         .receive(on: RunLoop.main)
         .sink { [weak self] _, _, _, _ in
@@ -68,6 +74,19 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] stage in
                 self?.updatePopoverSize(for: stage)
+            }
+            .store(in: &cancellables)
+
+        store.$themeStyle
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] style in
+                guard let self else { return }
+                let app = NSAppearance(named: style.isDark ? .darkAqua : .aqua)
+                self.popover.appearance = app
+                self.quickControlPopover.appearance = app
+                self.tintPopoverWindow(self.popover, style: style)
+                self.tintPopoverWindow(self.quickControlPopover, style: style)
             }
             .store(in: &cancellables)
 
@@ -110,13 +129,20 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         popover.contentSize = NSSize(width: raw.width, height: min(raw.height, max(260, maxH)))
     }
 
+    private func tintPopoverWindow(_ target: NSPopover, style: WorkspaceCoordinator.ThemeStyle) {
+        guard let win = target.contentViewController?.view.window else { return }
+        let pal = OrchardPalette.resolve(style)
+        win.appearance = NSAppearance(named: pal.isDark ? .darkAqua : .aqua)
+        win.backgroundColor = NSColor(pal.bg)
+    }
+
     @objc private func handleStatusButtonClick(_ sender: NSStatusBarButton) {
         guard let event = NSApp.currentEvent else {
             togglePopover(sender)
             return
         }
         if event.type == .rightMouseDown || event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
-            presentContextMenu(from: sender)
+            toggleQuickControlPopover(from: sender)
         } else {
             togglePopover(sender)
         }
@@ -126,14 +152,23 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         if popover.isShown {
             popover.performClose(sender)
         }
+        if quickControlPopover.isShown {
+            quickControlPopover.performClose(sender)
+        }
     }
 
     public func togglePopover(_ sender: Any?) {
         guard let btn = statusItem.button else { return }
+        if quickControlPopover.isShown {
+            quickControlPopover.performClose(sender)
+        }
         if popover.isShown {
             popover.performClose(sender)
+        } else if let panel = stickerPanel, panel.hasActiveModalOrSheet {
+            panel.revealAndActivate()
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
         } else {
-            // 智能礼让（Smart Auto-Yield）：若桌面贴纸正在屏幕显示，先让其临时隐去并交出 Sheet 宿主权，绝不出现双窗口并列！
             stickerPanel?.yieldToMenuBarPopover()
             popoverVisibilityBox.isSurfaceVisible = true
             popoverVisibilityBox.ownsGlobalSheets = true
@@ -149,80 +184,76 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
                     self?.closePopover()
                 }
             )
+            popover.appearance = NSAppearance(named: store.themeStyle.isDark ? .darkAqua : .aqua)
             popover.contentViewController = NSHostingController(rootView: root)
             updatePopoverSize(for: store.popoverStage)
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: btn.bounds, of: btn, preferredEdge: .minY)
+            tintPopoverWindow(popover, style: store.themeStyle)
             popover.contentViewController?.view.window?.makeKey()
         }
     }
 
+    private func toggleQuickControlPopover(from button: NSStatusBarButton) {
+        if popover.isShown {
+            popover.performClose(nil)
+        }
+        if quickControlPopover.isShown {
+            quickControlPopover.performClose(nil)
+            return
+        }
+
+        let quickView = OrchardMenuBarQuickPopoverView(
+            store: store,
+            onDismiss: { [weak self] in
+                self?.quickControlPopover.performClose(nil)
+            },
+            onToggleSticker: { [weak self] in
+                self?.menuToggleSticker()
+            },
+            onOpenQuickCapture: { [weak self] in
+                self?.quickCapturePanel?.togglePopup()
+            },
+            onReplayBirthdayGift: { [weak self] in
+                guard let self else { return }
+                self.store.showDesktopSticker()
+                self.store.replayBirthdayOpeningCeremony()
+                self.stickerPanel?.revealAndActivate()
+            },
+            onOpenSettings: { [weak self] in
+                self?.menuOpenSettings()
+            },
+            onQuitApp: {
+                NSApp.terminate(nil)
+            }
+        )
+
+        quickControlPopover.appearance = NSAppearance(named: store.themeStyle.isDark ? .darkAqua : .aqua)
+        quickControlPopover.contentViewController = NSHostingController(rootView: quickView)
+        NSApp.activate(ignoringOtherApps: true)
+        quickControlPopover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        tintPopoverWindow(quickControlPopover, style: store.themeStyle)
+        quickControlPopover.contentViewController?.view.window?.makeKey()
+    }
+
+    public func popoverDidShow(_ notification: Notification) {
+        if let shown = notification.object as? NSPopover {
+            tintPopoverWindow(shown, style: store.themeStyle)
+        }
+    }
+
     public func popoverDidClose(_ notification: Notification) {
+        if let closed = notification.object as? NSPopover, closed === quickControlPopover {
+            quickControlPopover.contentViewController = NSViewController()
+            return
+        }
         popoverVisibilityBox.isSurfaceVisible = false
         popoverVisibilityBox.ownsGlobalSheets = false
-        // 卸载弹窗承载视图树，令隐藏期间保持 0% 渲染开销并把 Sheet 宿主权与桌面可见态平滑归还给桌面贴纸
         popover.contentViewController = NSViewController()
         stickerPanel?.restoreAfterMenuBarPopover()
     }
 
-    private func presentContextMenu(from button: NSStatusBarButton) {
-        if popover.isShown {
-            popover.performClose(nil)
-        }
-
-        let menu = NSMenu()
-        let hkToggleHint = store.globalHotkeysEnabled ? " (⌃⌥G)" : ""
-        let hkQuickHint = store.globalHotkeysEnabled ? " (⌃⌥K)" : ""
-
-        let toggleStickerTitle = (!store.isDesktopStickerHidden)
-            ? "隐藏桌面贴纸\(hkToggleHint)"
-            : "显示桌面贴纸\(hkToggleHint)"
-        let itemToggle = NSMenuItem(title: toggleStickerTitle, action: #selector(menuToggleSticker), keyEquivalent: "")
-        itemToggle.target = self
-        menu.addItem(itemToggle)
-
-        let itemQuick = NSMenuItem(title: "一句话全局速记\(hkQuickHint)", action: #selector(menuOpenQuickCapture), keyEquivalent: "")
-        itemQuick.target = self
-        menu.addItem(itemQuick)
-
-        menu.addItem(.separator())
-
-        for mode in WorkspaceCoordinator.WindowPinMode.allCases {
-            let mItem = NSMenuItem(title: "驻留：\(mode.label)", action: #selector(menuSelectPinMode(_:)), keyEquivalent: "")
-            mItem.target = self
-            mItem.representedObject = mode.rawValue
-            mItem.state = (store.pinMode == mode) ? .on : .off
-            menu.addItem(mItem)
-        }
-
-        menu.addItem(.separator())
-
-        let localItem = NSMenuItem(title: "单机本地存储模式", action: #selector(menuSwitchStandalone), keyEquivalent: "")
-        localItem.target = self
-        localItem.state = (store.storageMode == .standalone) ? .on : .off
-        menu.addItem(localItem)
-
-        if store.authSession != nil {
-            let onlineItem = NSMenuItem(title: "联机网络同步模式", action: #selector(menuSwitchOnline), keyEquivalent: "")
-            onlineItem.target = self
-            onlineItem.state = (store.storageMode == .online) ? .on : .off
-            menu.addItem(onlineItem)
-
-            let syncItem = NSMenuItem(title: "立即与果签服务端同步", action: #selector(menuSyncNow), keyEquivalent: "")
-            syncItem.target = self
-            menu.addItem(syncItem)
-        }
-
-        menu.addItem(.separator())
-
-        let quitItem = NSMenuItem(title: "退出果签桌面端", action: #selector(menuQuitApp), keyEquivalent: "q")
-        quitItem.target = self
-        menu.addItem(quitItem)
-
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
-    }
-
-    @objc private func menuToggleSticker() {
+    private func menuToggleSticker() {
         if store.isDesktopStickerHidden {
             stickerPanel?.revealAndActivate()
         } else {
@@ -230,30 +261,12 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         }
     }
 
-    @objc private func menuOpenQuickCapture() {
-        quickCapturePanel?.togglePopup()
-    }
-
-    @objc private func menuSelectPinMode(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let mode = WorkspaceCoordinator.WindowPinMode(rawValue: raw) else { return }
-        store.pinMode = mode
-    }
-
-    @objc private func menuSwitchStandalone() {
-        store.switchStorageMode(.standalone)
-    }
-
-    @objc private func menuSwitchOnline() {
-        store.switchStorageMode(.online)
-    }
-
-    @objc private func menuSyncNow() {
-        Task { await store.triggerSyncNow() }
-    }
-
-    @objc private func menuQuitApp() {
-        NSApp.terminate(nil)
+    private func menuOpenSettings() {
+        if store.isDesktopStickerHidden {
+            store.showDesktopSticker()
+        }
+        stickerPanel?.revealAndActivate()
+        NotificationCenter.default.post(name: .gqPresentSurfaceSheet, object: "settings")
     }
 
     /// 手绘菜单栏竹签双山楂矢量图标（自适应 macOS 亮/暗菜单栏反色 templateImage）

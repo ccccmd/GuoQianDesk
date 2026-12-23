@@ -33,56 +33,63 @@ public struct FourFruitAtelierContainerView: View {
 
     public static func atelierBadgeTitle(for fruit: FruitKind) -> String {
         switch fruit {
-        case .tanghulu: return "串签坊"
-        case .tennis: return "对打场"
-        case .bread: return "烘焙坊"
-        case .lemon: return "破冰台"
+        case .tanghulu: return "项目看板"
+        case .tennis: return "打卡记录"
+        case .bread: return "分时段"
+        case .lemon: return "逾期清理"
         }
     }
 
     private var atelierHeaderTitle: String {
         switch fruit {
-        case .tanghulu: return "糖葫芦 · 串签坊"
-        case .tennis: return "网球 · 对打球场"
-        case .bread: return "面包 · 三炉烘焙坊"
-        case .lemon: return "柠檬 · 鲜榨破冰台"
+        case .tanghulu: return "项目与子任务"
+        case .tennis: return "循环习惯"
+        case .bread: return "今日日常"
+        case .lemon: return "逾期与轻松开始"
         }
     }
 
     private var atelierMotto: String {
         switch fruit {
-        case .tanghulu: return "竹签穿果 · 步步成串 · 满签收印"
-        case .tennis: return "隔网挥拍 · 十四日落点 · 循环不息"
-        case .bread: return "朝昼夕三炉 · 单击出炉 · 七片成条"
-        case .lemon: return "切一刀五分钟破冰 · 榨酸回甘"
+        case .tanghulu: return "把大事拆成子任务 · 一步步完成"
+        case .tennis: return "按周期重复 · 查看近 14 天打卡情况"
+        case .bread: return "按上午 / 下午 / 晚上整理日常小事"
+        case .lemon: return "不想动的事先做 5 分钟 · 轻松开始"
         }
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            // 工坊题铭横匾（标签位果子一律实色 flat）
-            HStack(spacing: 6) {
-                FruitEmblemCanvas(kind: fruit, size: 15, mode: .flat, solo: true, palette: palette)
-                Text(atelierHeaderTitle)
-                    .font(.system(size: 11.5, weight: .bold, design: .serif))
-                    .foregroundStyle(palette.ink)
-                Text("·")
-                    .foregroundStyle(palette.inkFaint)
-                Text(atelierMotto)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(palette.inkSoft)
-                    .lineLimit(1)
+            // 看板说明栏 + 一键返回标准列表（标签位果子一律实色 flat，两行从容排版永不截字）
+            HStack(spacing: 8) {
+                FruitEmblemCanvas(kind: fruit, size: 20, mode: .flat, solo: true, palette: palette)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(atelierHeaderTitle)
+                        .font(.system(size: 11.5, weight: .bold, design: .serif))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+                    Text(atelierMotto)
+                        .font(.system(size: 9.8, weight: .medium))
+                        .foregroundStyle(palette.inkSoft)
+                        .lineLimit(1)
+                }
+
                 Spacer(minLength: 4)
+
+                OrchardButton("返回普通列表", variant: .secondaryPaper, compact: true, palette: palette) {
+                    store.isFruitAtelierActive = false
+                }
             }
             .padding(.horizontal, 9)
-            .padding(.vertical, 5)
+            .padding(.vertical, 6)
             .background(palette.fruitTone(fruit).opacity(palette.isDark ? 0.42 : 0.62), in: RoundedRectangle(cornerRadius: OrchardRadius.s))
             .overlay(
                 RoundedRectangle(cornerRadius: OrchardRadius.s)
                     .strokeBorder(palette.fruitCat(fruit).opacity(0.32), lineWidth: 1)
             )
 
-            ScrollView(.vertical, showsIndicators: true) {
+            ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 8) {
                     switch fruit {
                     case .tanghulu:
@@ -135,7 +142,7 @@ private struct TanghuluSkewerAtelierView: View {
             if store.tanghuluChainGroups.isEmpty && store.tanghuluProjectTasks.isEmpty {
                 VStack(spacing: 5) {
                     FruitEmblemCanvas(kind: .tanghulu, size: 22, mode: .flat, solo: true, palette: palette)
-                    Text("串签坊尚无待办项目 · 在下方速记或把大任务拖入〔糖葫芦〕果袋成串")
+                    Text("还没有项目待办 · 可在下方输入，或把任务移到「项目」里拆分子任务")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                         .multilineTextAlignment(.center)
@@ -188,15 +195,15 @@ private struct TanghuluSkewerAtelierView: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("收签陈列架")
+                Text("已完成项目")
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(palette.inkSoft)
-                Text("· 已收 \(all.count) 签")
+                Text("· 共 \(all.count) 项")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .foregroundStyle(palette.inkFaint)
                 Spacer()
                 if all.count > perRow {
-                    Button(expandAllTrophies ? "收起" : "展开全部 \(all.count) 件") {
+                    Button(expandAllTrophies ? "收起" : "展开全部 \(all.count) 项") {
                         HapticsEngine.tick()
                         expandAllTrophies.toggle()
                     }
@@ -218,7 +225,7 @@ private struct TanghuluSkewerAtelierView: View {
                             .frame(width: 3.5, height: 36)
                             .padding(.top, 3)
                     }
-                    Text("将项目拆出子果并全部点亮，盖下『收』印即挂上此架")
+                    Text("给项目添加子任务并全部完成后，会自动收录在这里")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                     Spacer(minLength: 2)
@@ -238,7 +245,7 @@ private struct TanghuluSkewerAtelierView: View {
                                     palette: palette
                                 )
                             }
-                            if rowItems.count < perRow {
+                            if rowItems.count <= 2 && rowItems.count < perRow {
                                 Spacer(minLength: 0)
                             }
                         }
@@ -336,16 +343,18 @@ private struct HangingTrophySkewerCell: View {
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(palette.ink)
                     .lineLimit(1)
-                    .frame(width: 80)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 3)
 
-                Text("\(shortMD) · \(record.berryCount)颗")
+                Text("\(shortMD) · \(record.berryCount)步")
                     .font(.system(size: 8.8, weight: .medium, design: .monospaced))
                     .foregroundStyle(palette.inkFaint)
             }
         }
-        .frame(width: cellW)
+        .frame(width: isWideRow ? cellW : nil)
+        .frame(maxWidth: isWideRow ? nil : .infinity)
         .onHover { isHovered = $0 }
-        .help("\(record.title)（\(record.sealedYMD) 收签，共 \(record.berryCount) 颗）")
+        .help("\(record.title)（\(record.sealedYMD) 完成，共 \(record.berryCount) 个步骤）")
     }
 }
 
@@ -363,10 +372,10 @@ private struct ChainSkewerGroupCard: View {
         let doneCount = members.filter { $0.status == .done }.count
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("延续链长串")
+                Text("顺序任务")
                     .font(.system(size: 10.2, weight: .bold))
                     .foregroundStyle(palette.fruitCat(.tanghulu))
-                Text("· 亮了 \(doneCount) / \(members.count) 环")
+                Text("· 已完成 \(doneCount) / \(members.count) 步")
                     .font(.system(size: 9.8, weight: .medium, design: .monospaced))
                     .foregroundStyle(palette.inkFaint)
                 Spacer()
@@ -422,21 +431,18 @@ private struct ChainSkewerGroupCard: View {
                 }
             }
 
-            HStack(spacing: 5) {
-                Image(systemName: "link.badge.plus")
-                    .font(.system(size: 10))
-                    .foregroundStyle(palette.fruitCat(.tanghulu))
-                TextField("接到链尾「\(members.last?.title ?? "")」之后，回车续串…", text: $tailInput)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 10.8))
-                    .foregroundStyle(palette.ink)
-                    .onSubmit {
-                        let t = tailInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !t.isEmpty else { return }
-                        HapticsEngine.tick()
-                        onAppendTail(t)
-                        tailInput = ""
-                    }
+            OrchardTextField(
+                "在「\(members.last?.title ?? "")」之后添加下一步，按回车确认…",
+                text: $tailInput,
+                icon: "link.badge.plus",
+                compact: true,
+                palette: palette
+            ) {
+                let t = tailInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !t.isEmpty else { return }
+                HapticsEngine.tick()
+                onAppendTail(t)
+                tailInput = ""
             }
             .padding(.top, 2)
         }
@@ -463,6 +469,9 @@ private struct TrueSkewerProjectCard: View {
     @ViewState private var newBerryText: String = ""
     @ViewState private var showChainInput: Bool = false
     @ViewState private var nextChainText: String = ""
+    @ViewState private var hoveredBerryID: Int? = nil
+    @ViewState private var editingBerryID: Int? = nil
+    @ViewState private var editingBerryText: String = ""
 
     var body: some View {
         let isDone = (project.status == .done)
@@ -514,7 +523,7 @@ private struct TrueSkewerProjectCard: View {
                         HapticsEngine.stamp()
                         onSealSkewer()
                     } label: {
-                        Text("拔签盖「收」印")
+                        Text("完成并归档")
                             .font(.system(size: 10, weight: .bold, design: .serif))
                             .foregroundStyle(palette.onBrand)
                             .padding(.horizontal, 8)
@@ -527,7 +536,7 @@ private struct TrueSkewerProjectCard: View {
                         HapticsEngine.tick()
                         showChainInput.toggle()
                     } label: {
-                        Text("接后续链")
+                        Text("添加下一步")
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(palette.inkSoft)
                             .padding(.horizontal, 6)
@@ -548,6 +557,7 @@ private struct TrueSkewerProjectCard: View {
 
                 VStack(alignment: .leading, spacing: 3.5) {
                     ForEach(Array(subtasks.enumerated()), id: \.element.id) { idx, sub in
+                        let berryHovered = (hoveredBerryID == sub.id)
                         HStack(spacing: 7) {
                             Button {
                                 HapticsEngine.tick()
@@ -564,15 +574,38 @@ private struct TrueSkewerProjectCard: View {
                             }
                             .buttonStyle(.plain)
 
-                            Text(sub.title)
-                                .font(.system(size: 11.2))
-                                .foregroundStyle(sub.status == .done ? palette.inkFaint : palette.inkSoft)
-                                .strikethrough(sub.status == .done, color: palette.inkFaint)
-                                .lineLimit(1)
+                            if editingBerryID == sub.id {
+                                OrchardTextField(
+                                    "子任务标题",
+                                    text: $editingBerryText,
+                                    compact: true,
+                                    palette: palette
+                                ) {
+                                    let clean = editingBerryText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if !clean.isEmpty {
+                                        store.updateTask(sub, title: clean)
+                                    }
+                                    editingBerryID = nil
+                                }
+                                .onExitCommand {
+                                    editingBerryID = nil
+                                }
+                            } else {
+                                Text(sub.title)
+                                    .font(.system(size: 11.2))
+                                    .foregroundStyle(sub.status == .done ? palette.inkFaint : palette.inkSoft)
+                                    .strikethrough(sub.status == .done, color: palette.inkFaint)
+                                    .lineLimit(1)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        editingBerryID = sub.id
+                                        editingBerryText = sub.title
+                                    }
+                            }
 
                             Spacer(minLength: 4)
 
-                            if subtasks.count >= 2 && !isDone {
+                            if berryHovered && subtasks.count >= 2 && !isDone {
                                 HStack(spacing: 2) {
                                     Button {
                                         guard idx > 0 else { return }
@@ -583,8 +616,9 @@ private struct TrueSkewerProjectCard: View {
                                     } label: {
                                         Image(systemName: "chevron.up")
                                             .font(.system(size: 8.5, weight: .bold))
-                                            .foregroundStyle(idx > 0 ? palette.inkFaint : palette.line)
-                                            .frame(width: 14, height: 14)
+                                            .foregroundStyle(idx > 0 ? palette.inkSoft : palette.line)
+                                            .frame(width: 16, height: 16)
+                                            .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4))
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(idx == 0)
@@ -598,33 +632,51 @@ private struct TrueSkewerProjectCard: View {
                                     } label: {
                                         Image(systemName: "chevron.down")
                                             .font(.system(size: 8.5, weight: .bold))
-                                            .foregroundStyle(idx + 1 < subtasks.count ? palette.inkFaint : palette.line)
-                                            .frame(width: 14, height: 14)
+                                            .foregroundStyle(idx + 1 < subtasks.count ? palette.inkSoft : palette.line)
+                                            .frame(width: 16, height: 16)
+                                            .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4))
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(idx + 1 >= subtasks.count)
                                 }
                             }
+
+                            if berryHovered && !isDone {
+                                Button {
+                                    HapticsEngine.tick()
+                                    store.deleteTaskWithEraser(sub)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundStyle(palette.brand)
+                                        .frame(width: 16, height: 16)
+                                        .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 4))
+                                }
+                                .buttonStyle(.plain)
+                                .help("删除此子任务")
+                            }
                         }
                         .padding(.leading, 11.5)
+                        .padding(.trailing, 4)
+                        .padding(.vertical, 1)
+                        .onHover { h in
+                            hoveredBerryID = h ? sub.id : (hoveredBerryID == sub.id ? nil : hoveredBerryID)
+                        }
                     }
 
                     if !isDone {
-                        HStack(spacing: 5) {
-                            Image(systemName: "plus.circle")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(palette.fruitCat(.tanghulu))
-                            TextField("从签尖串入一颗山楂子果，回车添加…", text: $newBerryText)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 10.8))
-                                .foregroundStyle(palette.ink)
-                                .onSubmit {
-                                    let t = newBerryText.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    guard !t.isEmpty else { return }
-                                    HapticsEngine.tick()
-                                    onAddSubBerry(t)
-                                    newBerryText = ""
-                                }
+                        OrchardTextField(
+                            "添加子任务，按回车确认…",
+                            text: $newBerryText,
+                            icon: "plus",
+                            compact: true,
+                            palette: palette
+                        ) {
+                            let t = newBerryText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !t.isEmpty else { return }
+                            HapticsEngine.tick()
+                            onAddSubBerry(t)
+                            newBerryText = ""
                         }
                         .padding(.leading, 11.5)
                     }
@@ -634,10 +686,12 @@ private struct TrueSkewerProjectCard: View {
 
             if showChainInput && !isDone {
                 HStack(spacing: 5) {
-                    TextField("下一环延续任务标题…", text: $nextChainText)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 10.5))
-                    Button("生成延续链") {
+                    OrchardTextField(
+                        "输入下一步任务标题…",
+                        text: $nextChainText,
+                        compact: true,
+                        palette: palette
+                    ) {
                         let t = nextChainText.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !t.isEmpty else { return }
                         HapticsEngine.tick()
@@ -645,16 +699,25 @@ private struct TrueSkewerProjectCard: View {
                         nextChainText = ""
                         showChainInput = false
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(palette.brand)
-                    .controlSize(.mini)
+                    OrchardButton(
+                        "添加下一步",
+                        variant: .primaryVermilion,
+                        compact: true,
+                        palette: palette
+                    ) {
+                        let t = nextChainText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !t.isEmpty else { return }
+                        onAppendContinuation(t)
+                        nextChainText = ""
+                        showChainInput = false
+                    }
                 }
                 .padding(.top, 2)
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(palette.card.opacity(isDone ? 0.52 : 0.88), in: RoundedRectangle(cornerRadius: OrchardRadius.m))
+        .background(palette.card.opacity(isDone ? 0.80 : 0.90), in: RoundedRectangle(cornerRadius: OrchardRadius.m))
         .overlay(
             RoundedRectangle(cornerRadius: OrchardRadius.m)
                 .strokeBorder(readyToSeal ? palette.brand.opacity(0.65) : palette.line, lineWidth: readyToSeal ? 1.25 : 1)
@@ -673,15 +736,15 @@ private struct TennisRallyCourtAtelierView: View {
         VStack(alignment: .leading, spacing: 8) {
             // 1. 单行句读球场记分牌（严守 `AGENTS.md`：不切成后台仪表盘四方格）
             HStack(spacing: 5) {
-                Text("今日待接 \(store.tennisTodayPendingCount) 球")
+                Text("今日待完成 \(store.tennisTodayPendingCount) 项")
                     .font(.system(size: 10.8, weight: .bold))
                     .foregroundStyle(store.tennisTodayPendingCount > 0 ? palette.fruitCat(.tennis) : palette.inkSoft)
                 Text("·").foregroundStyle(palette.inkFaint)
-                Text("已回 \(store.tennisTodayReturnedCount) 球")
+                Text("已完成 \(store.tennisTodayReturnedCount) 项")
                     .font(.system(size: 10.8, weight: .semibold))
                     .foregroundStyle(palette.ink)
                 Text("·").foregroundStyle(palette.inkFaint)
-                Text("最高连打 \(store.tennisBestRally) 回合")
+                Text("最高连续完成 \(store.tennisBestRally) 次")
                     .font(.system(size: 10.8, weight: .semibold))
                     .foregroundStyle(palette.inkSoft)
                 Spacer()
@@ -700,7 +763,7 @@ private struct TennisRallyCourtAtelierView: View {
             // 2. 待定拍一键发球舱（未设循环规则的网球任务一键定拍入场）
             if !store.unruledTennisTasks.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("发球定拍舱 · 选择节奏即刻开球")
+                    Text("设置重复周期 · 一键开启循环")
                         .font(.system(size: 10.2, weight: .bold))
                         .foregroundStyle(palette.fruitCat(.tennis))
 
@@ -749,7 +812,7 @@ private struct TennisRallyCourtAtelierView: View {
             if store.tennisCourtSnapshots.isEmpty && store.unruledTennisTasks.isEmpty {
                 VStack(spacing: 5) {
                     FruitEmblemCanvas(kind: .tennis, size: 22, mode: .flat, solo: true, palette: palette)
-                    Text("球场尚无对打回合 · 输入『每天晨跑』或将任务拖入〔网球〕果袋定拍发球")
+                    Text("还没有循环习惯 · 试试在下方输入「每天晨跑」，或把任务移到「习惯」里设置重复周期")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                         .multilineTextAlignment(.center)
@@ -873,15 +936,15 @@ private struct VolleyTrajectoryCard: View {
                 }
 
                 HStack {
-                    Text("14 日前")
+                    Text("14 天前")
                         .font(.system(size: 8.8, weight: .medium, design: .monospaced))
                         .foregroundStyle(palette.inkFaint)
                     Spacer()
-                    Text("球网")
+                    Text("近 7 天")
                         .font(.system(size: 8.8, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                     Spacer()
-                    Text("今日")
+                    Text("今天")
                         .font(.system(size: 8.8, weight: .semibold))
                         .foregroundStyle(palette.fruitCat(.tennis))
                 }
@@ -896,7 +959,7 @@ private struct VolleyTrajectoryCard: View {
                     .foregroundStyle(palette.inkSoft)
                 Spacer()
                 if snapshot.isReturnedToday {
-                    Text("今日已回球 ✓")
+                    Text("今日已完成 ✓")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(palette.fruitCat(.tennis))
                         .padding(.horizontal, 8)
@@ -907,7 +970,7 @@ private struct VolleyTrajectoryCard: View {
                         HapticsEngine.stamp()
                         onVolleyReturn()
                     } label: {
-                        Text("挥拍回球")
+                        Text("完成打卡")
                             .font(.system(size: 10.2, weight: .bold))
                             .foregroundStyle(palette.isDark ? Color(hex: "#161B08") : palette.ink)
                             .padding(.horizontal, 10)
@@ -915,28 +978,25 @@ private struct VolleyTrajectoryCard: View {
                             .background(palette.fruitFill(.tennis), in: Capsule())
                             .overlay(Capsule().strokeBorder(palette.fruitCat(.tennis), lineWidth: 0.9))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(OrchardPressScaleStyle())
                 }
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: OrchardRadius.m)
-                    .fill(palette.card.opacity(0.88))
-                TennisCourtNetBackdrop(palette: palette)
-            }
+            RoundedRectangle(cornerRadius: OrchardRadius.m)
+                .fill(palette.card.opacity(0.90))
         )
         .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m).strokeBorder(palette.line, lineWidth: 1))
     }
 
     private func volleyStateLabel(_ s: VolleyCellState) -> String {
         switch s {
-        case .returned: return "已挥拍回球"
-        case .pendingToday: return "今日待接发球"
-        case .missed: return "漏接"
-        case .rest: return "休息日"
+        case .returned: return "已完成"
+        case .pendingToday: return "今日待完成"
+        case .missed: return "未完成"
+        case .rest: return "无需打卡"
         }
     }
 }
@@ -970,12 +1030,13 @@ private struct BreadBakeryTrayAtelierView: View {
                     )
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(snap.sliceLitCount >= 7 ? "整条金黄出炉 · 麦香满炉" : "七片成条炉 · 已烤亮 \(snap.sliceLitCount) / 7 片")
+                        Text(snap.sliceLitCount >= 7 ? "已连续完成 7 天日常习惯！" : "7 天日常进度 · 已坚持 \(snap.sliceLitCount) / 7 天")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(palette.ink)
-                        Text("最高连烤 \(snap.maxDailyStreak) 天 · 累计出炉 \(snap.totalBakedLoaves) 整条")
+                        Text("最高连续 \(snap.maxDailyStreak) 天 · 满 7 天 \(snap.totalBakedLoaves) 次")
                             .font(.system(size: 9.8, weight: .medium, design: .monospaced))
                             .foregroundStyle(palette.inkSoft)
+                            .lineLimit(1)
                     }
 
                     Spacer(minLength: 2)
@@ -984,9 +1045,11 @@ private struct BreadBakeryTrayAtelierView: View {
                         HapticsEngine.tick()
                         showRecipeDrawer.toggle()
                     } label: {
-                        Text(showRecipeDrawer ? "收起配方" : "+ 口粮配方")
+                        Text(showRecipeDrawer ? "收起常用项" : "+ 常用小事")
                             .font(.system(size: 9.8, weight: .bold))
                             .foregroundStyle(palette.fruitCat(.bread))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 7.5)
                             .padding(.vertical, 3.5)
                             .background(palette.fruitTone(.bread), in: Capsule())
@@ -1030,7 +1093,7 @@ private struct BreadBakeryTrayAtelierView: View {
             if allEmpty {
                 VStack(spacing: 5) {
                     FruitEmblemCanvas(kind: .bread, size: 22, mode: .flat, solo: true, palette: palette)
-                    Text("今日烘焙托盘尚空 · 点击上方三款『口粮配方』一键铺盘，或拖任务入〔面包〕果袋")
+                    Text("今天还没有日常小事 · 可点上方「+ 常用小事」快速添加，或把任务移到「日常」中")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                         .multilineTextAlignment(.center)
@@ -1053,7 +1116,7 @@ private struct BreadBakeryTrayAtelierView: View {
                                     .foregroundStyle(palette.inkFaint)
                                 Spacer()
                                 let bakedCount = items.filter { $0.status == .done }.count
-                                Text("出炉 \(bakedCount)/\(items.count)")
+                                Text("已完成 \(bakedCount)/\(items.count)")
                                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(palette.inkSoft)
                             }
@@ -1157,10 +1220,10 @@ private struct WarmBreadBakeTile: View {
     private var clockLabel: String {
         guard let iso = task.effectiveISO,
               let dt = TimeZoneHelper.parseISO(iso, defaultTimeZone: timeZone) else {
-            return "日常口粮"
+            return "不限时间"
         }
         let wp = TimeZoneHelper.wallParts(of: dt, in: timeZone)
-        if wp.hour == 0 && wp.minute == 0 { return "日常口粮" }
+        if wp.hour == 0 && wp.minute == 0 { return "不限时间" }
         return String(format: "%02d:%02d", wp.hour, wp.minute)
     }
 
@@ -1168,16 +1231,16 @@ private struct WarmBreadBakeTile: View {
         let isBaked = (task.status == .done)
         let isFutureBlocked = task.virtualOccurrence
 
-        Button {
-            guard !isFutureBlocked else { return }
-            HapticsEngine.stamp()
-            if !isBaked {
-                burstAt = Date()
-            }
-            onToggleBake()
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Button {
+                    guard !isFutureBlocked else { return }
+                    HapticsEngine.stamp()
+                    if !isBaked {
+                        burstAt = Date()
+                    }
+                    onToggleBake()
+                } label: {
                     FruitEmblemCanvas(
                         kind: .bread,
                         size: 18,
@@ -1186,84 +1249,98 @@ private struct WarmBreadBakeTile: View {
                         palette: palette
                     )
                     .opacity(isFutureBlocked ? 0.48 : 1.0)
-                    Spacer(minLength: 2)
-                    Text(isBaked ? "已出炉 ✓" : clockLabel)
-                        .font(.system(size: 9.2, weight: .bold, design: .monospaced))
-                        .foregroundStyle(isBaked ? palette.fruitCat(.bread) : palette.inkFaint)
                 }
+                .buttonStyle(.plain)
+                .disabled(isFutureBlocked)
 
-                Text(task.title)
-                    .font(.system(size: 11.5, weight: isBaked ? .medium : .semibold))
-                    .foregroundStyle(isBaked ? palette.inkSoft : palette.ink)
-                    .strikethrough(isBaked, color: palette.inkFaint)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                HStack(spacing: 4) {
-                    if isFutureBlocked {
-                        Text("未来排期 · 到日可烤")
-                            .font(.system(size: 9, weight: .medium))
-                            .foregroundStyle(palette.inkFaint)
-                    } else if let s = task.streak, s > 0 {
-                        Text("连烤 \(s) 天")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(palette.fruitCat(.bread))
-                    } else {
-                        Text(isBaked ? "金黄酥皮回温" : "点按烤熟出炉")
-                            .font(.system(size: 9, weight: .medium))
-                            .foregroundStyle(palette.inkFaint)
-                    }
-                    Spacer()
-                }
+                Spacer(minLength: 2)
+                Text(isBaked ? "已完成 ✓" : clockLabel)
+                    .font(.system(size: 9.2, weight: .bold, design: .monospaced))
+                    .foregroundStyle(isBaked ? palette.fruitCat(.bread) : palette.inkFaint)
             }
-            .padding(8.5)
-            .frame(maxWidth: .infinity, minHeight: 68, alignment: .topLeading)
-            .background(
-                RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                    .fill(
-                        isBaked
-                            ? palette.fruitTone(.bread).opacity(palette.isDark ? 0.52 : 0.85)
-                            : palette.card.opacity(isHovered ? 0.96 : 0.86)
-                    )
-            )
-            .overlay(
-                FourFruitCompletionBurstOverlay(
-                    startedAt: burstAt,
-                    fruit: .bread,
-                    isOverdueLemon: false,
-                    palette: palette
-                )
-                .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                    .strokeBorder(
-                        isBaked ? palette.fruitCat(.bread).opacity(0.65) : (isHovered ? palette.fruitCat(.bread) : palette.line),
-                        style: StrokeStyle(lineWidth: isBaked ? 1.15 : 1, dash: isBaked ? [] : [4, 2.5])
-                    )
-            )
+
+            Text(task.title)
+                .font(.system(size: 11.5, weight: isBaked ? .medium : .semibold))
+                .foregroundStyle(isBaked ? palette.inkSoft : palette.ink)
+                .strikethrough(isBaked, color: palette.inkFaint)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard !task.isSyntheticCompletionRow else { return }
+                    showEditPopover = true
+                }
+
+            if isFutureBlocked {
+                Text("未到日期")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(palette.inkFaint)
+            } else if let s = task.streak, s > 0 {
+                Text("连续完成 \(s) 天")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(palette.fruitCat(.bread))
+            } else if isBaked {
+                Text("今日已完成")
+                    .font(.system(size: 8.8, weight: .medium))
+                    .foregroundStyle(palette.inkFaint)
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(isFutureBlocked)
+        .padding(8.5)
+        .frame(maxWidth: .infinity, minHeight: 62, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                .fill(
+                    isBaked
+                        ? palette.fruitTone(.bread).opacity(palette.isDark ? 0.52 : 0.85)
+                        : palette.card.opacity(isHovered ? 0.96 : 0.88)
+                )
+        )
+        .overlay(
+            FourFruitCompletionBurstOverlay(
+                startedAt: burstAt,
+                fruit: .bread,
+                isOverdueLemon: false,
+                palette: palette
+            )
+            .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                .strokeBorder(
+                    isBaked ? palette.fruitCat(.bread).opacity(0.68) : (isHovered ? palette.fruitCat(.bread) : palette.line),
+                    lineWidth: isBaked ? 1.15 : 1
+                )
+        )
         .onHover { isHovered = $0 }
         .popover(isPresented: $showEditPopover, arrowEdge: .trailing) {
             atelierTaskEditPopover(for: task, store: store, palette: palette) {
                 showEditPopover = false
             }
         }
-        .contextMenu {
-            if !isFutureBlocked {
-                Button(isBaked ? "撤回此次出炉" : "烤熟出炉") { onToggleBake() }
-            }
-            if !task.isSyntheticCompletionRow {
-                Button("编辑果签…") { showEditPopover = true }
-            }
-            Button("在日签列表中定位") { onLocateInList() }
-            Divider()
-            Button("抹去此项口粮", role: .destructive) { onErase() }
+        .orchardContextPopover(palette: palette) { dismiss in
+            OrchardTaskActionPopover(
+                task: task,
+                lists: store.lists,
+                todayYMD: store.todayYMD,
+                palette: palette,
+                onEdit: task.isSyntheticCompletionRow ? nil : { showEditPopover = true },
+                onFocus: task.isSyntheticCompletionRow ? nil : {
+                    store.toggleFocusZipper(locked: true, taskTitle: task.title, taskID: task.realTaskID)
+                    store.isIncenseCurtainOpen = true
+                },
+                onReschedule: task.recur == nil ? { store.rescheduleTask(task, dayOffsetFromToday: $0) } : nil,
+                onMoveToSomeday: (task.recur == nil && task.bucket != .someday) ? { store.moveTaskToSomeday(task) } : nil,
+                onMoveList: { lid in
+                    guard lid != task.list_id else { return }
+                    store.updateTask(task, listID: .some(lid))
+                },
+                onUndoSyntheticCompletion: { onToggleBake() },
+                onDelete: onErase,
+                dismiss: dismiss
+            )
         }
-        .help(isFutureBlocked ? "未来循环实例不可提前勾选" : (isBaked ? "点击撤回此次出炉" : "单击烤熟出炉"))
+        .help(isFutureBlocked ? "未到日期的循环任务不可提前完成" : "点击左上角面包图标完成，点击标题编辑任务，右键更多操作")
     }
 }
 
@@ -1282,7 +1359,7 @@ private struct LemonPressIcebreakerAtelierView: View {
             // 1. 全局积酸度数计
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("全局酸度计 · \(snap.levelLabel)")
+                    Text("逾期任务概览 · \(snap.levelLabel)")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(snap.totalAcidDegrees > 0 ? palette.fruitCat(.lemon) : palette.ink)
                     Spacer()
@@ -1291,7 +1368,7 @@ private struct LemonPressIcebreakerAtelierView: View {
                             HapticsEngine.snap()
                             store.isOverdueTriageOpen = true
                         } label: {
-                            Text("3D 甩卡清酸")
+                            Text("逐条快速处理")
                                 .font(.system(size: 9.8, weight: .bold))
                                 .foregroundStyle(palette.fruitCat(.lemon))
                                 .padding(.horizontal, 8)
@@ -1310,7 +1387,13 @@ private struct LemonPressIcebreakerAtelierView: View {
                         Capsule()
                             .fill(palette.trayBg)
                         Capsule()
-                            .fill(palette.fruitFill(.lemon))
+                            .fill(
+                                LinearGradient(
+                                    colors: [palette.fruitFill(.lemon), palette.brand],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
                             .frame(width: snap.totalAcidDegrees == 0 ? 0 : max(12, w * CGFloat(meterRatio)))
                         Capsule()
                             .strokeBorder(palette.line, lineWidth: 0.8)
@@ -1320,8 +1403,8 @@ private struct LemonPressIcebreakerAtelierView: View {
 
                 Text(
                     snap.sourTaskCount == 0
-                        ? "今日诸签皆鲜，无积压陈酸 · 保持从容节奏"
-                        : "共 \(snap.sourTaskCount) 颗待榨柠檬 · 先切一刀做 5 分钟即可打破拖延阻力"
+                        ? "当前没有逾期事项 · 保持从容节奏"
+                        : "共 \(snap.sourTaskCount) 项逾期未做 · 不想动的事可以先做 5 分钟轻松开始"
                 )
                 .font(.system(size: 9.8, weight: .medium))
                 .foregroundStyle(palette.inkSoft)
@@ -1330,11 +1413,11 @@ private struct LemonPressIcebreakerAtelierView: View {
             .background(palette.card.opacity(0.88), in: RoundedRectangle(cornerRadius: OrchardRadius.m))
             .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m).strokeBorder(palette.line, lineWidth: 1))
 
-            // 2. 鲜榨破冰卡队列
+            // 2. 逾期与起步队列
             if snap.sortedSourTasks.isEmpty {
                 VStack(spacing: 5) {
                     FruitEmblemCanvas(kind: .lemon, size: 22, mode: .flat, solo: true, palette: palette)
-                    Text("0° 清甜回甘 · 当前没有任何逾期积压待办")
+                    Text("清清爽爽 · 当前没有任何逾期待办")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(palette.inkSoft)
                 }
@@ -1390,7 +1473,6 @@ private struct LemonIcebreakerCard: View {
     }
 
     var body: some View {
-        let acidDeg = overdueDays > 0 ? min(14, overdueDays) : 1
         let hasPendingSlice = subtasks.contains { $0.status == .pending }
 
         VStack(alignment: .leading, spacing: 7) {
@@ -1408,7 +1490,7 @@ private struct LemonIcebreakerCard: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Text(overdueDays > 0 ? "酸 \(overdueDays) 天 · \(acidDeg)°" : "待破冰 · 1°")
+                Text(overdueDays > 0 ? "逾期 \(overdueDays) 天" : "待开始")
                     .font(.system(size: 9.8, weight: .bold, design: .monospaced))
                     .foregroundStyle(palette.fruitCat(.lemon))
                     .padding(.horizontal, 6)
@@ -1454,7 +1536,7 @@ private struct LemonIcebreakerCard: View {
                     HapticsEngine.stamp()
                     onSliceStarter(hasPendingSlice)
                 } label: {
-                    Text(hasPendingSlice ? "开启 5m 破冰微专注" : "切一刀 · 5m 破冰")
+                    Text(hasPendingSlice ? "先专注 5 分钟" : "拆出 5 分钟第一步")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(palette.isDark ? Color(hex: "#1E1604") : palette.ink)
                         .padding(.horizontal, 8.5)
@@ -1462,30 +1544,27 @@ private struct LemonIcebreakerCard: View {
                         .background(palette.fruitFill(.lemon), in: Capsule())
                         .overlay(Capsule().strokeBorder(palette.fruitCat(.lemon), lineWidth: 0.9))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(OrchardPressScaleStyle())
 
                 Button {
                     HapticsEngine.stamp()
                     onSqueezeComplete()
                 } label: {
-                    Text("当场榨汁划毕")
+                    Text("直接完成")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(palette.fruitCat(.lemon))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3.5)
                         .background(palette.fruitTone(.lemon), in: Capsule())
+                        .overlay(Capsule().strokeBorder(palette.fruitCat(.lemon).opacity(0.45), lineWidth: 0.85))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(OrchardPressScaleStyle())
 
                 Spacer(minLength: 2)
 
-                Button("改期明日") {
-                    HapticsEngine.tick()
+                OrchardButton("改到明天", variant: .secondaryPaper, compact: true, palette: palette) {
                     onDeferTomorrow()
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(palette.inkSoft)
             }
         }
         .padding(.horizontal, 10)
@@ -1531,13 +1610,41 @@ private struct AtelierInlineEditTitleButton<Label: View>: View {
                 showEditPopover = false
             }
         }
-        .contextMenu {
-            if !task.isSyntheticCompletionRow {
-                Button("编辑果签…") { showEditPopover = true }
+        .orchardContextPopover(palette: palette) { dismiss in
+            VStack(alignment: .leading, spacing: 3) {
+                Text(task.title)
+                    .font(.system(size: 10.5, weight: .bold, design: .serif))
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 2)
+                OrchardHairline(palette: palette, opacity: 0.72)
+                if !task.isSyntheticCompletionRow {
+                    OrchardMenuRow("编辑任务详情…", systemImage: "slider.horizontal.3", palette: palette) {
+                        dismiss()
+                        showEditPopover = true
+                    }
+                }
+                OrchardMenuRow("在列表中查看", systemImage: "scope", palette: palette) {
+                    dismiss()
+                    onLocateInList(task)
+                }
+                OrchardMenuRow(
+                    "删除任务",
+                    confirmTitle: "再点确认删除",
+                    systemImage: "trash",
+                    isDestructive: true,
+                    requiresTwoStepConfirm: true,
+                    palette: palette
+                ) {
+                    dismiss()
+                    store.deleteTaskWithEraser(task)
+                }
             }
-            Button("在日签列表中定位") { onLocateInList(task) }
+            .padding(7)
+            .frame(width: 184)
         }
-        .help("点击原位编辑果签（右键可在日签列表中定位）")
+        .help("点击编辑任务（右键打开快捷菜单）")
     }
 }
 
@@ -1551,7 +1658,10 @@ private func atelierTaskEditPopover(
     TaskEditPopoverView(
         task: item,
         lists: store.lists,
+        availableTags: store.tags,
         palette: palette,
+        timeZone: store.activeTimeZone,
+        todayYMD: store.todayYMD,
         chainMembers: store.chainMembers(for: item),
         onAiDecompose: { title, notes in
             let onlineSess: AuthSession? = (store.storageMode == .online) ? store.authSession : nil
@@ -1593,6 +1703,25 @@ private func atelierTaskEditPopover(
         },
         onApplyServePreset: { preset in
             store.applyTennisServePreset(item, preset: preset)
+            onDismiss()
+        },
+        onSaveDetailed: { sub in
+            store.applyDetailedTaskEdit(
+                item,
+                title: sub.title,
+                notes: sub.notes,
+                priority: sub.priority,
+                listID: sub.listID,
+                hasDate: sub.hasDate,
+                dateYMD: sub.dateYMD,
+                dueDateYMD: sub.dueDateYMD,
+                hasTime: sub.hasTime,
+                hour: sub.hour,
+                minute: sub.minute,
+                hasReminder: sub.hasReminder,
+                recurChoice: sub.recurChoice,
+                tagNames: sub.tagNames
+            )
             onDismiss()
         },
         onSave: { nextTitle, nextNotes, nextPrio, nextListID in

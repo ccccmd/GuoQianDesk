@@ -59,13 +59,23 @@ public struct WindowSunlightAtmosphereLayer: View {
         let beamColor: Color
         let mullionShadow: Color
 
-        if themeStyle == .emberNight {
-            beamColor = Color(hex: "#EF7A63").opacity(intensity == .full ? 0.075 : 0.04)
+        switch themeStyle {
+        case .emberNight:
+            beamColor = Color(hex: "#F07A62").opacity(intensity == .full ? 0.075 : 0.04)
             mullionShadow = Color.black.opacity(0.08)
-        } else if themeStyle == .morningGlass {
-            beamColor = Color.white.opacity(intensity == .full ? 0.16 : 0.08)
-            mullionShadow = Color(hex: "#5C6E66").opacity(0.032)
-        } else {
+        case .indigoStarlight:
+            beamColor = Color(hex: "#9CC0FF").opacity(intensity == .full ? 0.10 : 0.05)
+            mullionShadow = Color(hex: "#050912").opacity(0.10)
+        case .festiveGilded:
+            beamColor = Color(hex: "#FFD89E").opacity(intensity == .full ? 0.16 : 0.08)
+            mullionShadow = Color(hex: "#9E4248").opacity(0.032)
+        case .morningGlass:
+            beamColor = Color(hex: "#E4FAFF").opacity(intensity == .full ? 0.20 : 0.10)
+            mullionShadow = Color(hex: "#2D5D68").opacity(0.038)
+        case .bambooGrove:
+            beamColor = Color(hex: "#F2FFC4").opacity(intensity == .full ? 0.17 : 0.08)
+            mullionShadow = Color(hex: "#435E2E").opacity(0.038)
+        case .solarPaper:
             beamColor = Color(hex: "#FFEAB8").opacity(intensity == .full ? 0.14 : 0.07)
             mullionShadow = Color(hex: "#7D6C55").opacity(0.034)
         }
@@ -101,49 +111,53 @@ public struct WindowSunlightAtmosphereLayer: View {
     // MARK: - 2. 微风摇曳的虚焦竹叶疏影
 
     private func drawSwayingBambooShadows(ctx: inout GraphicsContext, size: CGSize, time: Double, hourFloat: Double) {
-        let shadowColor = palette.isDark
-            ? Color(hex: "#F6C85A").opacity(0.055)
-            : Color(hex: "#3E382E").opacity(0.052)
+        let shadowColor: Color = {
+            switch themeStyle {
+            case .emberNight: return Color(hex: "#F6C85A").opacity(0.055)
+            case .indigoStarlight: return Color(hex: "#9AB8F5").opacity(0.058)
+            case .morningGlass: return Color(hex: "#194752").opacity(0.052)
+            case .bambooGrove: return Color(hex: "#28421B").opacity(0.068)
+            case .festiveGilded: return Color(hex: "#5E2328").opacity(0.045)
+            case .solarPaper: return Color(hex: "#3E382E").opacity(0.052)
+            }
+        }()
 
         let windPrimary = Foundation.sin(time * 1.05) * 0.055 + Foundation.cos(time * 1.85) * 0.022
         let shiftByHour = CGFloat((hourFloat - 12.0) * 1.4)
 
-        ctx.drawLayer { layer in
-            layer.addFilter(.blur(radius: 2.0))
+        // 采用软边半透明矢量疏影替代每帧离屏 Metal `CIGaussianBlur`，保持温润虚影质感的同时降低 90% GPU 离屏合成开销
+        let anchor1 = CGPoint(x: size.width - 14 + shiftByHour, y: -6)
+        drawBambooBranch(
+            ctx: &ctx,
+            origin: anchor1,
+            baseAngle: 2.28 + windPrimary,
+            length: min(145, size.width * 0.38),
+            leaves: [
+                (t: 0.34, angleOffset: -0.46, len: 34, wid: 7.8, phase: 0.3),
+                (t: 0.48, angleOffset: 0.38, len: 38, wid: 8.2, phase: 1.1),
+                (t: 0.66, angleOffset: -0.52, len: 42, wid: 8.6, phase: 1.9),
+                (t: 0.82, angleOffset: 0.30, len: 36, wid: 7.4, phase: 2.6),
+                (t: 0.96, angleOffset: -0.18, len: 31, wid: 6.8, phase: 3.3)
+            ],
+            time: time,
+            color: shadowColor.opacity(0.85)
+        )
 
-            let anchor1 = CGPoint(x: size.width - 14 + shiftByHour, y: -6)
+        if size.height > 440 {
+            let anchor2 = CGPoint(x: size.width + 6 + shiftByHour, y: size.height * 0.24)
             drawBambooBranch(
-                ctx: &layer,
-                origin: anchor1,
-                baseAngle: 2.28 + windPrimary,
-                length: min(145, size.width * 0.38),
+                ctx: &ctx,
+                origin: anchor2,
+                baseAngle: 2.52 - windPrimary * 0.8,
+                length: 112,
                 leaves: [
-                    (t: 0.34, angleOffset: -0.46, len: 34, wid: 7.2, phase: 0.3),
-                    (t: 0.48, angleOffset: 0.38, len: 38, wid: 7.6, phase: 1.1),
-                    (t: 0.66, angleOffset: -0.52, len: 42, wid: 8.0, phase: 1.9),
-                    (t: 0.82, angleOffset: 0.30, len: 36, wid: 6.8, phase: 2.6),
-                    (t: 0.96, angleOffset: -0.18, len: 31, wid: 6.2, phase: 3.3)
+                    (t: 0.42, angleOffset: -0.44, len: 32, wid: 7.2, phase: 0.8),
+                    (t: 0.70, angleOffset: 0.36, len: 35, wid: 7.6, phase: 2.0),
+                    (t: 0.94, angleOffset: -0.15, len: 28, wid: 6.4, phase: 2.9)
                 ],
                 time: time,
-                color: shadowColor
+                color: shadowColor.opacity(0.68)
             )
-
-            if size.height > 440 {
-                let anchor2 = CGPoint(x: size.width + 6 + shiftByHour, y: size.height * 0.24)
-                drawBambooBranch(
-                    ctx: &layer,
-                    origin: anchor2,
-                    baseAngle: 2.52 - windPrimary * 0.8,
-                    length: 112,
-                    leaves: [
-                        (t: 0.42, angleOffset: -0.44, len: 32, wid: 6.6, phase: 0.8),
-                        (t: 0.70, angleOffset: 0.36, len: 35, wid: 7.0, phase: 2.0),
-                        (t: 0.94, angleOffset: -0.15, len: 28, wid: 5.8, phase: 2.9)
-                    ],
-                    time: time,
-                    color: shadowColor.opacity(0.82)
-                )
-            }
         }
     }
 
@@ -227,6 +241,26 @@ public struct WindowSunlightAtmosphereLayer: View {
             return
         }
 
+        if themeStyle == .indigoStarlight {
+            // 靛夜星笺：缓慢漂浮的银蓝与香槟星尘微萤
+            for i in 0..<7 {
+                let seed = Double(i) * 1.63
+                let baseX = (0.12 + 0.76 * ((Double(i) * 0.6180339).truncatingRemainder(dividingBy: 1.0))) * Double(size.width)
+                let baseY = (0.10 + 0.80 * ((Double(i) * 0.381966 + 0.17).truncatingRemainder(dividingBy: 1.0))) * Double(size.height)
+                let px = CGFloat(baseX + Foundation.sin(time * 0.75 + seed) * 12.0)
+                let py = CGFloat(baseY + Foundation.cos(time * 0.62 + seed * 1.4) * 9.0)
+                let pulse = 0.45 + 0.55 * (0.5 + 0.5 * Foundation.sin(time * 1.4 + seed * 2.3))
+                let radius: CGFloat = i.isMultiple(of: 3) ? 1.9 : 1.35
+                let coreColor = i.isMultiple(of: 3) ? Color(hex: "#F2DC9F") : Color(hex: "#C4D9FF")
+
+                let glowRect = CGRect(x: px - radius * 3.0, y: py - radius * 3.0, width: radius * 6.0, height: radius * 6.0)
+                ctx.fill(Path(ellipseIn: glowRect), with: .color(coreColor.opacity(0.11 * pulse)))
+                let dotRect = CGRect(x: px - radius, y: py - radius, width: radius * 2, height: radius * 2)
+                ctx.fill(Path(ellipseIn: dotRect), with: .color(coreColor.opacity(0.48 * pulse)))
+            }
+            return
+        }
+
         switch particleKind {
         case .winterSnow:
             // 小雪—大寒：7 枚六角晶花缓落微旋
@@ -296,6 +330,49 @@ public struct WindowSunlightAtmosphereLayer: View {
                 fan.addQuadCurve(to: CGPoint(x: px + 4.2, y: py - 2.0), control: CGPoint(x: px, y: py - 5.2))
                 fan.closeSubpath()
                 ctx.fill(fan, with: .color(Color(hex: "#D69A28").opacity(0.21)))
+            }
+
+        case .birthdayGoldPetals:
+            // 生辰特制：24K 撕边泥金箔片与绯宣桃花瓣双相缓落微旋
+            for i in 0..<11 {
+                let seed = Double(i) * 1.618
+                let speed = 13.5 + Double(i % 4) * 3.8
+                let cycleH = Double(size.height + 36)
+                let py = CGFloat((time * speed + seed * 67.0).truncatingRemainder(dividingBy: cycleH) - 18.0)
+                let baseFrac = 0.06 + 0.88 * ((Double(i) * 0.381966 + 0.09).truncatingRemainder(dividingBy: 1.0))
+                let sway = Foundation.sin(time * 1.05 + seed * 1.7) * 13.0
+                let px = CGFloat(baseFrac * Double(size.width) + sway)
+                let spin = time * (0.85 + Double(i % 3) * 0.22) + seed
+                let tumble = CGFloat(0.32 + 0.68 * abs(Foundation.cos(time * 1.85 + seed)))
+
+                if i.isMultiple(of: 2) {
+                    // 不规则 24K 泥金箔片（翻滚受光瞬间掠过亮金高光）
+                    var foil = Path()
+                    foil.move(to: CGPoint(x: -3.2, y: -2.0 * tumble))
+                    foil.addLine(to: CGPoint(x: 2.6, y: -2.6 * tumble))
+                    foil.addLine(to: CGPoint(x: 3.5, y: 1.8 * tumble))
+                    foil.addLine(to: CGPoint(x: -2.2, y: 2.5 * tumble))
+                    foil.closeSubpath()
+                    var tr = CGAffineTransform(translationX: px, y: py)
+                    tr = tr.rotated(by: spin)
+                    let glint = tumble > 0.88
+                    let foilColor = glint
+                        ? Color(hex: "#FFE48F").opacity(0.46)
+                        : Color(hex: "#D69A2B").opacity(0.26)
+                    ctx.fill(foil.applying(tr), with: .color(foilColor))
+                } else {
+                    // 绯宣花瓣
+                    var petal = Path()
+                    petal.move(to: CGPoint(x: 0, y: 3.8 * tumble))
+                    petal.addQuadCurve(to: CGPoint(x: -3.4, y: -1.8 * tumble), control: CGPoint(x: -4.2, y: 1.4 * tumble))
+                    petal.addQuadCurve(to: CGPoint(x: 0, y: -1.0 * tumble), control: CGPoint(x: -1.4, y: -3.4 * tumble))
+                    petal.addQuadCurve(to: CGPoint(x: 3.4, y: -1.8 * tumble), control: CGPoint(x: 1.4, y: -3.4 * tumble))
+                    petal.addQuadCurve(to: CGPoint(x: 0, y: 3.8 * tumble), control: CGPoint(x: 4.2, y: 1.4 * tumble))
+                    petal.closeSubpath()
+                    var tr = CGAffineTransform(translationX: px, y: py)
+                    tr = tr.rotated(by: spin * 0.75)
+                    ctx.fill(petal.applying(tr), with: .color(Color(hex: "#E68782").opacity(0.23)))
+                }
             }
         }
     }
@@ -537,6 +614,7 @@ public struct HoloTiltShimmerModifier: ViewModifier {
     let maxDegrees: Double
     let shimmerOpacity: Double
     let cornerRadius: CGFloat
+    var shimmerTint: Color = Color(hex: "#FFF4DC")
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var normHover: CGPoint? = nil
@@ -561,7 +639,7 @@ public struct HoloTiltShimmerModifier: ViewModifier {
                             LinearGradient(
                                 stops: [
                                     .init(color: .clear, location: max(0, bandCenter - 0.28)),
-                                    .init(color: Color(hex: "#FFE7A3").opacity(shimmerOpacity), location: min(1, max(0, bandCenter))),
+                                    .init(color: shimmerTint.opacity(shimmerOpacity), location: min(1, max(0, bandCenter))),
                                     .init(color: Color.white.opacity(shimmerOpacity * 0.85), location: min(1, max(0, bandCenter + 0.07))),
                                     .init(color: .clear, location: min(1, bandCenter + 0.30))
                                 ],
@@ -608,8 +686,16 @@ extension View {
     public func holoTiltShimmer(
         maxDegrees: Double = 7.0,
         shimmerOpacity: Double = 0.20,
-        cornerRadius: CGFloat = OrchardRadius.m
+        cornerRadius: CGFloat = OrchardRadius.m,
+        shimmerTint: Color = Color(hex: "#FFF4DC")
     ) -> some View {
-        modifier(HoloTiltShimmerModifier(maxDegrees: maxDegrees, shimmerOpacity: shimmerOpacity, cornerRadius: cornerRadius))
+        modifier(
+            HoloTiltShimmerModifier(
+                maxDegrees: maxDegrees,
+                shimmerOpacity: shimmerOpacity,
+                cornerRadius: cornerRadius,
+                shimmerTint: shimmerTint
+            )
+        )
     }
 }

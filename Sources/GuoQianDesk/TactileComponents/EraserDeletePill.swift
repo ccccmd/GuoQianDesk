@@ -8,6 +8,7 @@ import SwiftUI
 public struct EraserDeletePill: View {
     public var label: String
     public var doneLabel: String
+    public var knobLabel: String
     public let palette: OrchardPalette
     public var height: CGFloat = 34
     public var onErased: () -> Void
@@ -31,14 +32,16 @@ public struct EraserDeletePill: View {
     @ViewState private var lastTickStep: Int = 0
 
     public init(
-        label: String = "滑动橡皮擦 · 收纳本页已完成",
-        doneLabel: String = "已收纳折叠",
+        label: String = "向右滑动或点击 · 收起已完成任务",
+        doneLabel: String = "已收起已完成项",
+        knobLabel: String = "收起",
         palette: OrchardPalette,
         height: CGFloat = 34,
         onErased: @escaping () -> Void
     ) {
         self.label = label
         self.doneLabel = doneLabel
+        self.knobLabel = knobLabel
         self.palette = palette
         self.height = height
         self.onErased = onErased
@@ -55,7 +58,7 @@ public struct EraserDeletePill: View {
             ZStack(alignment: .leading) {
                 // 1. 宣纸微凹轨道槽
                 Capsule()
-                    .fill(palette.isDark ? Color(hex: "#1B1815") : Color(hex: "#EDE6D8"))
+                    .fill(palette.recessedTop)
                     .overlay(
                         Capsule()
                             .strokeBorder(palette.lineStrong.opacity(0.8), lineWidth: 1)
@@ -92,8 +95,8 @@ public struct EraserDeletePill: View {
                 if !crumbs.isEmpty && !reduceMotion {
                     TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { tl in
                         Canvas { (ctx: inout GraphicsContext, _: CGSize) in
-                            let pink = Color(hex: "#E88B84")
-                            let deepPink = Color(hex: "#C96A63")
+                            let pink = palette.eraserBodyTop
+                            let deepPink = palette.eraserBodyBottom
                             for (i, c) in crumbs.enumerated() {
                                 var sub = ctx
                                 sub.opacity = max(0, c.life)
@@ -115,7 +118,7 @@ public struct EraserDeletePill: View {
 
                 // 4. 3D 倒角软胶橡皮块（支持拖动与点击一键自动擦过）
                 if !isCommitted {
-                    EraserBlockKnob(width: knobWidth, height: height - 8)
+                    EraserBlockKnob(title: knobLabel, width: knobWidth, height: height - 8, palette: palette)
                         .offset(x: currentX, y: 0)
                         .gesture(
                             DragGesture(minimumDistance: 2)
@@ -144,7 +147,7 @@ public struct EraserDeletePill: View {
                         .onTapGesture {
                             autoPlayErase(travel: travel)
                         }
-                        .help("向右拖动橡皮擦（或点击滑块一键擦过）")
+                        .help("向右拖动或直接点击滑块即可执行")
                 }
             }
             .accessibilityElement(children: .ignore)
@@ -232,13 +235,15 @@ public struct EraserDeletePill: View {
 }
 
 private struct EraserBlockKnob: View {
+    let title: String
     let width: CGFloat
     let height: CGFloat
+    let palette: OrchardPalette
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color(hex: "#B95850"))
+                .fill(palette.eraserBodyBottom.opacity(0.85))
                 .offset(y: 1.8)
 
             HStack(spacing: 0) {
@@ -249,7 +254,7 @@ private struct EraserBlockKnob: View {
                     topTrailingRadius: 0
                 )
                 .fill(Color(hex: "#FAF4E8"))
-                .frame(width: width * 0.34)
+                .frame(width: width * 0.32)
 
                 UnevenRoundedRectangle(
                     topLeadingRadius: 0,
@@ -259,7 +264,7 @@ private struct EraserBlockKnob: View {
                 )
                 .fill(
                     LinearGradient(
-                        colors: [Color(hex: "#EE958D"), Color(hex: "#DC756D")],
+                        colors: [palette.eraserBodyTop, palette.eraserBodyBottom],
                         startPoint: .top,
                         endPoint: .bottom
                     )
@@ -270,9 +275,9 @@ private struct EraserBlockKnob: View {
                     .strokeBorder(Color.white.opacity(0.45), lineWidth: 0.9)
             )
 
-            Text("抹去")
+            Text(title)
                 .font(.system(size: 9.5, weight: .bold))
-                .foregroundStyle(Color(hex: "#612520"))
+                .foregroundStyle(palette.eraserInk)
                 .offset(x: width * 0.14)
         }
         .frame(width: width, height: height)

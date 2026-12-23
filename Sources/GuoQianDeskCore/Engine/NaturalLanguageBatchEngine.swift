@@ -274,10 +274,10 @@ public enum NaturalLanguageBatchEngine {
 
         let shortGoal = String(title.prefix(14))
         return [
-            DecomposeStepItem(title: "明确「\(shortGoal)」交付标准与所需材料", durationMin: 15),
-            DecomposeStepItem(title: "推进「\(shortGoal)」核心主体第一阶段", durationMin: 40),
-            DecomposeStepItem(title: "核查关键细节、补齐缺漏项", durationMin: 25),
-            DecomposeStepItem(title: "收尾定稿并完成归档确认", durationMin: 15)
+            DecomposeStepItem(title: "理清「\(shortGoal)」要准备的内容", durationMin: 15),
+            DecomposeStepItem(title: "先完成「\(shortGoal)」最核心的第一部分", durationMin: 40),
+            DecomposeStepItem(title: "检查细节，补齐遗漏的地方", durationMin: 25),
+            DecomposeStepItem(title: "做最后确认并收尾", durationMin: 15)
         ]
     }
 
@@ -324,7 +324,7 @@ public enum NaturalLanguageBatchEngine {
                         title: task.title,
                         startHM: formatHM(sMin),
                         endHM: formatHM(eMin),
-                        reason: "保留既有定点安排"
+                        reason: "保持原定时间不变"
                     ))
                     continue
                 }
@@ -385,13 +385,13 @@ public enum NaturalLanguageBatchEngine {
             let od = overdueDays(of: task, todayYMD: todayYMD, in: tz)
             let reason: String
             if od > 0 {
-                reason = "积压 \(od) 天优先清酸，避开已有会议空窗"
+                reason = "已过期 \(od) 天，优先安排并避开已有日程"
             } else if task.priority >= 2 {
-                reason = "急件优先卡位最近整块空闲时段"
+                reason = "紧急事项，优先安排在最近空闲时间"
             } else if task.fruitKind == .tanghulu {
-                reason = "项目主线任务，安排完整专注时间盒"
+                reason = "重要事项，留出整块时间处理"
             } else {
-                reason = "穿插填入日程空隙，节奏张弛有度"
+                reason = "安排在空闲时间"
             }
 
             proposed.append(DailyPlanSlot(

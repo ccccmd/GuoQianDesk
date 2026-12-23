@@ -3,13 +3,13 @@ import GuoQianDeskCore
 import SwiftUI
 
 /// 「寻签令」双栖弹簧检索与速记面板（`⌘K` 窗口内叠加 / `⌃⌥K` 屏幕中央独立唤出）：
-/// - 支持「一句话自然语言立签」与「全文检索任务 / 快捷命令动作」双栖同框；
-/// - 左侧竖立一根细竹签，一枚发光「朱砂游珠」带弹簧惯性实时追随键盘上下键或鼠标悬停选中的行。
+/// - 六色东方文房器物底纹 + 双层立体竹节导轨 + 朱砂游珠弹簧追随 + 底部机械键帽指引栏。
 public struct CommandPaletteOverlayView: View {
     @ObservedObject public var store: WorkspaceCoordinator
     public let palette: OrchardPalette
     public let onOpenSealCabinet: () -> Void
     public let onOpenDayPoster: () -> Void
+    public var onOpenSettings: (() -> Void)?
     public let onSelectTask: (TaskItem) -> Void
     public var onBeforePresentStoreModal: ((WorkspaceCoordinator.CardStage?) -> Void)?
     public let onClose: () -> Void
@@ -21,12 +21,14 @@ public struct CommandPaletteOverlayView: View {
     @FocusState private var isSearchFocused: Bool
 
     public enum PaletteEntry: Identifiable {
+        case quickCreateHint
         case quickCreate(raw: String)
         case command(id: String, title: String, subtitle: String, icon: String, action: () -> Void)
         case task(TaskItem)
 
         public var id: String {
             switch self {
+            case .quickCreateHint: return "create-hint"
             case .quickCreate(let raw): return "create:\(raw)"
             case .command(let cid, _, _, _, _): return "cmd:\(cid)"
             case .task(let item): return "task:\(item.id)"
@@ -39,6 +41,7 @@ public struct CommandPaletteOverlayView: View {
         palette: OrchardPalette,
         onOpenSealCabinet: @escaping () -> Void,
         onOpenDayPoster: @escaping () -> Void,
+        onOpenSettings: (() -> Void)? = nil,
         onSelectTask: @escaping (TaskItem) -> Void,
         onBeforePresentStoreModal: ((WorkspaceCoordinator.CardStage?) -> Void)? = nil,
         onClose: @escaping () -> Void
@@ -47,6 +50,7 @@ public struct CommandPaletteOverlayView: View {
         self.palette = palette
         self.onOpenSealCabinet = onOpenSealCabinet
         self.onOpenDayPoster = onOpenDayPoster
+        self.onOpenSettings = onOpenSettings
         self.onSelectTask = onSelectTask
         self.onBeforePresentStoreModal = onBeforePresentStoreModal
         self.onClose = onClose
@@ -56,8 +60,13 @@ public struct CommandPaletteOverlayView: View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var list: [PaletteEntry] = []
 
+        if trimmed == "+" || trimmed == "＋" {
+            list.append(.quickCreateHint)
+            return list
+        }
+
         if !trimmed.isEmpty {
-            let cleanCreate = trimmed.hasPrefix("+")
+            let cleanCreate = (trimmed.hasPrefix("+") || trimmed.hasPrefix("＋"))
                 ? String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
                 : trimmed
             if !cleanCreate.isEmpty {
@@ -65,25 +74,26 @@ public struct CommandPaletteOverlayView: View {
             }
         }
 
-        let allCommands: [(id: String, title: String, sub: String, icon: String, run: () -> Void)] = [
-            ("ai-composer", "打开「灵犀拟签」自然语言批量生签与拆解", "粘贴会议纪要或输入大目标自动提炼多条待办", "sparkles", {
+        var allCommands: [(id: String, title: String, sub: String, icon: String, run: () -> Void)] = [
+            ("ai-composer", "AI 智能创建与任务拆解", "粘贴通知、会议纪要或目标，自动生成多条待办", "sparkles", {
                 onClose()
-                onBeforePresentStoreModal?(nil)
+                onBeforePresentStoreModal?(.expanded)
                 store.aiComposerSeedText = ""
                 store.isAiComposerOpen = true
             }),
-            ("daily-plan", "开启「朝理辰光」智能时间盒排程", "避开外部日历会议，智能排入空闲时段", "sun.horizon.fill", {
+            ("daily-plan", "智能安排今日时间", "自动避开日历会议，将待办排入今天空闲时段", "wand.and.stars", {
                 onClose()
-                onBeforePresentStoreModal?(nil)
+                onBeforePresentStoreModal?(.expanded)
                 store.isDailyPlanSheetOpen = true
             }),
-            ("evening-review", "打开「夕拾复盘笺」日结与未完顺延", "汇总今日收果、未完一键顺延明日并题写海报手札", "moon.stars.fill", {
+            ("evening-review", "今日小结与未完移至明天", "回顾今日完成情况，把没做完的事移到明天", "moon.stars.fill", {
                 onClose()
-                onBeforePresentStoreModal?(nil)
+                onBeforePresentStoreModal?(.expanded)
                 store.isDailyReviewSheetOpen = true
             }),
-            ("quadrant", store.taskListDisplayMode == .quadrantMatrix ? "切回经典待办列表流视图" : "切换至「科学四象限（重要 × 紧急）」宫格", "自动展卷并开启跨象限拖拽调优先级与排期", "square.grid.2x2.fill", {
+            ("quadrant", store.taskListDisplayMode == .quadrantMatrix ? "切回待办列表视图" : "切换到四象限视图（重要 × 紧急）", "按重要与紧急程度分组，支持拖拽调整优先级", "square.grid.2x2.fill", {
                 let nextMode: WorkspaceCoordinator.TaskListDisplayMode = (store.taskListDisplayMode == .quadrantMatrix) ? .stream : .quadrantMatrix
+                store.primaryTab = .today
                 store.taskListDisplayMode = nextMode
                 if nextMode == .quadrantMatrix {
                     store.desktopStage = .expanded
@@ -92,20 +102,43 @@ public struct CommandPaletteOverlayView: View {
                 onClose()
                 onBeforePresentStoreModal?(nextMode == .quadrantMatrix ? .expanded : nil)
             }),
-            ("countdown", "打开「吉日倒数签」纪念日管理匣", "倒数日、正数纪念日与每年循环生日置顶（当前 \(store.countdowns.count) 项）", "hourglass", {
+            ("upcoming", "查看未来 14 天日程与待办", "按日期浏览未来两周全部安排", "calendar.badge.clock", {
+                store.primaryTab = .schedule
+                store.scheduleLens = .upcoming14
+                store.desktopStage = .expanded
+                store.popoverStage = .expanded
                 onClose()
-                onBeforePresentStoreModal?(nil)
+                onBeforePresentStoreModal?(.expanded)
+            }),
+            ("someday", "打开待定事项（\(store.somedayTasks.count) 项）", "查看暂未定日期的待办，随时安排到今天", "archivebox", {
+                store.primaryTab = .lists
+                store.basketFilter = .someday
+                store.desktopStage = .expanded
+                store.popoverStage = .expanded
+                onClose()
+                onBeforePresentStoreModal?(.expanded)
+            }),
+            ("trash", "打开回收站（最近删除 \(store.trashItems.count) 项）", "还原误删任务或清空回收站", "trash", {
+                onClose()
+                onBeforePresentStoreModal?(.expanded)
+                store.isTrashSheetOpen = true
+            }),
+            ("countdown", "管理倒数日与纪念日", "查看和添加生日、纪念日与截止日（当前 \(store.countdowns.count) 项）", "hourglass", {
+                onClose()
+                onBeforePresentStoreModal?(.expanded)
                 store.isCountdownCabinetOpen = true
             }),
-            ("seals", "掀开「二十四节气藏印匣」", "已解锁 \(store.unlockedSealCount)/24 枚金石方印", "seal.fill", {
+            ("seals", "查看二十四节气徽章", "已解锁 \(store.unlockedSealCount)/24 枚节气徽章", "seal.fill", {
                 onClose()
+                onBeforePresentStoreModal?(.expanded)
                 onOpenSealCabinet()
             }),
-            ("poster", "生成「今日宣纸日课 2x 海报」", "一键复制高清图或导出 PNG", "photo.artframe", {
+            ("poster", "生成今日分享图", "一键复制高清图片或保存为 PNG", "photo.artframe", {
                 onClose()
+                onBeforePresentStoreModal?(.expanded)
                 onOpenDayPoster()
             }),
-            ("focus", store.isFocusLocked ? "展开「宋式焚香」破风青烟幕" : "拉上封签 · 开启宋式焚香专注", "\(store.focusDurationMinutes) 分钟一炷香", "flame.fill", {
+            ("focus", store.isFocusLocked ? "打开全屏专注界面" : "开始专注计时", "每次专注 \(store.focusDurationMinutes) 分钟", "flame.fill", {
                 onClose()
                 onBeforePresentStoreModal?(nil)
                 if !store.isFocusLocked {
@@ -113,16 +146,19 @@ public struct CommandPaletteOverlayView: View {
                 }
                 store.isIncenseCurtainOpen = true
             }),
-            ("timeline", store.calendarDisplayMode == .daylightTimeline ? "切回折页周历 / 月历" : "切换至 08:00–22:00 十二时辰光轴", "支持真实时长块、ICS 同屏与 15m 磁吸排期", "sun.horizon", {
-                store.calendarDisplayMode = (store.calendarDisplayMode == .daylightTimeline) ? .weekOrMonth : .daylightTimeline
+            ("timeline", "切换到时间轴视图", "按小时查看全天日程安排，支持拖拽调整时间", "sun.horizon", {
+                store.primaryTab = .schedule
+                store.scheduleLens = .timeline
+                store.desktopStage = .expanded
+                store.popoverStage = .expanded
                 onClose()
-                onBeforePresentStoreModal?(nil)
+                onBeforePresentStoreModal?(.expanded)
             }),
-            ("hide-desktop", store.isDesktopStickerHidden ? "唤回桌面贴纸窗口" : "隐藏桌面贴纸至顶部菜单栏", "保留顶部状态栏签匣与全局快捷键随时唤出", store.isDesktopStickerHidden ? "eye" : "eye.slash", {
+            ("hide-desktop", store.isDesktopStickerHidden ? "显示桌面窗口" : "隐藏桌面窗口到菜单栏", "可随时从顶部菜单栏或快捷键打开", store.isDesktopStickerHidden ? "eye" : "eye.slash", {
                 onClose()
                 store.toggleDesktopStickerVisibility()
             }),
-            ("theme", "切换昼夜主题（当前：\(store.themeStyle.title)）", "圆形破晓帷幕过渡", "sparkles", {
+            ("theme", "切换外观主题（当前：\(store.themeStyle.title)）", "在多款浅色与深色护眼主题之间切换", "paintpalette.fill", {
                 let all = WorkspaceCoordinator.ThemeStyle.allCases
                 let idx = all.firstIndex(of: store.themeStyle) ?? 0
                 let next = all[(idx + 1) % all.count]
@@ -132,6 +168,19 @@ public struct CommandPaletteOverlayView: View {
             })
         ]
 
+        if let openSettings = onOpenSettings {
+            allCommands.append(("settings", "打开设置与云同步（⌘,）", "管理云同步账号、本地数据备份、日历订阅、AI 助手与快捷键", "gearshape.fill", {
+                onClose()
+                openSettings()
+            }))
+        } else {
+            allCommands.append(("settings", "打开设置与云同步（⌘,）", "管理云同步账号、本地数据备份、日历订阅、AI 助手与快捷键", "gearshape.fill", {
+                onClose()
+                onBeforePresentStoreModal?(.expanded)
+                NotificationCenter.default.post(name: .gqPresentSurfaceSheet, object: SurfaceSheetRequest.settings.rawValue)
+            }))
+        }
+
         for cmd in allCommands {
             if trimmed.isEmpty
                 || cmd.title.localizedCaseInsensitiveContains(trimmed)
@@ -140,11 +189,11 @@ public struct CommandPaletteOverlayView: View {
             }
         }
 
-        if !store.overdueTriageQueue.isEmpty && (trimmed.isEmpty || "清酸柠檬逾期".contains(trimmed)) {
+        if !store.overdueTriageQueue.isEmpty && (trimmed.isEmpty || "逾期柠檬清酸整理".contains(trimmed)) {
             list.insert(.command(
                 id: "triage",
-                title: "掀开 3D 扑克「清酸台」（\(store.overdueTriageQueue.count) 颗酸柠檬）",
-                subtitle: "左右甩卡极速分拣积压任务",
+                title: "快速整理逾期任务（\(store.overdueTriageQueue.count) 项）",
+                subtitle: "逐张快速处理逾期任务：一键改期、设为待定或完成",
                 icon: "rectangle.stack.fill",
                 action: {
                     onClose()
@@ -163,14 +212,18 @@ public struct CommandPaletteOverlayView: View {
     }
 
     private func executeEntry(_ entry: PaletteEntry) {
-        HapticsEngine.snap()
         switch entry {
+        case .quickCreateHint:
+            HapticsEngine.tick()
         case .quickCreate(let raw):
+            HapticsEngine.snap()
             store.quickAdd(rawInput: raw)
             onClose()
         case .command(_, _, _, _, let action):
+            HapticsEngine.snap()
             action()
         case .task(let item):
+            HapticsEngine.snap()
             onClose()
             onSelectTask(item)
         }
@@ -180,106 +233,154 @@ public struct CommandPaletteOverlayView: View {
         let currentEntries = entries
         let safeIndex = min(max(0, selectedIndex), max(0, currentEntries.count - 1))
 
-        VStack(alignment: .leading, spacing: 8) {
-            // 顶部搜索与自然语言输入框
-            HStack(spacing: 8) {
-                Image(systemName: "sparkle.magnifyingglass")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(palette.brand)
+        ZStack {
+            palette.card
+            OrchardMaterialMotifOverlay(palette: palette, showCornerFrame: true, cornerRadius: OrchardRadius.m)
 
-                TextField(
-                    "",
-                    text: $query,
-                    prompt: Text("寻签或立签：搜任务 / 切节气印谱 / + 明早9点组会 @糖葫芦")
-                        .foregroundColor(palette.inkFaint)
+            VStack(alignment: .leading, spacing: 8) {
+                // 顶部搜索与自然语言输入框
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkle.magnifyingglass")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(isSearchFocused ? palette.brand : palette.inkSoft)
+
+                    TextField(
+                        "",
+                        text: $query,
+                        prompt: Text("搜索任务、功能，或直接输入新待办（如：明早 9 点开会）")
+                            .foregroundColor(palette.inkFaint)
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(palette.ink)
+                    .focused($isSearchFocused)
+                    .onChange(of: query) { _, _ in
+                        selectedIndex = 0
+                    }
+                    .onSubmit {
+                        guard !currentEntries.isEmpty else { return }
+                        executeEntry(currentEntries[safeIndex])
+                    }
+
+                    if !query.isEmpty {
+                        Button {
+                            HapticsEngine.tick()
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(palette.inkSoft)
+                                .frame(width: 16, height: 16)
+                                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    OrchardCloseButton(palette: palette, action: onClose)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(palette.cardRaised, in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                        .strokeBorder(isSearchFocused ? palette.brand.opacity(0.75) : palette.lineStrong, lineWidth: 1.05)
                 )
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(palette.ink)
-                .focused($isSearchFocused)
-                .onChange(of: query) { _, _ in
-                    selectedIndex = 0
-                }
-                .onSubmit {
-                    guard !currentEntries.isEmpty else { return }
-                    executeEntry(currentEntries[safeIndex])
-                }
 
-                Text("ESC")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(palette.inkFaint)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4))
-                    .onTapGesture { onClose() }
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background(palette.cardRaised, in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                    .strokeBorder(palette.brand.opacity(0.65), lineWidth: 1.1)
-            )
+                // 左侧双色立体竹签轨 + 朱砂游珠惯性跟随列表
+                ScrollView(.vertical, showsIndicators: false) {
+                    ZStack(alignment: .topLeading) {
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(palette.stickCore.opacity(0.78))
+                                .frame(width: 2.6)
+                            Capsule()
+                                .fill(palette.stickLight.opacity(0.72))
+                                .frame(width: 1.0)
+                                .offset(x: -0.5)
+                        }
+                        .padding(.leading, 9.8)
+                        .padding(.vertical, 8)
 
-            // 左侧竹签轨 + 朱砂游珠惯性跟随列表
-            ScrollView(.vertical, showsIndicators: false) {
-                ZStack(alignment: .topLeading) {
-                    // 贯穿左侧的立体细竹签导轨
-                    Capsule()
-                        .fill(palette.stickCore.opacity(0.65))
-                        .frame(width: 2.2)
-                        .padding(.leading, 8)
-                        .padding(.vertical, 6)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(Array(currentEntries.enumerated()), id: \.element.id) { idx, entry in
-                            let isSelected = (idx == safeIndex)
-                            Button {
-                                executeEntry(entry)
-                            } label: {
-                                HStack(spacing: 9) {
-                                    // 竹签上的朱砂游珠槽位
-                                    ZStack {
-                                        Circle()
-                                            .fill(Color.clear)
-                                            .frame(width: 11, height: 11)
-                                        if isSelected {
-                                            Circle()
-                                                .fill(palette.brand)
-                                                .overlay(Circle().strokeBorder(Color(hex: "#FFE7A3"), lineWidth: 1.1))
-                                                .frame(width: 9.5, height: 9.5)
-                                                .shadow(color: palette.brand.opacity(0.55), radius: 4)
-                                                .matchedGeometryEffect(id: "vermilionPaletteBead", in: vermilionBeadNS)
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(Array(currentEntries.enumerated()), id: \.element.id) { idx, entry in
+                                let isSelected = (idx == safeIndex)
+                                Button {
+                                    executeEntry(entry)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        // 竹签节点与朱砂游珠
+                                        ZStack {
+                                            Capsule()
+                                                .fill(palette.stickDeep.opacity(0.75))
+                                                .frame(width: 5, height: 1.6)
+                                            if isSelected {
+                                                Circle()
+                                                    .fill(palette.brand)
+                                                    .overlay(Circle().strokeBorder(palette.rimSheen, lineWidth: 1.1))
+                                                    .frame(width: 10, height: 10)
+                                                    .shadow(color: palette.brand.opacity(0.48), radius: 3.5)
+                                                    .matchedGeometryEffect(id: "vermilionPaletteBead", in: vermilionBeadNS)
+                                            }
                                         }
-                                    }
-                                    .frame(width: 14)
+                                        .frame(width: 14)
 
-                                    entryRowContent(entry: entry, isSelected: isSelected)
-                                    Spacer(minLength: 4)
+                                        entryRowContent(entry: entry, isSelected: isSelected)
+                                        Spacer(minLength: 4)
+                                    }
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
+                                            .fill(isSelected ? palette.brandSoft.opacity(0.88) : Color.clear)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
+                                            .strokeBorder(isSelected ? palette.brand.opacity(0.32) : Color.clear, lineWidth: 0.85)
+                                    )
                                 }
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 5.5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(isSelected ? palette.brandSoft.opacity(0.85) : Color.clear)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .onHover { hovering in
-                                if hovering && selectedIndex != idx {
-                                    withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.68)) {
-                                        selectedIndex = idx
+                                .buttonStyle(.plain)
+                                .onHover { hovering in
+                                    if hovering && selectedIndex != idx {
+                                        withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.76)) {
+                                            selectedIndex = idx
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+                .frame(maxHeight: 214)
+
+                OrchardHairline(palette: palette, opacity: 0.72)
+
+                // 底部文房键帽导引栏
+                HStack(spacing: 10) {
+                    HStack(spacing: 4) {
+                        OrchardKeycapBadge(["↑", "↓"], palette: palette)
+                        Text("选择")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(palette.inkFaint)
+                    }
+                    HStack(spacing: 4) {
+                        OrchardKeycapBadge(["↵"], palette: palette)
+                        Text("打开 / 创建")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(palette.inkFaint)
+                    }
+                    Spacer()
+                    HStack(spacing: 4) {
+                        OrchardKeycapBadge(["Esc"], palette: palette)
+                        Text("关闭")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(palette.inkFaint)
+                    }
+                }
+                .padding(.horizontal, 2)
             }
-            .frame(maxHeight: 214)
+            .padding(11)
         }
-        .padding(11)
-        .background(palette.card.opacity(0.98), in: RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
                 .strokeBorder(palette.lineStrong, lineWidth: 1.1)
@@ -292,14 +393,14 @@ public struct CommandPaletteOverlayView: View {
         }
         .onKeyPress(.downArrow) {
             guard !currentEntries.isEmpty else { return .ignored }
-            withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.68)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.76)) {
                 selectedIndex = (safeIndex + 1) % currentEntries.count
             }
             return .handled
         }
         .onKeyPress(.upArrow) {
             guard !currentEntries.isEmpty else { return .ignored }
-            withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.68)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.76)) {
                 selectedIndex = (safeIndex - 1 + currentEntries.count) % currentEntries.count
             }
             return .handled
@@ -312,18 +413,39 @@ public struct CommandPaletteOverlayView: View {
     @ViewBuilder
     private func entryRowContent(entry: PaletteEntry, isSelected: Bool) -> some View {
         switch entry {
-        case .quickCreate(let raw):
-            HStack(spacing: 6) {
-                Image(systemName: "plus.circle.fill")
-                    .font(.system(size: 12, weight: .bold))
+        case .quickCreateHint:
+            HStack(spacing: 7) {
+                Image(systemName: "plus")
+                    .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(palette.brand)
+                    .frame(width: 22, height: 22)
+                    .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text("继续输入待办内容，按回车即可直接创建")
+                        .font(.system(size: 11.2, weight: .bold))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+                    Text("可直接写时间与分类：如 明早 9 点 / 每周一三五 / @项目 / #标签")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(palette.inkSoft)
+                        .lineLimit(1)
+                }
+            }
+
+        case .quickCreate(let raw):
+            HStack(spacing: 7) {
+                Image(systemName: "plus")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(palette.onBrand)
+                    .frame(width: 22, height: 22)
+                    .background(palette.brand, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("立即串入新果签：「\(raw)」")
+                    Text("新建待办：「\(raw)」")
                         .font(.system(size: 11.5, weight: .bold))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
-                    Text("自动解析日期 / @清单 / #标签 / !! 优先级")
-                        .font(.system(size: 9.5))
+                    Text("自动识别时间、@清单、#标签、!重要 / !!紧急")
+                        .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(palette.brand)
                 }
             }
@@ -331,16 +453,24 @@ public struct CommandPaletteOverlayView: View {
         case .command(_, let title, let subtitle, let icon, _):
             HStack(spacing: 7) {
                 Image(systemName: icon)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(isSelected ? palette.brand : palette.inkSoft)
-                    .frame(width: 18)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        isSelected ? palette.cardRaised : palette.trayBg,
+                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(isSelected ? palette.brand.opacity(0.38) : palette.line, lineWidth: 0.8)
+                    )
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 11.2, weight: .semibold))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
                     Text(subtitle)
-                        .font(.system(size: 9.5))
+                        .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                         .lineLimit(1)
                 }
@@ -349,31 +479,35 @@ public struct CommandPaletteOverlayView: View {
         case .task(let item):
             let isDone = (item.status == .done)
             HStack(spacing: 7) {
-                if let fk = item.fruitKind {
-                    FruitEmblemCanvas(
-                        kind: fk,
-                        size: 15,
-                        mode: isDone ? .flat : .line,
-                        solo: true,
-                        tiny: true,
-                        palette: palette
-                    )
-                } else {
-                    PlainRingOrStampView(
-                        size: 14,
-                        isDone: isDone,
-                        customColorHex: item.list?.color,
-                        palette: palette
-                    )
+                ZStack {
+                    if let fk = item.fruitKind {
+                        FruitEmblemCanvas(
+                            kind: fk,
+                            size: 15,
+                            mode: isDone ? .flat : .line,
+                            solo: true,
+                            tiny: true,
+                            palette: palette
+                        )
+                    } else {
+                        PlainRingOrStampView(
+                            size: 14,
+                            isDone: isDone,
+                            customColorHex: item.list?.color,
+                            palette: palette
+                        )
+                    }
                 }
+                .frame(width: 22, height: 22)
+
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.title)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11.2, weight: .medium))
                         .foregroundStyle(isDone ? palette.inkFaint : palette.ink)
                         .strikethrough(isDone, color: palette.inkFaint)
                         .lineLimit(1)
                     Text("\(item.list?.shortName ?? "收集箱") · \(isDone ? "已完成" : "待办（回车定位）")")
-                        .font(.system(size: 9.5))
+                        .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                 }
             }

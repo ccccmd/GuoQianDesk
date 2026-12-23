@@ -999,7 +999,7 @@ namespace GuoQianDesk.Windows.Views
                 titleRow.Children.Add(OrchardTheme.CreateVectorIcon(VectorIconKind.SparkleGlass, 13, palette.Brand));
                 titleRow.Children.Add(new TextBlock
                 {
-                    Text = "灵犀拟签 · 自然语言自动生签与拆解",
+                    Text = "AI 批量添加待办",
                     FontFamily = OrchardTheme.SerifFont,
                     FontSize = 13.5,
                     FontWeight = FontWeights.Bold,
@@ -1046,7 +1046,7 @@ namespace GuoQianDesk.Windows.Views
 
                 col.Children.Add(new TextBlock
                 {
-                    Text = "粘贴会议纪要、微信通知或输入大目标（如“下周五下午3点项目答辩”），自动提炼待办、排期、提醒与子任务串",
+                    Text = "粘贴聊天消息、工作安排或输入目标（如“周五下午3点项目汇报”），自动识别待办、时间、提醒与子任务",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 10,
                     Foreground = OrchardTheme.Brush(palette.InkFaint),
@@ -1086,16 +1086,16 @@ namespace GuoQianDesk.Windows.Views
                 }
 
                 AddExample(
-                    "明日三段行程",
-                    "明早9点半组会汇报 提前15分钟提醒 #科研 !!；下午2点半核对第三章消融实验图表 45m，晚上8点有氧慢跑30分钟",
+                    "一天多件事",
+                    "明早9点半开周会 提前15分钟提醒 #工作 !!；下午2点半整理报销单 30m，晚上8点慢跑30分钟",
                     smart: false);
                 AddExample(
-                    "周五答辩拆解",
-                    "下周五下午3点毕业开题答辩（梳理核心结论大纲、汇总实验对比图表、完成PPT排版与讲稿、计时试讲演练） 提前30分钟提醒 !!",
+                    "大目标拆子任务",
+                    "周五下午3点项目汇报（梳理汇报提纲、准备演示PPT、核对数据图表、提前试讲一遍） 提前30分钟提醒 !!",
                     smart: true);
                 AddExample(
-                    "晨间循环打卡",
-                    "每天早上8点晨读顶会论文一篇 30m @网球；明晚9点整理周报与报销单 @面包",
+                    "日常与习惯",
+                    "每天早上8点阅读专业书 30m @习惯；明晚9点整理周报与报销单 @日常",
                     smart: false);
                 col.Children.Add(exRow);
 
@@ -1138,7 +1138,7 @@ namespace GuoQianDesk.Windows.Views
                     Margin = new Thickness(0, 0, 6, 0),
                     Child = new TextBlock
                     {
-                        Text = isGenerating ? "灵犀推演中…" : "✦ 灵犀智能生签",
+                        Text = isGenerating ? "正在识别…" : "✦ AI 智能识别",
                         FontFamily = OrchardTheme.PrimaryFont,
                         FontSize = 10.5,
                         FontWeight = FontWeights.Bold,
@@ -1158,7 +1158,7 @@ namespace GuoQianDesk.Windows.Views
                     Padding = new Thickness(9, 4.5, 9, 4.5),
                     Child = new TextBlock
                     {
-                        Text = "离线秒拆",
+                        Text = "按行快速识别",
                         FontFamily = OrchardTheme.PrimaryFont,
                         FontSize = 10.5,
                         FontWeight = FontWeights.SemiBold,
@@ -1171,7 +1171,7 @@ namespace GuoQianDesk.Windows.Views
 
                 var modeHintTb = new TextBlock
                 {
-                    Text = store.StorageMode == StorageMode.Online ? "已接联机灵犀" : (store.AiConfig.Enabled ? "已启自配模型" : "设置可配直连大模型"),
+                    Text = store.StorageMode == StorageMode.Online ? "已连接云端 AI" : (store.AiConfig.Enabled ? "已启用自定义 AI" : "可在设置开启 AI"),
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.5,
                     FontWeight = FontWeights.Medium,
@@ -1284,7 +1284,7 @@ namespace GuoQianDesk.Windows.Views
                         Padding = new Thickness(14, 5.5, 14, 5.5),
                         Child = new TextBlock
                         {
-                            Text = $"一并入签（{selectedCount} 项）",
+                            Text = $"确认添加（{selectedCount} 项）",
                             FontFamily = OrchardTheme.PrimaryFont,
                             FontSize = 11.5,
                             FontWeight = FontWeights.Bold,
@@ -1373,7 +1373,7 @@ namespace GuoQianDesk.Windows.Views
 
             var fruitBtn = OrchardTheme.CreateBareButton(
                 FruitVectorRenderer.CreateFruitEmblem(fk, 15, FruitVisualMode.Flat, palette, solo: true, tiny: true),
-                $"点击切换果篮（当前：{fk.Label()}）",
+                $"点击切换清单（当前：{fk.RoleTag()}）",
                 onClick: () =>
                 {
                     FruitKind[] cycle = { FruitKind.Tanghulu, FruitKind.Tennis, FruitKind.Bread };
@@ -1403,7 +1403,7 @@ namespace GuoQianDesk.Windows.Views
             Grid.SetColumn(titleBox, 2);
             head.Children.Add(titleBox);
 
-            string pLabel = draft.Priority == 2 ? "急" : (draft.Priority == 1 ? "要紧" : "平常");
+            string pLabel = draft.Priority == 2 ? "紧急" : (draft.Priority == 1 ? "重要" : "普通");
             var prioTag = new Border
             {
                 CornerRadius = new CornerRadius(4),
@@ -2400,7 +2400,7 @@ namespace GuoQianDesk.Windows.Views
             _onOpenPoster = onOpenPoster;
             _reflectionText = store.SelectedDayReview?.ReflectionText ?? "";
 
-            Title = $"夕拾复盘笺 · {store.SelectedDayYmd}";
+            Title = $"今日小结 · {store.SelectedDayYmd}";
             Width = 404;
             SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None;
@@ -2457,7 +2457,7 @@ namespace GuoQianDesk.Windows.Views
             tRow.Children.Add(OrchardTheme.CreateVectorIcon(VectorIconKind.MoonStars, 13, palette.Brand));
             tRow.Children.Add(new TextBlock
             {
-                Text = $"夕拾复盘笺 · {_store.SelectedDayYmd}",
+                Text = $"今日小结 · {_store.SelectedDayYmd}",
                 FontFamily = OrchardTheme.SerifFont,
                 FontSize = 13.5,
                 FontWeight = FontWeights.Bold,
@@ -2468,8 +2468,8 @@ namespace GuoQianDesk.Windows.Views
             titleStack.Children.Add(new TextBlock
             {
                 Text = alm != null
-                    ? $"{alm.LunarText} · {alm.CurrentTerm}{alm.PentadOrder} · 日课归卷与明日顺延"
-                    : "日课归卷与明日顺延",
+                    ? $"农历{alm.LunarText} · {alm.CurrentTerm} · 回顾今日完成情况与未完移到明天"
+                    : "回顾今日完成情况与未完移到明天",
                 FontFamily = OrchardTheme.SerifFont,
                 FontSize = 10,
                 Foreground = OrchardTheme.Brush(palette.InkFaint),
@@ -2497,7 +2497,7 @@ namespace GuoQianDesk.Windows.Views
             var kpiCol = new StackPanel { Orientation = Orientation.Vertical };
             kpiCol.Children.Add(new TextBlock
             {
-                Text = $"{doneTasks.Count} 项已完成  ·  {deferrable.Count} 项未完待办  ·  焚香专注 {focusMins} 分钟",
+                Text = $"{doneTasks.Count} 项已完成  ·  {deferrable.Count} 项未完待办  ·  专注 {focusMins} 分钟",
                 FontFamily = OrchardTheme.SerifFont,
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
@@ -2515,7 +2515,7 @@ namespace GuoQianDesk.Windows.Views
                 fItem.Children.Add(em);
                 fItem.Children.Add(new TextBlock
                 {
-                    Text = $"{fk.Label()} {cnt}",
+                    Text = $"{fk.RoleTag()} {cnt}",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 10,
                     FontWeight = FontWeights.Medium,
@@ -2552,7 +2552,7 @@ namespace GuoQianDesk.Windows.Views
                 var dInfo = new StackPanel { Orientation = Orientation.Vertical };
                 dInfo.Children.Add(new TextBlock
                 {
-                    Text = $"将本页未完的 {deferrable.Count} 项非循环待办一键顺延至明日（保留原时刻）",
+                    Text = $"把今天没做完的 {deferrable.Count} 项待办移到明天（保留原定时间）",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 10.5,
                     FontWeight = FontWeights.SemiBold,
@@ -2563,7 +2563,7 @@ namespace GuoQianDesk.Windows.Views
                 {
                     dInfo.Children.Add(new TextBlock
                     {
-                        Text = $"另有 {recurringPending} 项循环网球签将自动保留原周期锚点，不作挪动",
+                        Text = $"另有 {recurringPending} 项循环习惯会按周期自动继续",
                         FontFamily = OrchardTheme.PrimaryFont,
                         FontSize = 9.5,
                         Foreground = OrchardTheme.Brush(palette.InkFaint),
@@ -2596,7 +2596,7 @@ namespace GuoQianDesk.Windows.Views
             noteHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             noteHead.Children.Add(new TextBlock
             {
-                Text = "今日三言手札（将同步钤印于 2x 宣纸日课海报题跋）",
+                Text = "写句今日小结（会同步显示在今日完成卡上）",
                 FontFamily = OrchardTheme.SerifFont,
                 FontSize = 10.5,
                 FontWeight = FontWeights.SemiBold,
@@ -2606,7 +2606,7 @@ namespace GuoQianDesk.Windows.Views
             var seedBtn = OrchardTheme.CreateBareButton(
                 new TextBlock
                 {
-                    Text = "填入题记引子",
+                    Text = "填入提示",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.5,
                     FontWeight = FontWeights.SemiBold,

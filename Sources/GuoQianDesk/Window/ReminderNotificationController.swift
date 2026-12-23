@@ -37,7 +37,7 @@ public final class ReminderNotificationController: NSObject, UNUserNotificationC
         let center = UNUserNotificationCenter.current()
         center.delegate = self
 
-        let completeAct = UNNotificationAction(identifier: Self.actionComplete, title: "完成划销", options: [])
+        let completeAct = UNNotificationAction(identifier: Self.actionComplete, title: "标记完成", options: [])
         let snooze10Act = UNNotificationAction(identifier: Self.actionSnooze10m, title: "推迟 10 分钟", options: [])
         let snooze1hAct = UNNotificationAction(identifier: Self.actionSnooze1h, title: "推迟 1 小时", options: [])
         let category = UNNotificationCategory(
@@ -56,7 +56,7 @@ public final class ReminderNotificationController: NSObject, UNUserNotificationC
         guard isRunningInAppBundle else { return }
         let content = UNMutableNotificationContent()
         let hm = TimeZoneHelper.hm(of: task.reminder_at ?? task.effectiveISO, in: store.activeTimeZone) ?? "准点"
-        content.title = "果签准点提醒 · \(hm)"
+        content.title = "果签提醒 · \(hm)"
         content.body = task.title
         content.categoryIdentifier = Self.categoryID
 
@@ -68,9 +68,14 @@ public final class ReminderNotificationController: NSObject, UNUserNotificationC
         UNUserNotificationCenter.current().add(req)
     }
 
+    private func hideAndReleaseBannerPanel() {
+        bannerPanel?.orderOut(nil)
+        bannerPanel?.contentView = nil
+    }
+
     public func showFloatingBannerPanel() {
         guard !store.activeReminderAlerts.isEmpty else {
-            bannerPanel?.orderOut(nil)
+            hideAndReleaseBannerPanel()
             return
         }
 
@@ -91,11 +96,13 @@ public final class ReminderNotificationController: NSObject, UNUserNotificationC
         }
 
         guard let panel = bannerPanel else { return }
+        let pal = OrchardPalette.resolve(store.themeStyle)
+        panel.appearance = NSAppearance(named: pal.isDark ? .darkAqua : .aqua)
         let host = NSHostingView(
             rootView: FloatingReminderBannerView(
                 store: store,
                 onDismissEmpty: { [weak self] in
-                    self?.bannerPanel?.orderOut(nil)
+                    self?.hideAndReleaseBannerPanel()
                 }
             )
         )
@@ -144,7 +151,7 @@ public final class ReminderNotificationController: NSObject, UNUserNotificationC
                     break
                 }
                 if self.store.activeReminderAlerts.isEmpty {
-                    self.bannerPanel?.orderOut(nil)
+                    self.hideAndReleaseBannerPanel()
                 }
             }
         }
@@ -170,7 +177,7 @@ private struct FloatingReminderBannerView: View {
                             .frame(width: 13, height: 13)
                     }
 
-                    Text("果签准点提醒 · \(hm)")
+                    Text("果签提醒 · \(hm)")
                         .font(.system(size: 10.5, weight: .bold, design: .serif))
                         .foregroundStyle(palette.brand)
 
@@ -185,15 +192,10 @@ private struct FloatingReminderBannerView: View {
 
                     Spacer()
 
-                    Button {
+                    OrchardCloseButton(palette: palette) {
                         store.dismissReminderAlert(taskID: topTask.realTaskID)
                         checkEmpty()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(palette.inkFaint)
                     }
-                    .buttonStyle(.plain)
                 }
 
                 Text(topTask.title)
@@ -202,37 +204,38 @@ private struct FloatingReminderBannerView: View {
                     .lineLimit(1)
 
                 HStack(spacing: 6) {
-                    actionPill("✓ 完成", prominent: true, palette: palette) {
+                    OrchardButton("完成", systemImage: "checkmark", variant: .primaryVermilion, compact: true, palette: palette) {
                         HapticsEngine.stamp()
                         store.completeFromReminder(topTask)
                         checkEmpty()
                     }
-                    actionPill("+10分钟", prominent: false, palette: palette) {
-                        HapticsEngine.tick()
+                    OrchardButton("+10分钟", variant: .secondaryPaper, compact: true, palette: palette) {
                         store.snoozeReminder(topTask, minutes: 10)
                         checkEmpty()
                     }
-                    actionPill("+1小时", prominent: false, palette: palette) {
-                        HapticsEngine.tick()
+                    OrchardButton("+1小时", variant: .secondaryPaper, compact: true, palette: palette) {
                         store.snoozeReminder(topTask, minutes: 60)
                         checkEmpty()
                     }
-                    actionPill("明早9点", prominent: false, palette: palette) {
-                        HapticsEngine.tick()
+                    OrchardButton("明早9点", variant: .secondaryPaper, compact: true, palette: palette) {
                         store.snoozeReminderTomorrowMorning(topTask)
                         checkEmpty()
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
-            .frame(width: 344, height: 112)
+            .frame(width: 344, height: 112, alignment: .leading)
+            .clipped()
             .background(
                 XuanGlassCardSurface(
                     palette: palette,
                     themeStyle: store.themeStyle,
                     paperOpacity: 0.96,
                     cornerRadius: OrchardRadius.m,
-                    trackHoverRim: false
+                    trackHoverRim: false,
+                    visualIntensity: .subtle,
+                    isSurfaceVisible: false
                 )
             )
             .overlay(
@@ -243,21 +246,6 @@ private struct FloatingReminderBannerView: View {
             Color.clear
                 .onAppear(perform: onDismissEmpty)
         }
-    }
-
-    private func actionPill(_ title: String, prominent: Bool, palette: OrchardPalette, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(prominent ? palette.onBrand : palette.ink)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(prominent ? palette.brand : palette.card, in: Capsule())
-                .overlay(
-                    Capsule().strokeBorder(prominent ? Color.clear : palette.lineStrong, lineWidth: 0.9)
-                )
-        }
-        .buttonStyle(.plain)
     }
 
     private func checkEmpty() {

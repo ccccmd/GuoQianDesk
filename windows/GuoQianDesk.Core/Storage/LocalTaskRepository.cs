@@ -390,25 +390,25 @@ namespace GuoQianDesk.Core.Storage
 
                 var project = CreateTask(new TaskDraft
                 {
-                    Title = "熟悉果签桌面端「四果折笺」",
-                    Notes = "点击右上展卷按钮可查看完整节气月历与磨砂果袋扇形探卡",
+                    Title = "欢迎使用果签",
+                    Notes = "点击右上角展开窗口，即可查看完整月历与不同类别的待办",
                     ListId = hawId,
                     PlanAt = todayAfternoon,
                     Priority = 1,
                     TagNames = new List<string> { "果签" }
                 }, tz);
-                CreateTask(new TaskDraft { Title = "点亮一颗果子，看它沿弧线飞上顶部竹签", ListId = hawId, ParentId = project.Id }, tz);
-                CreateTask(new TaskDraft { Title = "拉开顶栏黄铜拉链，体验番茄专注封签舱", ListId = hawId, ParentId = project.Id }, tz);
+                CreateTask(new TaskDraft { Title = "点一下左侧图标完成待办，上方进度条会同步点亮", ListId = hawId, ParentId = project.Id }, tz);
+                CreateTask(new TaskDraft { Title = "拉开顶部专注滑轨，试试 25 分钟专注倒计时", ListId = hawId, ParentId = project.Id }, tz);
                 CreateTask(new TaskDraft
                 {
-                    Title = "晨间一杯温水与桌面理签",
+                    Title = "早上喝杯温水，看看今天的安排",
                     ListId = breadId,
                     DueAt = todayMorning,
                     Recur = RecurrenceEngine.WithAnchor(new RecurRule { Freq = Freq.Daily, Interval = 1 }, todayMorning)
                 }, tz);
                 CreateTask(new TaskDraft
                 {
-                    Title = "傍晚 30 分钟有氧散步或挥拍",
+                    Title = "傍晚 30 分钟散步或运动",
                     ListId = tennisId,
                     DueAt = todayAfternoon,
                     DurationMin = 30,
@@ -417,7 +417,7 @@ namespace GuoQianDesk.Core.Storage
                 }, tz);
                 CreateTask(new TaskDraft
                 {
-                    Title = "整理拖了两天的桌面下载夹（编辑卡内可滑橡皮擦删除）",
+                    Title = "整理桌面下载文件夹（点击任务可编辑或改期）",
                     ListId = lemonId,
                     DueAt = twoDaysAgo,
                     Priority = 0

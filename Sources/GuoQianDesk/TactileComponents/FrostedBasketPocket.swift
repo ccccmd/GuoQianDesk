@@ -11,7 +11,7 @@ public struct FrostedBasketPocketBar: View {
     public let activeFilter: WorkspaceCoordinator.BasketFilter
     public let palette: OrchardPalette
     public let previewProvider: (FruitKind) -> [TaskItem]
-    public var cardSize: CGSize = CGSize(width: 404, height: 736)
+    public var cardSize: CGSize = CGSize(width: 404, height: 576)
     public var dragSession: StickerDragSession?
     public let onSelectFilter: (WorkspaceCoordinator.BasketFilter, Double, Double) -> Void
 
@@ -20,13 +20,14 @@ public struct FrostedBasketPocketBar: View {
     @ViewState private var liquidScaleX: CGFloat = 1.0
     @ViewState private var liquidScaleY: CGFloat = 1.0
     @ViewState private var allPillNormCenter: CGPoint = CGPoint(x: 0.12, y: 0.48)
+    @ViewState private var isAllHovered: Bool = false
 
     public init(
         countsByFruit: [FruitKind: Int],
         totalTaskCount: Int,
         activeFilter: WorkspaceCoordinator.BasketFilter,
         palette: OrchardPalette,
-        cardSize: CGSize = CGSize(width: 404, height: 736),
+        cardSize: CGSize = CGSize(width: 404, height: 576),
         dragSession: StickerDragSession? = nil,
         previewProvider: @escaping (FruitKind) -> [TaskItem],
         onSelectFilter: @escaping (WorkspaceCoordinator.BasketFilter, Double, Double) -> Void
@@ -67,22 +68,26 @@ public struct FrostedBasketPocketBar: View {
                 }
             } label: {
                 let selected = (activeFilter == .all)
-                HStack(spacing: 3) {
+                HStack(spacing: 2.5) {
                     Text("全部")
-                        .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                        .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     if totalTaskCount > 0 {
                         Text("\(totalTaskCount)")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .opacity(0.85)
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .opacity(0.88)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
-                .foregroundStyle(selected ? palette.onBrand : palette.inkSoft)
-                .padding(.horizontal, 8)
+                .foregroundStyle(selected ? palette.onBrand : (isAllHovered ? palette.ink : palette.inkSoft))
+                .padding(.horizontal, 7.5)
                 .frame(height: 28)
                 .background(
                     ZStack {
                         RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                            .fill(palette.card.opacity(0.75))
+                            .fill(isAllHovered ? palette.cardRaised : palette.card.opacity(0.78))
                         if selected {
                             RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
                                 .fill(palette.brand)
@@ -93,10 +98,11 @@ public struct FrostedBasketPocketBar: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                        .strokeBorder(selected ? palette.brand : palette.line, lineWidth: 1)
+                        .strokeBorder(selected ? palette.brand : (isAllHovered ? palette.lineStrong : palette.line), lineWidth: 1)
                 )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OrchardPressScaleStyle())
+            .onHover { isAllHovered = $0 }
             .background(
                 GeometryReader { geo in
                     Color.clear
@@ -159,40 +165,46 @@ private struct SingleFrostedPocket: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var isHovered: Bool = false
+    @ViewState private var showFanPreview: Bool = false
+    @ViewState private var hoverToken: Int = 0
     @ViewState private var hoverNormX: Double = 0.5
     @ViewState private var pocketNormCenter: CGPoint = CGPoint(x: 0.5, y: 0.48)
 
-    /// 靠近窗口左/右边缘的果袋向内侧微调扇形探卡水平中心，杜绝最右侧「柠檬」探卡溢出 404pt 窗口边界被裁切
+    /// 基于实时口袋中心坐标与宿主窗口宽度动态钳制扇形探卡偏移，确保 368pt 与 404pt 窗口下左右绝不越界裁切
     private var fanHorizontalGuardOffset: CGFloat {
-        switch fruit {
-        case .tanghulu: return 10
-        case .tennis: return 0
-        case .bread: return -8
-        case .lemon: return -30
+        let w = max(320, cardSize.width)
+        let centerX = pocketNormCenter.x * w
+        let halfFan: CGFloat = 76
+        if centerX - halfFan < 14 {
+            return (14 + halfFan) - centerX
         }
+        if centerX + halfFan > w - 14 {
+            return (w - 14 - halfFan) - centerX
+        }
+        return 0
     }
 
     var body: some View {
         ZStack(alignment: .top) {
-            if isHovered && !previewTasks.isEmpty {
+            if showFanPreview && !previewTasks.isEmpty {
                 FanOutMiniCardsOverlay(
                     fruit: fruit,
                     tasks: previewTasks,
                     hoverNormX: hoverNormX,
                     palette: palette
                 )
-                .offset(x: fanHorizontalGuardOffset, y: -48)
-                .transition(reduceMotion ? .opacity : .scale(scale: 0.76, anchor: .bottom).combined(with: .opacity))
-                .zIndex(30)
+                .offset(x: fanHorizontalGuardOffset, y: -44)
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.78, anchor: .bottom).combined(with: .opacity))
+                .zIndex(2)
             }
 
             Button {
                 action(Double(pocketNormCenter.x), Double(pocketNormCenter.y))
             } label: {
-                HStack(spacing: 3.5) {
-                    // 标签位的果子一律实色 flat（严守 `AGENTS.md`，哪怕计数是 0）
-                    FruitEmblemCanvas(kind: fruit, size: 14, mode: .flat, solo: true, palette: palette)
-                    Text(fruit.label)
+                HStack(spacing: 2.5) {
+                    // 标签位的果子一律实色 flat（严守 `AGENTS.md`，哪怕计数是 0），文字直接展示直白用途（项目/习惯/日常/逾期）
+                    FruitEmblemCanvas(kind: fruit, size: 13.5, mode: .flat, solo: true, tiny: true, palette: palette)
+                    Text(fruit.roleTag)
                         .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -200,27 +212,38 @@ private struct SingleFrostedPocket: View {
                         Text("\(count)")
                             .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                             .foregroundStyle(fruit == .lemon ? palette.fruitCat(.lemon) : (isSelected ? palette.ink : palette.inkFaint))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
                 .foregroundStyle(isSelected ? palette.ink : palette.inkSoft)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 4.5)
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
                 .background(
                     ZStack(alignment: .top) {
                         RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                            .fill(palette.card.opacity(isHovered ? 0.94 : 0.72))
+                            .fill(palette.card.opacity(isHovered ? 0.96 : 0.80))
                         if isSelected {
                             RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
                                 .fill(palette.fruitTone(fruit))
                                 .scaleEffect(x: liquidScaleX, y: liquidScaleY)
                                 .matchedGeometryEffect(id: "activeBasketLiquid", in: liquidNamespace)
                         }
-                        Capsule()
-                            .fill(Color.white.opacity(palette.isDark ? 0.14 : 0.65))
-                            .frame(height: 1.2)
-                            .padding(.horizontal, 5)
-                            .padding(.top, 2)
+                        // 半透明弧形袋口缝线折唇（令扇形预览卡从袋唇后方物理滑出）
+                        Canvas { (ctx: inout GraphicsContext, size: CGSize) in
+                            var lip = Path()
+                            lip.move(to: CGPoint(x: 4, y: 2.5))
+                            lip.addQuadCurve(
+                                to: CGPoint(x: size.width - 4, y: 2.5),
+                                control: CGPoint(x: size.width * 0.5, y: 5.2)
+                            )
+                            ctx.stroke(
+                                lip,
+                                with: .color(Color.white.opacity(palette.isDark ? 0.18 : 0.72)),
+                                style: StrokeStyle(lineWidth: 1.15, lineCap: .round)
+                            )
+                        }
                     }
                 )
                 .overlay(
@@ -239,6 +262,7 @@ private struct SingleFrostedPocket: View {
                 .scaleEffect(isDropHovered ? 1.045 : ((isHovered && !reduceMotion) ? 1.015 : 1.0))
             }
             .buttonStyle(.plain)
+            .zIndex(3)
             .background(
                 GeometryReader { geo in
                     Color.clear
@@ -260,20 +284,34 @@ private struct SingleFrostedPocket: View {
                         }
                 }
             )
-            .accessibilityLabel("\(fruit.label)果篮，待办 \(count) 项")
+            .help("\(fruit.roleTag)（\(fruit.label)图标）：\(fruit.motto)")
+            .accessibilityLabel("\(fruit.roleTag)清单，待办 \(count) 项")
         }
         .onContinuousHover { phase in
             switch phase {
             case .active(let pt):
                 hoverNormX = min(1.0, max(0.0, Double(pt.x / 68.0)))
                 if !isHovered {
+                    hoverToken += 1
+                    let token = hoverToken
                     withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.72)) {
                         isHovered = true
                     }
+                    // 延迟 450ms 才弹出扇形预览卡，避免鼠标从日历移向列表途经此处时频繁挡住上方日历
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 450_000_000)
+                        if isHovered && hoverToken == token {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.76)) {
+                                showFanPreview = true
+                            }
+                        }
+                    }
                 }
             case .ended:
-                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.72)) {
+                hoverToken += 1
+                withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.80)) {
                     isHovered = false
+                    showFanPreview = false
                 }
             }
         }
@@ -322,7 +360,7 @@ private struct FanOutMiniCardsOverlay: View {
                         LinearGradient(
                             stops: [
                                 .init(color: .clear, location: max(0, hoverNormX - 0.25)),
-                                .init(color: Color(hex: "#FFE7A3").opacity(0.24), location: min(1, max(0, hoverNormX))),
+                                .init(color: palette.rimSheen.opacity(0.24), location: min(1, max(0, hoverNormX))),
                                 .init(color: .clear, location: min(1, hoverNormX + 0.25))
                             ],
                             startPoint: .topLeading,

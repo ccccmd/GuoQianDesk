@@ -2086,7 +2086,7 @@ namespace GuoQianDesk.Windows.Views
             headLeft.Children.Add(FruitVectorRenderer.CreateFruitEmblem(FruitKind.Lemon, 17, FruitVisualMode.Flat, palette, solo: true));
             headLeft.Children.Add(new TextBlock
             {
-                Text = "清酸台 · 积压柠檬分拣",
+                Text = "逾期任务快速整理",
                 FontFamily = OrchardTheme.SerifFont,
                 FontSize = 12.5,
                 FontWeight = FontWeights.Bold,
@@ -2101,7 +2101,7 @@ namespace GuoQianDesk.Windows.Views
                 Padding = new Thickness(6, 1.5, 6, 1.5),
                 Child = new TextBlock
                 {
-                    Text = $"剩 {queue.Count} 颗",
+                    Text = $"待处理 {queue.Count}",
                     FontFamily = OrchardTheme.MonoFont,
                     FontSize = 10,
                     FontWeight = FontWeights.Bold,
@@ -2120,7 +2120,7 @@ namespace GuoQianDesk.Windows.Views
                     Background = OrchardTheme.Brush(palette.TrayBg),
                     Child = OrchardTheme.CreateVectorIcon(VectorIconKind.CloseX, 9.5, palette.InkFaint, 1.8)
                 },
-                "关闭清酸台",
+                "关闭逾期整理",
                 onClick: onClose);
             Grid.SetColumn(closeBtn, 1);
             head.Children.Add(closeBtn);
@@ -2160,7 +2160,7 @@ namespace GuoQianDesk.Windows.Views
 
                 col.Children.Add(new TextBlock
                 {
-                    Text = "← 左键/左甩顺延明日  ·  右键/右甩今日立办  ·  Enter 划毕",
+                    Text = "← 左键/左滑改到明天  ·  右键/右滑今天做  ·  Enter 直接完成",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.2,
                     FontWeight = FontWeights.Medium,
@@ -2170,13 +2170,13 @@ namespace GuoQianDesk.Windows.Views
                 });
 
                 var btnGrid = new UniformGrid { Columns = 4 };
-                btnGrid.Children.Add(BuildTriageButton("顺延明日", palette.FruitCat(FruitKind.Bread), palette.FruitTone(FruitKind.Bread),
+                btnGrid.Children.Add(BuildTriageButton("改到明天", palette.FruitCat(FruitKind.Bread), palette.FruitTone(FruitKind.Bread),
                     () => onDecide(topTask, WorkspaceCoordinator.TriageDecision.DeferTomorrow)));
-                btnGrid.Children.Add(BuildTriageButton("暂缓搁置", palette.InkSoft, palette.TrayBg,
+                btnGrid.Children.Add(BuildTriageButton("放进待定", palette.InkSoft, palette.TrayBg,
                     () => onDecide(topTask, WorkspaceCoordinator.TriageDecision.MoveToSomeday)));
-                btnGrid.Children.Add(BuildTriageButton("今日立办", palette.OnBrand, palette.Brand,
+                btnGrid.Children.Add(BuildTriageButton("今天做", palette.OnBrand, palette.Brand,
                     () => onDecide(topTask, WorkspaceCoordinator.TriageDecision.DoToday)));
-                btnGrid.Children.Add(BuildTriageButton("当场划毕", palette.FruitCat(FruitKind.Tennis), palette.FruitTone(FruitKind.Tennis),
+                btnGrid.Children.Add(BuildTriageButton("直接完成", palette.FruitCat(FruitKind.Tennis), palette.FruitTone(FruitKind.Tennis),
                     () => onDecide(topTask, WorkspaceCoordinator.TriageDecision.CompleteNow)));
                 col.Children.Add(btnGrid);
             }
@@ -2426,7 +2426,7 @@ namespace GuoQianDesk.Windows.Views
             var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             titleRow.Children.Add(new TextBlock
             {
-                Text = "四时印谱 · 二十四节气藏印匣",
+                Text = "节气纪念章",
                 FontFamily = OrchardTheme.SerifFont,
                 FontSize = 13.5,
                 FontWeight = FontWeights.Bold,
@@ -2440,7 +2440,7 @@ namespace GuoQianDesk.Windows.Views
                 Margin = new Thickness(6, 0, 0, 0),
                 Child = new TextBlock
                 {
-                    Text = $"已钤 {unlockedCount}/24",
+                    Text = $"已点亮 {unlockedCount}/24",
                     FontFamily = OrchardTheme.MonoFont,
                     FontSize = 10,
                     FontWeight = FontWeights.Bold,
@@ -2450,7 +2450,7 @@ namespace GuoQianDesk.Windows.Views
             headStack.Children.Add(titleRow);
             headStack.Children.Add(new TextBlock
             {
-                Text = "于任一节气时段内点亮果签，即镌刻该节气专属阴阳金石方印",
+                Text = "在每个节气期间完成任意待办，即可点亮对应的节气纪念章",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 10,
                 Foreground = OrchardTheme.Brush(palette.InkFaint),
@@ -2470,7 +2470,7 @@ namespace GuoQianDesk.Windows.Views
                         Background = OrchardTheme.Brush(palette.TrayBg),
                         Child = OrchardTheme.CreateVectorIcon(VectorIconKind.CloseX, 10, palette.InkFaint, 1.8)
                     },
-                    "关闭藏印匣",
+                    "关闭节气纪念章",
                     onClick: onClose);
                 Grid.SetColumn(closeBtn, 1);
                 head.Children.Add(closeBtn);
@@ -2526,7 +2526,7 @@ namespace GuoQianDesk.Windows.Views
                 var textCol = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center };
                 textCol.Children.Add(new TextBlock
                 {
-                    Text = $"{info.Season}季 · {info.Name}（{info.RangeLabel}） · {(info.IsIntaglio ? "阴文朱印" : "阳文朱印")}",
+                    Text = $"{info.Season}季 · {info.Name}（{info.RangeLabel}） · {(info.Unlocked ? "已点亮" : "未解锁")}",
                     FontFamily = OrchardTheme.SerifFont,
                     FontSize = 11.5,
                     FontWeight = FontWeights.Bold,
@@ -2550,8 +2550,8 @@ namespace GuoQianDesk.Windows.Views
                     sampleSuffix = $" · 「{trimmedTitle}」";
                 }
                 string subLine = info.Unlocked
-                    ? $"初钤 {info.FirstDay} · 收果 {info.Count} 颗{sampleSuffix}"
-                    : $"尚待落印 · 在 {info.RangeLabel} 期间完成任意果签即可解锁";
+                    ? $"首次点亮 {info.FirstDay} · 完成 {info.Count} 项{sampleSuffix}"
+                    : $"未解锁 · 在 {info.RangeLabel} 期间完成任意待办即可点亮";
                 textCol.Children.Add(new TextBlock
                 {
                     Text = subLine,
@@ -2880,7 +2880,7 @@ namespace GuoQianDesk.Windows.Views
                 var noteCol = new StackPanel { Orientation = Orientation.Vertical };
                 noteCol.Children.Add(new TextBlock
                 {
-                    Text = "夕拾手札",
+                    Text = "今日小结",
                     FontFamily = OrchardTheme.SerifFont,
                     FontSize = 9,
                     FontWeight = FontWeights.Bold,
@@ -2918,7 +2918,9 @@ namespace GuoQianDesk.Windows.Views
             var footLeft = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Bottom };
             footLeft.Children.Add(new TextBlock
             {
-                Text = $"今日收果 {doneTasks.Count} / {tasks.Count} 颗  ·  四时藏印 {unlockedSealCount} 枚",
+                Text = unlockedSealCount > 0
+                    ? $"今日完成 {doneTasks.Count} / {tasks.Count} 项  ·  已点亮 {unlockedSealCount} 枚节气章"
+                    : $"今日完成 {doneTasks.Count} / {tasks.Count} 项",
                 FontFamily = OrchardTheme.SerifFont,
                 FontSize = 9.5,
                 FontWeight = FontWeights.SemiBold,
@@ -2926,7 +2928,7 @@ namespace GuoQianDesk.Windows.Views
             });
             footLeft.Children.Add(new TextBlock
             {
-                Text = "四果铺 · 宣纸琉璃日课笺",
+                Text = "果签 · 今日完成记录",
                 FontFamily = OrchardTheme.SerifFont,
                 FontSize = 9,
                 Foreground = OrchardTheme.Brush(palette.InkFaint),
@@ -2945,7 +2947,7 @@ namespace GuoQianDesk.Windows.Views
                 RenderTransform = new RotateTransform(-6),
                 Child = new TextBlock
                 {
-                    Text = "果签\n日课",
+                    Text = "果签\n今日",
                     FontFamily = OrchardTheme.SerifFont,
                     FontSize = 9.5,
                     FontWeight = FontWeights.Bold,
@@ -3019,7 +3021,7 @@ namespace GuoQianDesk.Windows.Views
             var inputHost = new Grid { VerticalAlignment = VerticalAlignment.Center };
             var promptTb = new TextBlock
             {
-                Text = "寻签或立签：搜任务 / 切节气印谱 / + 明早9点组会 @糖葫芦",
+                Text = "搜索待办或直接输入新任务：如 明早9点开周会 @项目",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 11.5,
                 Foreground = OrchardTheme.Brush(palette.InkFaint),
@@ -3057,7 +3059,7 @@ namespace GuoQianDesk.Windows.Views
                     Foreground = OrchardTheme.Brush(palette.InkFaint)
                 }
             };
-            var escBtn = OrchardTheme.CreateBareButton(escChip, "关闭寻签令", onClick: onClose);
+            var escBtn = OrchardTheme.CreateBareButton(escChip, "关闭搜索与快记", onClick: onClose);
             Grid.SetColumn(escBtn, 2);
             searchGrid.Children.Add(escBtn);
 
@@ -3166,8 +3168,8 @@ namespace GuoQianDesk.Windows.Views
                     if (!string.IsNullOrEmpty(cleanCreate))
                     {
                         actions.Add((
-                            $"立即串入新果签：「{cleanCreate}」",
-                            "自动解析日期 / @清单 / #标签 / !! 优先级",
+                            $"新建待办：「{cleanCreate}」",
+                            "按回车即可直接创建（支持日期 / @清单 / #标签 / !!）",
                             () =>
                             {
                                 store.QuickAdd(cleanCreate);
@@ -3183,8 +3185,8 @@ namespace GuoQianDesk.Windows.Views
                     (string.IsNullOrEmpty(trimmed) || "清酸柠檬逾期".Contains(trimmed, StringComparison.OrdinalIgnoreCase)))
                 {
                     actions.Add((
-                        $"掀开 3D 扑克「清酸台」（{store.OverdueTriageQueue.Count} 颗酸柠檬）",
-                        "左右甩卡极速分拣积压任务",
+                        $"快速整理逾期任务（{store.OverdueTriageQueue.Count} 项）",
+                        "逐条选择今天做、改到明天或放进待定",
                         () =>
                         {
                             store.SetOverdueTriageOpen(true);
@@ -3197,19 +3199,19 @@ namespace GuoQianDesk.Windows.Views
 
                 var cmds = new List<(string Title, string Sub, Action Run)>
                 {
-                    ("打开「灵犀拟签」自然语言批量生签与拆解", "粘贴会议纪要或输入大目标自动提炼多条待办", () =>
+                    ("AI 批量添加待办与拆分子任务", "粘贴聊天消息或工作目标，自动识别多条待办", () =>
                     {
                         onClose();
                         if (onOpenAiComposer != null) onOpenAiComposer();
                         else store.OpenAiComposer("");
                     }),
-                    ("开启「朝理辰光」智能时间盒排程", "避开外部日历会议，智能排入空闲时段", () =>
+                    ("自动安排今日空闲时间", "避开日历日程，按重要程度自动排入空闲时段", () =>
                     {
                         onClose();
                         if (onOpenDailyPlan != null) onOpenDailyPlan();
                         else store.SetDailyPlanOpen(true);
                     }),
-                    ("打开「夕拾复盘笺」日结与未完顺延", "汇总今日收果、未完一键顺延明日并题写海报手札", () =>
+                    ("打开「今日小结」与未完移到明天", "回顾今日完成情况、未完事项一键移到明天", () =>
                     {
                         onClose();
                         if (onOpenEveningReview != null) onOpenEveningReview();
@@ -3237,9 +3239,9 @@ namespace GuoQianDesk.Windows.Views
                         if (onOpenCountdowns != null) onOpenCountdowns();
                         else store.SetCountdownCabinetOpen(true);
                     }),
-                    ("掀开「二十四节气藏印匣」", $"已解锁 {store.UnlockedSealCount}/24 枚金石方印", () => { onClose(); onOpenSealCabinet(); }),
-                    ("生成「今日宣纸日课 2x 海报」", "一键复制高清图入剪贴板或保存 PNG", () => { onClose(); onOpenDayPoster(); }),
-                    (store.IsFocusLocked ? "展开「宋式焚香」破风青烟幕" : "拉上封签 · 开启宋式焚香专注", $"{store.FocusDurationMinutes} 分钟一炷香", () =>
+                    ("打开「节气纪念章」", $"已点亮 {store.UnlockedSealCount}/24 枚节气章", () => { onClose(); onOpenSealCabinet(); }),
+                    ("生成「今日完成卡」图片", "一键复制高清图片或保存 PNG", () => { onClose(); onOpenDayPoster(); }),
+                    (store.IsFocusLocked ? "打开全屏专注倒计时画面" : "开始专注倒计时", $"默认 {store.FocusDurationMinutes} 分钟", () =>
                     {
                         if (!store.IsFocusLocked) store.ToggleFocusZipper(true);
                         store.SetIncenseCurtainOpen(true);
@@ -3449,7 +3451,7 @@ namespace GuoQianDesk.Windows.Views
         public SeasonalSealCabinetWindow(Window owner, WorkspaceCoordinator store)
         {
             Owner = owner;
-            Title = "四时印谱 · 二十四节气藏印匣";
+            Title = "节气纪念章";
             Width = 408;
             SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None;
@@ -3498,7 +3500,7 @@ namespace GuoQianDesk.Windows.Views
         public DaySummaryPosterWindow(Window owner, WorkspaceCoordinator store, Action? onOpenEveningReview = null)
         {
             Owner = owner;
-            Title = "今日宣纸日课海报 · 2x 高清制笺";
+            Title = "今日完成卡";
             Width = 372;
             SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None;
@@ -3544,7 +3546,7 @@ namespace GuoQianDesk.Windows.Views
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             head.Children.Add(new TextBlock
             {
-                Text = "今日宣纸日课海报 · 2x 高清制笺",
+                Text = "今日完成卡",
                 FontFamily = OrchardTheme.SerifFont,
                 FontSize = 13,
                 FontWeight = FontWeights.Bold,
@@ -3562,14 +3564,14 @@ namespace GuoQianDesk.Windows.Views
                     Margin = new Thickness(0, 0, 6, 0),
                     Child = new TextBlock
                     {
-                        Text = "夕拾题跋",
+                        Text = "今日小结",
                         FontFamily = OrchardTheme.PrimaryFont,
                         FontSize = 10,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = OrchardTheme.Brush(palette.Brand)
                     }
                 };
-                var revBtn = OrchardTheme.CreateBareButton(revPill, "打开夕拾复盘笺编辑手札题跋", onClick: () =>
+                var revBtn = OrchardTheme.CreateBareButton(revPill, "打开今日小结", onClick: () =>
                 {
                     Close();
                     onOpenEveningReview();

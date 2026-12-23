@@ -21,10 +21,19 @@ public enum FruitKind: String, Codable, CaseIterable, Identifiable, Sendable {
 
     public var defaultListName: String {
         switch self {
-        case .tanghulu: return "糖葫芦 · 项目串"
-        case .tennis: return "网球 · 循环"
-        case .bread: return "面包 · 日常"
-        case .lemon: return "柠檬 · 酸"
+        case .tanghulu: return "项目"
+        case .tennis: return "习惯"
+        case .bread: return "日常"
+        case .lemon: return "逾期"
+        }
+    }
+
+    public var roleTag: String {
+        switch self {
+        case .tanghulu: return "项目"
+        case .tennis: return "习惯"
+        case .bread: return "日常"
+        case .lemon: return "逾期"
         }
     }
 
@@ -39,10 +48,10 @@ public enum FruitKind: String, Codable, CaseIterable, Identifiable, Sendable {
 
     public var motto: String {
         switch self {
-        case .tanghulu: return "把一件大事拆成几颗小果，串在一根签上"
-        case .tennis: return "来回对打的循环事：每天、每周、每月"
-        case .bread: return "日常例行的口粮，每天照做就是新鲜出炉"
-        case .lemon: return "拖了很久的酸任务，越放越酸，早点挤掉"
+        case .tanghulu: return "分步骤完成的大事，拆开一步步推进"
+        case .tennis: return "定期重复的习惯：每天、工作日、每周、每月"
+        case .bread: return "今天要做的生活与工作小事"
+        case .lemon: return "已经过期的待办，先做 5 分钟就能轻松开始"
         }
     }
 
@@ -52,6 +61,48 @@ public enum FruitKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .tennis: return 2
         case .bread: return 3
         case .lemon: return 4
+        }
+    }
+}
+
+/// 精品单主舞台一级导航维度（消除上下双舞台抢夺纵向空间与 45 态组合爆炸）
+public enum PrimaryWorkspaceTab: String, Codable, CaseIterable, Identifiable, Sendable {
+    case today = "today"
+    case schedule = "schedule"
+    case lists = "lists"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .today: return "今日"
+        case .schedule: return "日程"
+        case .lists: return "清单"
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .today: return "sun.max"
+        case .schedule: return "calendar"
+        case .lists: return "tray.full"
+        }
+    }
+}
+
+/// 「日程」主舞台下的三态时间透镜
+public enum ScheduleLens: String, Codable, CaseIterable, Identifiable, Sendable {
+    case monthSplit = "monthSplit"
+    case timeline = "timeline"
+    case upcoming14 = "upcoming14"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .monthSplit: return "月历"
+        case .timeline: return "时间轴"
+        case .upcoming14: return "未来 14 天"
         }
     }
 }
@@ -99,7 +150,7 @@ public struct TaskList: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var shortName: String {
-        if let f = kind.fruit { return f.label }
+        if let f = kind.fruit { return f.roleTag }
         return name.components(separatedBy: " ·").first ?? name
     }
 
@@ -816,8 +867,8 @@ public enum CountdownRecurrence: String, Codable, CaseIterable, Equatable, Senda
 
     public var label: String {
         switch self {
-        case .none: return "单次纪念/截止"
-        case .yearly: return "每年循环"
+        case .none: return "仅一次"
+        case .yearly: return "每年重复"
         }
     }
 }
@@ -884,11 +935,11 @@ public struct CountdownItem: Codable, Equatable, Identifiable, Sendable {
     public func badgeSummary(from todayYMD: String) -> String {
         let delta = daysDelta(from: todayYMD)
         if delta > 0 {
-            return "距 \(title) · \(delta) 天"
+            return "距离「\(title)」还有 \(delta) 天"
         } else if delta == 0 {
-            return "\(title) · 就在今天"
+            return "今天是「\(title)」"
         } else {
-            return "\(title) · 已 \(-delta) 天"
+            return "「\(title)」已过 \(-delta) 天"
         }
     }
 }
@@ -994,19 +1045,19 @@ public enum EisenhowerQuadrant: String, Codable, CaseIterable, Identifiable, Sen
 
     public var title: String {
         switch self {
-        case .urgentImportant: return "要务急办"
-        case .notUrgentImportant: return "笃行蓄力"
-        case .urgentNotImportant: return "速决杂务"
-        case .routine: return "从容日常"
+        case .urgentImportant: return "重要且紧急"
+        case .notUrgentImportant: return "重要不紧急"
+        case .urgentNotImportant: return "紧急不重要"
+        case .routine: return "不急不重要"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .urgentImportant: return "重要且紧急"
-        case .notUrgentImportant: return "重要不紧急"
-        case .urgentNotImportant: return "紧急不重要"
-        case .routine: return "不重要不紧急"
+        case .urgentImportant: return "马上先做"
+        case .notUrgentImportant: return "安排时间做"
+        case .urgentNotImportant: return "顺手快办"
+        case .routine: return "有空再做"
         }
     }
 
@@ -1062,11 +1113,11 @@ public enum AiProviderPreset: String, Codable, CaseIterable, Identifiable, Senda
         switch self {
         case .deepSeek: return "DeepSeek"
         case .qwen: return "通义千问"
-        case .moonshot: return "Kimi Moonshot"
+        case .moonshot: return "Kimi"
         case .openAI: return "OpenAI"
         case .localOllama: return "本地 Ollama"
         case .anthropic: return "Claude (Anthropic)"
-        case .custom: return "自定义网关"
+        case .custom: return "自定义接口"
         }
     }
 
@@ -1314,17 +1365,17 @@ public enum BreadOvenBatch: String, Codable, CaseIterable, Identifiable, Sendabl
 
     public var title: String {
         switch self {
-        case .morningOven: return "早炉 · 朝"
-        case .noonOven: return "午炉 · 昼"
-        case .eveningOven: return "晚炉 · 夕"
+        case .morningOven: return "上午"
+        case .noonOven: return "下午"
+        case .eveningOven: return "晚上与全天"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .morningOven: return "05:00–11:59 晨间口粮"
-        case .noonOven: return "12:00–17:59 午间续航"
-        case .eveningOven: return "18:00–23:59 及全天日常"
+        case .morningOven: return "05:00–11:59"
+        case .noonOven: return "12:00–17:59"
+        case .eveningOven: return "18:00–23:59 及不限时间"
         }
     }
 
@@ -1357,9 +1408,9 @@ public enum BreadStaplePreset: String, Codable, CaseIterable, Identifiable, Send
 
     public var title: String {
         switch self {
-        case .morningWater: return "晨间温水与理签"
-        case .noonEyeRest: return "午后护眼远眺 5m"
-        case .eveningDeskZero: return "晚间桌面归零"
+        case .morningWater: return "喝杯温水，看看今日计划"
+        case .noonEyeRest: return "午后远眺休息 5 分钟"
+        case .eveningDeskZero: return "睡前随手整理桌面"
         }
     }
 
@@ -1373,9 +1424,9 @@ public enum BreadStaplePreset: String, Codable, CaseIterable, Identifiable, Send
 
     public var batchLabel: String {
         switch self {
-        case .morningWater: return "早炉 08:30"
-        case .noonEyeRest: return "午炉 14:30"
-        case .eveningDeskZero: return "晚炉 21:30"
+        case .morningWater: return "上午 08:30"
+        case .noonEyeRest: return "下午 14:30"
+        case .eveningDeskZero: return "晚上 21:30"
         }
     }
 }
@@ -1420,7 +1471,7 @@ public struct LemonAciditySnapshot: Equatable, Sendable {
         sourTaskCount: Int = 0,
         oldestSourTaskTitle: String? = nil,
         oldestOverdueDays: Int = 0,
-        levelLabel: String = "0° 清甜回甘",
+        levelLabel: String = "没有过期事项",
         sortedSourTasks: [TaskItem] = []
     ) {
         self.totalAcidDegrees = max(0, totalAcidDegrees)

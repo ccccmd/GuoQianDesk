@@ -396,5 +396,16 @@ public final class SQLiteDatabase: @unchecked Sendable {
             try execRaw(conn, sql: "CREATE INDEX IF NOT EXISTS idx_tasks_prev ON tasks(prev_id, deleted_at);")
             try recordVersion(conn, version: 4)
         }
+
+        if ver < 5 {
+            try execRaw(conn, sql: """
+                CREATE INDEX IF NOT EXISTS idx_tasks_completed_at ON tasks(status, deleted_at, completed_at);
+                CREATE TABLE IF NOT EXISTS deferred_parent_links (
+                    child_id INTEGER PRIMARY KEY,
+                    parent_id INTEGER NOT NULL
+                );
+            """)
+            try recordVersion(conn, version: 5)
+        }
     }
 }

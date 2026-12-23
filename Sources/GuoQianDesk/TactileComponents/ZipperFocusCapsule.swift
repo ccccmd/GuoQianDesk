@@ -1,13 +1,13 @@
+import Foundation
 import GuoQianDeskCore
 import SwiftUI
 
-/// 小红书 `@Z设计师` 灵感组件 03：「封签」黄铜细齿拉链番茄专注舱。
-/// - 向右拉动拉锁（或单击拉头），上下张开的黄铜链齿在拉头处逐颗物理咬合为一条平整中心金属线；
-/// - 已合拢的织物面实时揭幕 `专注封签中 · MM:SS` 倒计时（并同步至 macOS 顶部菜单栏状态文字）；
-/// - 完整支持 VoiceOver 读屏无障碍与「减弱动态效果」降级。
+/// 「宋锦封签」六色自适应黄铜细齿拉链番茄专注舱：
+/// - 告别单一军绿布料，随当前六色东方文房主题自动织出檀褐/秘青/苔松/宫绛/乌金/青金宋锦纹理；
+/// - 整个拉开态提示槽与拉锁头均支持单击或向右拉动开合，黄铜链齿沿 V 形锁喉逐颗交错咬合。
 public struct ZipperFocusCapsule: View {
     public let isLocked: Bool
-    public let remainingSeconds: Int
+    @ObservedObject public var focusSession: FocusSessionStore
     public let durationMinutes: Int
     public let palette: OrchardPalette
     public var onToggleLock: (Bool) -> Void
@@ -19,10 +19,13 @@ public struct ZipperFocusCapsule: View {
     @ViewState private var dragProgress: CGFloat = 0
     @ViewState private var isDragging: Bool = false
     @ViewState private var lastToothTick: Int = 0
+    @ViewState private var closeHovered: Bool = false
+    @ViewState private var curtainHovered: Bool = false
+    @ViewState private var pillHovered: Bool = false
 
     public init(
         isLocked: Bool,
-        remainingSeconds: Int,
+        focusSession: FocusSessionStore,
         durationMinutes: Int,
         palette: OrchardPalette,
         onToggleLock: @escaping (Bool) -> Void,
@@ -31,13 +34,17 @@ public struct ZipperFocusCapsule: View {
         onCollapseIdleBar: (() -> Void)? = nil
     ) {
         self.isLocked = isLocked
-        self.remainingSeconds = remainingSeconds
+        self.focusSession = focusSession
         self.durationMinutes = durationMinutes
         self.palette = palette
         self.onToggleLock = onToggleLock
         self.onOpenIncenseCurtain = onOpenIncenseCurtain
         self.onShrinkToPill = onShrinkToPill
         self.onCollapseIdleBar = onCollapseIdleBar
+    }
+
+    private var remainingSeconds: Int {
+        focusSession.remainingSeconds
     }
 
     private var effectiveProgress: CGFloat {
@@ -50,6 +57,14 @@ public struct ZipperFocusCapsule: View {
         return String(format: "%02d:%02d", m, s)
     }
 
+    private func toggleZipperTap() {
+        let next = !isLocked
+        HapticsEngine.snap()
+        withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.82)) {
+            onToggleLock(next)
+        }
+    }
+
     public var body: some View {
         GeometryReader { geo in
             let w = max(150, geo.size.width)
@@ -57,27 +72,32 @@ public struct ZipperFocusCapsule: View {
             let pullW: CGFloat = 28
             let travel = max(1, w - pullW - 13)
             let zipperX = 5 + effectiveProgress * travel
-            let closedMaskW = effectiveProgress >= 0.98 ? w : min(w, zipperX + pullW * 0.5)
+            let sliderCenter = zipperX + pullW * 0.45
 
             ZStack(alignment: .leading) {
-                // 1. 底层温润茶麻内衬（杜绝未开启专注时高饱和红棕条抢走全屏视觉重心）
+                // 1. 底层温润凹槽内衬（整条提示槽均可单击启动专注，兑现「向右拉动或点击」文案承诺）
                 Capsule()
                     .fill(
                         LinearGradient(
-                            colors: palette.isDark
-                                ? [Color(hex: "#2D2721"), Color(hex: "#221D19")]
-                                : [Color(hex: "#EAE1D1"), Color(hex: "#DCD0BC")],
+                            colors: [palette.recessedTop, palette.recessedBottom],
                             startPoint: .top,
                             endPoint: .bottom
                         )
                     )
+                    .contentShape(Capsule())
+                    .onTapGesture {
+                        if !isLocked {
+                            toggleZipperTap()
+                        }
+                    }
 
-                // 2. 拉开态提示语与收起钮
+                // 2. 拉开态提示语与宣纸方钮收起键
                 HStack(spacing: 4) {
-                    Spacer(minLength: 24)
-                    Text("拉上黄铜封签 · 开启 \(durationMinutes)m 专注")
-                        .font(.system(size: 11, weight: .medium))
+                    Spacer(minLength: 26)
+                    Text("向右拉动或点击 · 开始 \(durationMinutes) 分钟专注")
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(palette.inkSoft)
+                        .allowsHitTesting(false)
                     Spacer(minLength: 4)
                     if !isLocked, let collapseIdle = onCollapseIdleBar {
                         Button {
@@ -86,88 +106,121 @@ public struct ZipperFocusCapsule: View {
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(palette.inkFaint)
-                                .frame(width: 18, height: 18)
-                                .background(palette.card.opacity(0.65), in: Circle())
+                                .foregroundStyle(closeHovered ? palette.ink : palette.inkSoft)
+                                .frame(width: 19, height: 19)
+                                .background(
+                                    closeHovered ? palette.cardRaised : palette.card.opacity(0.82),
+                                    in: RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                        .strokeBorder(closeHovered ? palette.lineStrong : palette.line, lineWidth: 0.85)
+                                )
                         }
-                        .buttonStyle(.plain)
-                        .padding(.trailing, 6)
-                        .help("收起拉链专注舱")
+                        .buttonStyle(OrchardPressScaleStyle())
+                        .onHover { closeHovered = $0 }
+                        .padding(.trailing, 5)
+                        .help("收起专注栏")
                     }
                 }
                 .frame(maxWidth: .infinity)
 
-                // 3. 已合拢侧的橄榄青茶亚麻布面
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: palette.isDark
-                                ? [Color(hex: "#39482A"), Color(hex: "#2B371F")]
-                                : [Color(hex: "#586B3B"), Color(hex: "#47582E")],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+                // 3. 已合拢侧的六色自适应宋锦织物层（V 形锁喉渐合遮罩 + 静态斜向经纬细纹）
+                ZStack {
+                    LinearGradient(
+                        colors: [palette.focusBrocadeTop, palette.focusBrocadeBottom],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-                    .mask(
-                        HStack(spacing: 0) {
-                            Rectangle().frame(width: closedMaskW)
-                            Spacer(minLength: 0)
+                    SongBrocadeWeaveOverlay(ink: palette.focusBrocadeInk)
+                }
+                .clipShape(Capsule())
+                .mask(
+                    Canvas { (ctx: inout GraphicsContext, size: CGSize) in
+                        guard effectiveProgress > 0.005 else { return }
+                        if effectiveProgress >= 0.985 {
+                            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
+                            return
                         }
-                    )
+                        let throatTip = min(size.width, sliderCenter + 4)
+                        let lipX = min(size.width, sliderCenter + 18)
+                        var p = Path()
+                        p.move(to: .zero)
+                        p.addLine(to: CGPoint(x: lipX, y: 0))
+                        p.addLine(to: CGPoint(x: throatTip, y: size.height * 0.5))
+                        p.addLine(to: CGPoint(x: lipX, y: size.height))
+                        p.addLine(to: CGPoint(x: 0, y: size.height))
+                        p.closeSubpath()
+                        ctx.fill(p, with: .color(.white))
+                    }
+                )
+                .allowsHitTesting(false)
 
-                // 4. 动态几何咬合黄铜链齿 Canvas
+                // 4. 动态几何交错咬合黄铜链齿 Canvas（带布带夹边线）
                 Canvas { (ctx: inout GraphicsContext, size: CGSize) in
                     let midY = size.height / 2
-                    let sliderCenter = zipperX + pullW * 0.45
                     let brassLight = Color(hex: "#F3D999")
                     let brassDeep = Color(hex: "#B89047")
+
+                    // 已咬合侧的一线细铜骨
+                    if sliderCenter > 14 {
+                        var seam = Path()
+                        seam.move(to: CGPoint(x: 12, y: midY))
+                        seam.addLine(to: CGPoint(x: min(size.width - 12, sliderCenter), y: midY))
+                        ctx.stroke(seam, with: .color(brassLight.opacity(0.32)), lineWidth: 1.1)
+                    }
 
                     var x: CGFloat = 12
                     var idx = 0
                     while x < size.width - 12 {
                         let dist = x - sliderCenter
-                        if dist > 0 && effectiveProgress >= 0.98 {
-                            x += 3.6
+                        if dist > 0 && effectiveProgress >= 0.985 {
+                            x += 3.5
                             idx += 1
                             continue
                         }
-                        let spread: CGFloat
-                        if dist <= 0 {
-                            spread = 0
-                        } else {
-                            let norm = min(1.0, dist / 26.0)
-                            spread = norm * (size.height * 0.30)
-                        }
                         let isTop = idx.isMultiple(of: 2)
-                        let ty = isTop ? (midY - 2.1 - spread) : (midY + 0.3 + spread)
-                        let toothRect = CGRect(x: x, y: ty, width: 2.6, height: 2.0)
-                        ctx.fill(
-                            Path(roundedRect: toothRect, cornerRadius: 0.6),
-                            with: .color(isTop ? brassLight : brassDeep)
-                        )
-                        x += 3.6
+                        if dist <= 0 {
+                            // 咬合后细微交错铜齿
+                            let ty = isTop ? (midY - 1.35) : (midY - 0.55)
+                            let toothRect = CGRect(x: x, y: ty, width: 2.3, height: 1.9)
+                            ctx.fill(
+                                Path(roundedRect: toothRect, cornerRadius: 0.5),
+                                with: .color((isTop ? brassLight : brassDeep).opacity(0.42))
+                            )
+                        } else {
+                            let norm = min(1.0, dist / 24.0)
+                            let spread = norm * (size.height * 0.29)
+                            let ty = isTop ? (midY - 2.0 - spread) : (midY + 0.1 + spread)
+                            let toothRect = CGRect(x: x, y: ty, width: 2.5, height: 2.0)
+                            ctx.fill(
+                                Path(roundedRect: toothRect, cornerRadius: 0.6),
+                                with: .color(isTop ? brassLight : brassDeep)
+                            )
+                        }
+                        x += 3.5
                         idx += 1
                     }
                 }
                 .allowsHitTesting(false)
 
-                // 4.5 已合拢织物面上的精致皮牌倒计时徽章 + 「守炉」焚香幕 / 「浮囊」迷你胶囊入口
+                // 4.5 已合拢宋锦面上的乌漆泥金铭牌 + 「沉浸」焚香幕 / 「小窗」灵动浮囊入口
                 HStack(spacing: 5) {
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(Color(hex: "#CFDC5A"))
+                            .fill(palette.fruitFill(.tennis))
                             .frame(width: 6, height: 6)
                         Text("专注 · \(formattedCountdown)")
                             .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color(hex: "#F8F5EC"))
+                            .foregroundStyle(palette.focusBrocadeInk)
                             .contentTransition(reduceMotion ? .identity : .numericText())
                     }
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 8.5)
                     .padding(.vertical, 3)
                     .background(
                         Capsule()
-                            .fill(palette.isDark ? Color(hex: "#28331D") : Color(hex: "#42522B"))
-                            .overlay(Capsule().strokeBorder(Color(hex: "#F3D999").opacity(0.38), lineWidth: 0.8))
+                            .fill(palette.focusBrocadePlaque)
+                            .overlay(Capsule().strokeBorder(Color(hex: "#F3D999").opacity(0.45), lineWidth: 0.85))
                     )
 
                     if isLocked, let openIncense = onOpenIncenseCurtain {
@@ -178,17 +231,26 @@ public struct ZipperFocusCapsule: View {
                             HStack(spacing: 2.5) {
                                 Image(systemName: "flame.fill")
                                     .font(.system(size: 9, weight: .bold))
-                                Text("守炉")
+                                Text("全屏")
                                     .font(.system(size: 9.5, weight: .bold))
                             }
                             .foregroundStyle(Color(hex: "#FFE7A3"))
-                            .padding(.horizontal, 6.5)
+                            .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(Color.black.opacity(0.24), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color(hex: "#F3D999").opacity(0.45), lineWidth: 0.8))
+                            .background(
+                                Color.black.opacity(curtainHovered ? 0.38 : 0.24),
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    Color(hex: "#F3D999").opacity(curtainHovered ? 0.78 : 0.45),
+                                    lineWidth: 0.85
+                                )
+                            )
                         }
-                        .buttonStyle(.plain)
-                        .help("展开「宋式焚香」26节点可破风拨烟流体专注幕")
+                        .buttonStyle(OrchardPressScaleStyle())
+                        .onHover { curtainHovered = $0 }
+                        .help("打开专注倒计时画面")
                     }
 
                     if isLocked, let toPill = onShrinkToPill {
@@ -196,16 +258,25 @@ public struct ZipperFocusCapsule: View {
                             HapticsEngine.snap()
                             toPill()
                         } label: {
-                            Text("浮囊")
+                            Text("小窗")
                                 .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(Color(hex: "#F8F5EC"))
-                                .padding(.horizontal, 6)
+                                .foregroundStyle(palette.focusBrocadeInk)
+                                .padding(.horizontal, 6.5)
                                 .padding(.vertical, 3)
-                                .background(Color.black.opacity(0.20), in: Capsule())
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.7))
+                                .background(
+                                    Color.black.opacity(pillHovered ? 0.34 : 0.20),
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule().strokeBorder(
+                                        palette.focusBrocadeInk.opacity(pillHovered ? 0.55 : 0.26),
+                                        lineWidth: 0.8
+                                    )
+                                )
                         }
-                        .buttonStyle(.plain)
-                        .help("收缩为 186×38 迷你燃香灵动浮囊")
+                        .buttonStyle(OrchardPressScaleStyle())
+                        .onHover { pillHovered = $0 }
+                        .help("缩小为桌面迷你专注计时条")
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -219,10 +290,11 @@ public struct ZipperFocusCapsule: View {
 
                 // 5. 外框边线
                 Capsule()
-                    .strokeBorder(palette.lineStrong.opacity(0.65), lineWidth: 1)
+                    .strokeBorder(palette.lineStrong.opacity(0.72), lineWidth: 1)
+                    .allowsHitTesting(false)
 
-                // 6. 拉丝黄铜竹节拉锁头
-                BrassZipperSliderKnob(width: pullW, height: h - 6)
+                // 6. 拉丝黄铜竹节拉锁头（拉动时吊环随方向微摆）
+                BrassZipperSliderKnob(width: pullW, height: h - 6, isDragging: isDragging)
                     .offset(x: zipperX)
                     .gesture(
                         DragGesture(minimumDistance: 2)
@@ -253,16 +325,12 @@ public struct ZipperFocusCapsule: View {
                             }
                     )
                     .onTapGesture {
-                        let next = !isLocked
-                        HapticsEngine.snap()
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82)) {
-                            onToggleLock(next)
-                        }
+                        toggleZipperTap()
                     }
-                    .help(isLocked ? "向左拉开封签（或单击结束专注）" : "向右拉上封签（或单击开启专注计时）")
+                    .help(isLocked ? "向左拉开或点击即可结束专注" : "向右拉动或点击即可开始专注")
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(isLocked ? "番茄专注封签中，剩余 \(formattedCountdown)，激活以结束" : "拉上黄铜封签，开启 \(durationMinutes) 分钟番茄专注")
+            .accessibilityLabel(isLocked ? "专注计时中，剩余 \(formattedCountdown)，点击结束" : "开始 \(durationMinutes) 分钟专注")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction {
                 onToggleLock(!isLocked)
@@ -272,9 +340,28 @@ public struct ZipperFocusCapsule: View {
     }
 }
 
+private struct SongBrocadeWeaveOverlay: View {
+    let ink: Color
+
+    var body: some View {
+        Canvas { (ctx: inout GraphicsContext, size: CGSize) in
+            var weave = Path()
+            var x: CGFloat = -size.height
+            while x < size.width + size.height {
+                weave.move(to: CGPoint(x: x, y: 0))
+                weave.addLine(to: CGPoint(x: x + size.height * 0.75, y: size.height))
+                x += 7
+            }
+            ctx.stroke(weave, with: .color(ink.opacity(0.06)), lineWidth: 0.7)
+        }
+        .drawingGroup()
+    }
+}
+
 private struct BrassZipperSliderKnob: View {
     let width: CGFloat
     let height: CGFloat
+    var isDragging: Bool = false
 
     var body: some View {
         HStack(spacing: 1) {
@@ -289,7 +376,7 @@ private struct BrassZipperSliderKnob: View {
                 .frame(width: width * 0.62, height: height)
                 .overlay(
                     RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.6), lineWidth: 0.8)
+                        .strokeBorder(Color.white.opacity(0.62), lineWidth: 0.8)
                 )
                 .overlay(
                     Capsule()
@@ -300,6 +387,8 @@ private struct BrassZipperSliderKnob: View {
             Capsule()
                 .strokeBorder(Color(hex: "#DFBA70"), lineWidth: 2)
                 .frame(width: width * 0.34, height: height * 0.52)
+                .rotationEffect(.degrees(isDragging ? -10 : 0), anchor: .leading)
+                .animation(.easeOut(duration: 0.14), value: isDragging)
         }
         .shadow(color: Color.black.opacity(0.28), radius: 2.5, x: 1, y: 1.5)
     }

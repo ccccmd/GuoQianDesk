@@ -3105,10 +3105,10 @@ namespace GuoQianDesk.Core.Store
 
             string acidLevel = totalAcid switch
             {
-                0 => "0° 清甜回甘",
-                <= 5 => $"{totalAcid}° 微酸待挤",
-                <= 15 => $"{totalAcid}° 浓酸积压",
-                _ => $"{totalAcid}° 陈酸亟清"
+                0 => "没有过期事项",
+                <= 5 => "少量逾期",
+                <= 15 => "多项过期",
+                _ => "较多积压"
             };
             LemonAciditySnapshot = new LemonAciditySnapshot
             {
@@ -3263,7 +3263,7 @@ namespace GuoQianDesk.Core.Store
 
             PushUndoTicket(new UndoTicket
             {
-                Message = $"已接到链尾「{tailTask.Title}」之后 · {created.Title}",
+                Message = $"已添加到「{tailTask.Title}」之后 · {created.Title}",
                 ActionType = UndoActionType.BatchCreated,
                 BatchCreatedIds = new List<int> { created.RealTaskId }
             });
@@ -3298,7 +3298,7 @@ namespace GuoQianDesk.Core.Store
             {
                 PushUndoTicket(new UndoTicket
                 {
-                    Message = $"已断开延续链关联 · {task.Title}",
+                    Message = $"已取消顺序关联 · {task.Title}",
                     ActionType = UndoActionType.BatchMutated,
                     BatchSnapshots = snapshots
                 });
@@ -3401,7 +3401,7 @@ namespace GuoQianDesk.Core.Store
 
             PushUndoTicket(new UndoTicket
             {
-                Message = $"已发球定拍「{preset.Label()}」· {task.Title}",
+                Message = $"已设置重复周期「{preset.Label()}」· {task.Title}",
                 ActionType = UndoActionType.BatchMutated,
                 BatchSnapshots = snapshots
             });
@@ -3435,7 +3435,7 @@ namespace GuoQianDesk.Core.Store
 
             PushUndoTicket(new UndoTicket
             {
-                Message = $"已入炉日常口粮「{preset.Title()}」",
+                Message = $"已添加常用日常「{preset.Title()}」",
                 ActionType = UndoActionType.BatchCreated,
                 BatchCreatedIds = new List<int> { created.RealTaskId }
             });
@@ -3469,7 +3469,7 @@ namespace GuoQianDesk.Core.Store
                     {
                         PushUndoTicket(new UndoTicket
                         {
-                            Message = $"已切出 5 分钟破冰首步 · {task.Title}",
+                            Message = $"已拆出 5 分钟第一步 · {task.Title}",
                             ActionType = UndoActionType.BatchCreated,
                             BatchCreatedIds = new List<int> { created.RealTaskId }
                         });
@@ -3500,12 +3500,12 @@ namespace GuoQianDesk.Core.Store
                 if (!string.IsNullOrEmpty(t) && t != rawTitle)
                 {
                     string clipped = t.Length > 24 ? t.Substring(0, 24) : t;
-                    return t.StartsWith("5m", StringComparison.OrdinalIgnoreCase) ? t : $"5m 破冰：{clipped}";
+                    return t.StartsWith("5m", StringComparison.OrdinalIgnoreCase) || t.StartsWith("先做 5 分钟") ? t : $"先做 5 分钟：{clipped}";
                 }
             }
             string clean = (rawTitle ?? "").Trim();
             string shortTitle = clean.Length > 12 ? $"{clean.Substring(0, 12)}…" : clean;
-            return $"5m 破冰：先打开并写下「{shortTitle}」第一小段";
+            return $"先做 5 分钟：理清「{shortTitle}」的第一小步";
         }
 
         public bool EndowTaskIntoFruitPocket(TaskItem inputTask, FruitKind targetFruit)
@@ -3530,7 +3530,7 @@ namespace GuoQianDesk.Core.Store
                     ReloadAllFromActiveRepo();
                     PushUndoTicket(new UndoTicket
                     {
-                        Message = $"已入糖葫芦串签 · {task.Title}",
+                        Message = $"已移入项目清单 · {task.Title}",
                         ActionType = UndoActionType.BatchMutated,
                         BatchSnapshots = snapshots
                     });
@@ -3541,7 +3541,7 @@ namespace GuoQianDesk.Core.Store
                     PendingServeRuleTaskId = task.RealTaskId;
                     PushUndoTicket(new UndoTicket
                     {
-                        Message = $"已入网球场 · 请选择发球节奏 · {task.Title}",
+                        Message = $"已移入习惯清单 · 请选择重复周期 · {task.Title}",
                         ActionType = UndoActionType.BatchMutated,
                         BatchSnapshots = snapshots
                     });
@@ -3573,7 +3573,7 @@ namespace GuoQianDesk.Core.Store
 
                     PushUndoTicket(new UndoTicket
                     {
-                        Message = $"已入面包三炉托盘 · {task.Title}",
+                        Message = $"已移入日常清单 · {task.Title}",
                         ActionType = UndoActionType.BatchMutated,
                         BatchSnapshots = snapshots
                     });
@@ -3598,7 +3598,7 @@ namespace GuoQianDesk.Core.Store
                     }
                     PushUndoTicket(new UndoTicket
                     {
-                        Message = $"已入鲜榨破冰台 · {task.Title}",
+                        Message = $"已拆出 5 分钟第一步 · {task.Title}",
                         ActionType = UndoActionType.BatchMutated,
                         BatchSnapshots = snapshots,
                         BatchCreatedIds = autoCreatedIds

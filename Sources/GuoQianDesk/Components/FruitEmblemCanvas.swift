@@ -52,8 +52,8 @@ public struct FruitEmblemCanvas: View {
                 case .flat:
                     return ff
                 case .line:
-                    // 浅色约 34% 淡果色，暗色约 44% 掺面板底以防发黑
-                    return ff.opacity(palette.isDark ? 0.44 : 0.34)
+                    // 100% 不透明预混色填充：严守 `AGENTS.md`「果子不透明地盖在签上」，且在六套主题色底上均保持鲜亮可辨
+                    return palette.fruitLineFill(kind)
                 }
             }()
 
@@ -392,22 +392,24 @@ public struct PlainRingOrStampView: View {
             .rotationEffect(.degrees(-3.5))
             .frame(width: size, height: size)
         } else if isSquare {
-            RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
-                .fill(accentColor.opacity(0.18))
-                .overlay(
-                    RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
-                        .strokeBorder(accentColor, lineWidth: 1.65)
-                )
-                .frame(width: size * 0.84, height: size * 0.84)
-                .frame(width: size, height: size)
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+                    .fill(palette.card)
+                RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+                    .fill(accentColor.opacity(0.20))
+                RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+                    .strokeBorder(accentColor, lineWidth: 1.65)
+            }
+            .frame(width: size * 0.84, height: size * 0.84)
+            .frame(width: size, height: size)
         } else {
-            Circle()
-                .fill(accentColor.opacity(0.16))
-                .overlay(
-                    Circle().strokeBorder(accentColor, lineWidth: 1.75)
-                )
-                .frame(width: size * 0.86, height: size * 0.86)
-                .frame(width: size, height: size)
+            ZStack {
+                Circle().fill(palette.card)
+                Circle().fill(accentColor.opacity(0.18))
+                Circle().strokeBorder(accentColor, lineWidth: 1.75)
+            }
+            .frame(width: size * 0.86, height: size * 0.86)
+            .frame(width: size, height: size)
         }
     }
 }
@@ -432,13 +434,14 @@ public struct CalendarFruitDotView: View {
             )
         } else {
             let c = Color(hex: colorHex)
+            let side = size >= 11 ? max(10.0, size * 0.84) : max(7.6, size * 0.86)
             RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                .fill(isDone ? c : c.opacity(0.16))
+                .fill(isDone ? c : c.opacity(0.22))
                 .overlay(
                     RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                         .strokeBorder(c, lineWidth: isDone ? 0 : 1.3)
                 )
-                .frame(width: max(8.5, size * 0.74), height: max(8.5, size * 0.74))
+                .frame(width: side, height: side)
         }
     }
 }

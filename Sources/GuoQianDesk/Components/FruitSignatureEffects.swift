@@ -63,17 +63,19 @@ public struct MiniSubtaskSkewerBadge: View {
     public let done: Int
     public let total: Int
     public var fruit: FruitKind = .tanghulu
+    public var maxBerries: Int = 5
     public let palette: OrchardPalette
 
-    public init(done: Int, total: Int, fruit: FruitKind = .tanghulu, palette: OrchardPalette) {
+    public init(done: Int, total: Int, fruit: FruitKind = .tanghulu, maxBerries: Int = 5, palette: OrchardPalette) {
         self.done = done
         self.total = total
         self.fruit = fruit
+        self.maxBerries = maxBerries
         self.palette = palette
     }
 
     public var body: some View {
-        let count = min(total, 5)
+        let count = min(total, max(1, maxBerries))
         // 严守 `AGENTS.md`：迷你签的竹签只穿果子那一段，分数接在签尖后面，果子不透明盖在签上，不套粉色/面板色外底胶囊！
         HStack(spacing: 3.5) {
             ZStack {
@@ -84,7 +86,7 @@ public struct MiniSubtaskSkewerBadge: View {
                     ForEach(0..<count, id: \.self) { idx in
                         let isLit = idx < done
                         Circle()
-                            .fill(isLit ? palette.fruitFill(fruit) : palette.fruitTone(fruit))
+                            .fill(isLit ? palette.fruitFill(fruit) : palette.fruitLineFill(fruit))
                             .overlay(
                                 Circle().strokeBorder(
                                     isLit ? (palette.isDark ? palette.fruitDeep(fruit) : palette.fruitLine) : palette.fruitCat(fruit),
@@ -98,6 +100,8 @@ public struct MiniSubtaskSkewerBadge: View {
             Text("\(done)/\(total)")
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                 .foregroundStyle(palette.inkSoft)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.horizontal, 2)
     }
@@ -157,35 +161,48 @@ public struct TennisRallyBadge: View {
     }
 }
 
-/// 今日待办全部完成时盖下的朱砂方篆印「今日收签」
+/// 今日待办全部完成时盖下的朱砂泥金双框方篆印「岁岁常欢」（生辰特制版）
 public struct TodayClearedSealOverlay: View {
+    public var isFestiveBirthday: Bool = true
     public let palette: OrchardPalette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var stamped: Bool = false
 
+    public init(isFestiveBirthday: Bool = true, palette: OrchardPalette) {
+        self.isFestiveBirthday = isFestiveBirthday
+        self.palette = palette
+    }
+
     public var body: some View {
         VStack(spacing: 2) {
-            Text("今日")
-            Text("收签")
+            Text(isFestiveBirthday ? "岁岁" : "全部")
+            Text(isFestiveBirthday ? "常欢" : "完成")
         }
-        .font(.system(size: 13, weight: .bold, design: .serif))
-        .foregroundStyle(palette.brand)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .background(palette.card.opacity(0.95), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(palette.brand, lineWidth: 2.2)
-                .padding(1.5)
+        .font(.system(size: 14, weight: .bold, design: .serif))
+        .foregroundStyle(Color(hex: "#FFF8EA"))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            LinearGradient(
+                colors: [Color(hex: "#C42B21"), Color(hex: "#981B14")],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(palette.brand.opacity(0.45), lineWidth: 1)
+                .strokeBorder(Color(hex: "#F5CF76"), lineWidth: 2.0)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(Color(hex: "#FFF4D9").opacity(0.65), lineWidth: 0.9)
+                .padding(2.5)
         )
         .rotationEffect(.degrees(-6))
-        .scaleEffect(stamped ? 1.0 : (reduceMotion ? 1.0 : 1.48))
+        .scaleEffect(stamped ? 1.0 : (reduceMotion ? 1.0 : 1.52))
         .opacity(stamped ? 1.0 : 0.0)
-        .shadow(color: palette.brand.opacity(0.25), radius: 10, y: 4)
+        .shadow(color: palette.brand.opacity(0.32), radius: 12, y: 5)
         .onAppear {
             HapticsEngine.stamp()
             if reduceMotion {
@@ -193,7 +210,7 @@ public struct TodayClearedSealOverlay: View {
                     stamped = true
                 }
             } else {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.76)) {
                     stamped = true
                 }
             }
@@ -508,12 +525,12 @@ public struct LemonAcidityDotsBadge: View {
                         .frame(width: 4.8, height: 4.8)
                 }
             }
-            .help("积压酸度 \(level) 级（逾期 \(overdueDays) 天）")
+            .help("已逾期 \(overdueDays) 天，建议优先处理")
         }
     }
 }
 
-/// 子任务竹签串全满时在签尖盖下的迷你朱砂「收」字印
+/// 子任务竹签串全满时在签尖盖下的迷你朱砂「完」字印
 public struct SubtaskSkewerClearedSealBadge: View {
     public let palette: OrchardPalette
 
@@ -522,7 +539,7 @@ public struct SubtaskSkewerClearedSealBadge: View {
     }
 
     public var body: some View {
-        Text("收")
+        Text("完")
             .font(.system(size: 8.5, weight: .bold, design: .serif))
             .foregroundStyle(palette.onBrand)
             .frame(width: 14, height: 14)
@@ -550,6 +567,8 @@ public struct ChainSkewerBadgeView: View {
 
     @ViewState private var showChainPopover: Bool = false
     @ViewState private var nextTailTitle: String = ""
+    @ViewState private var confirmUnlink: Bool = false
+    @ViewState private var hoveredMemberID: Int? = nil
 
     public init(
         chain: ChainInfo,
@@ -595,7 +614,7 @@ public struct ChainSkewerBadgeView: View {
                                         .frame(width: 10.2, height: 10.2)
                                 }
                                 Circle()
-                                    .fill(reached ? palette.fruitFill(fruit) : palette.fruitTone(fruit))
+                                    .fill(reached ? palette.fruitFill(fruit) : palette.fruitLineFill(fruit))
                                     .overlay(
                                         Circle().strokeBorder(
                                             reached
@@ -616,7 +635,7 @@ public struct ChainSkewerBadgeView: View {
             .padding(.horizontal, 2)
         }
         .buttonStyle(.plain)
-        .help("任务延续链第 \(chain.pos)/\(chain.total) 环（点击查看整串或接到链尾）")
+        .help("顺序任务 第 \(chain.pos)/\(chain.total) 步（点击查看全部或添加下一步）")
         .popover(isPresented: $showChainPopover, arrowEdge: .bottom) {
             chainPopoverBody
         }
@@ -628,22 +647,37 @@ public struct ChainSkewerBadgeView: View {
         let isAtTail = (tailTask.realTaskID == currentTask.realTaskID)
 
         return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("延续链整串 · \(members.count) 环")
-                    .font(.system(size: 11.5, weight: .bold))
+            HStack(spacing: 6) {
+                Text("顺序任务 · 共 \(members.count) 步")
+                    .font(.system(size: 11.5, weight: .bold, design: .serif))
                     .foregroundStyle(palette.ink)
                 Spacer()
                 if let unlink = onUnlink {
-                    Button("断开此环") {
-                        HapticsEngine.tick()
-                        showChainPopover = false
-                        unlink()
+                    OrchardButton(
+                        confirmUnlink ? "确认取消" : "取消关联",
+                        variant: confirmUnlink ? .primaryVermilion : .secondaryPaper,
+                        compact: true,
+                        palette: palette
+                    ) {
+                        if !confirmUnlink {
+                            confirmUnlink = true
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                                confirmUnlink = false
+                            }
+                        } else {
+                            confirmUnlink = false
+                            showChainPopover = false
+                            unlink()
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(palette.inkFaint)
+                }
+                OrchardCloseButton(palette: palette) {
+                    showChainPopover = false
                 }
             }
+
+            OrchardHairline(palette: palette, opacity: 0.75)
 
             // 左侧一根竖竹签穿起整串，不另画多余轴点（严守 `AGENTS.md`）
             ZStack(alignment: .leading) {
@@ -656,6 +690,7 @@ public struct ChainSkewerBadgeView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(Array(members.enumerated()), id: \.element.id) { idx, member in
                         let isCur = (member.realTaskID == currentTask.realTaskID)
+                        let rowHov = (hoveredMemberID == member.id)
                         Button {
                             showChainPopover = false
                             onSelectMember?(member)
@@ -707,49 +742,57 @@ public struct ChainSkewerBadgeView: View {
                                         .background(palette.brandSoft, in: Capsule())
                                 }
                             }
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 3)
+                            .background(
+                                rowHov ? palette.cardRaised : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            )
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .onHover { h in
+                            if h { hoveredMemberID = member.id } else if hoveredMemberID == member.id { hoveredMemberID = nil }
+                        }
                     }
                 }
             }
 
             if let appendAction = onAppendToTail {
-                Divider()
+                OrchardHairline(palette: palette)
                 HStack(spacing: 5) {
-                    TextField(
-                        isAtTail ? "添加下一环延续任务…" : "接到链尾「\(tailTask.title)」后…",
-                        text: $nextTailTitle
-                    )
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11))
-                    .onSubmit {
+                    OrchardTextField(
+                        isAtTail ? "输入下一步任务…" : "追加在「\(tailTask.title)」之后…",
+                        text: $nextTailTitle,
+                        compact: true,
+                        palette: palette
+                    ) {
                         let t = nextTailTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !t.isEmpty else { return }
                         nextTailTitle = ""
                         appendAction(t)
                     }
 
-                    Button(isAtTail ? "添加后续" : "接到链尾") {
+                    OrchardButton(
+                        isAtTail ? "添加下一步" : "加到最后一步",
+                        variant: .primaryVermilion,
+                        compact: true,
+                        palette: palette
+                    ) {
                         let t = nextTailTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !t.isEmpty else { return }
-                        HapticsEngine.tick()
                         nextTailTitle = ""
                         appendAction(t)
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(palette.onBrand)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(palette.brand, in: RoundedRectangle(cornerRadius: 5))
-                    .help("新任务永远接在链尾「\(tailTask.title)」后面")
+                    .help("新任务将排在最后一步「\(tailTask.title)」之后")
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(11)
-        .frame(width: 256)
+        .frame(width: 264, alignment: .leading)
+        .clipped()
+        .orchardPopoverChrome(palette: palette)
     }
 }
 
@@ -853,7 +896,7 @@ public struct TanghuluSealCeremonyOverlay: View {
                     }
                     .offset(y: lifted ? -6 : 6)
 
-                    Text("收")
+                    Text("完")
                         .font(.system(size: 16, weight: .bold, design: .serif))
                         .foregroundStyle(palette.brand)
                         .frame(width: 34, height: 34)
@@ -870,7 +913,7 @@ public struct TanghuluSealCeremonyOverlay: View {
                 }
                 .frame(height: 80)
 
-                Text("拔签收印 · 挂入陈列架")
+                Text("项目全部完成 · 已归档记录")
                     .font(.system(size: 11.5, weight: .bold, design: .serif))
                     .foregroundStyle(palette.brand)
 
@@ -879,9 +922,11 @@ public struct TanghuluSealCeremonyOverlay: View {
                     .foregroundStyle(palette.ink)
                     .lineLimit(1)
             }
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
             .frame(width: 228)
+            .clipped()
             .background(palette.cardRaised.opacity(0.98), in: RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)

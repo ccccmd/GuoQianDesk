@@ -23,12 +23,16 @@ public struct ElementalThemeSwitcher: View {
         self.onSelectWithOrigin = onSelectWithOrigin
     }
 
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 5), count: 3)
+
     public var body: some View {
         let allStyles = WorkspaceCoordinator.ThemeStyle.allCases
-        HStack(spacing: 6) {
+        LazyVGrid(columns: columns, spacing: 5) {
             ForEach(Array(allStyles.enumerated()), id: \.element.rawValue) { index, style in
                 let active = (current == style)
-                let approxOriginX = 0.18 + Double(index) * 0.22
+                let targetPalette = OrchardPalette.resolve(style)
+                let col = index % 3
+                let approxOriginX = 0.20 + Double(col) * 0.30
                 Button {
                     HapticsEngine.snap()
                     if let withOrigin = onSelectWithOrigin {
@@ -40,91 +44,93 @@ public struct ElementalThemeSwitcher: View {
                     }
                 } label: {
                     ZStack {
-                        Capsule()
-                            .fill(pillBackground(for: style, active: active))
+                        RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                            .fill(active ? targetPalette.card : palette.trayBg)
                         if active && style == .emberNight {
                             EmberSparkOverlay()
-                                .clipShape(Capsule())
+                                .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
+                        } else if active && style == .festiveGilded {
+                            GildedFoilSparkOverlay()
+                                .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
                         }
                         HStack(spacing: 4) {
-                            Image(systemName: iconName(for: style))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(iconColor(for: style, active: active))
+                            // 真实双半圆纸色/印泥色微样标（一眼看清各主题真实底色与强调色）
+                            ZStack {
+                                Circle()
+                                    .fill(targetPalette.bg)
+                                Circle()
+                                    .trim(from: 0.5, to: 1.0)
+                                    .fill(targetPalette.brand)
+                                    .rotationEffect(.degrees(-45))
+                                Circle()
+                                    .strokeBorder(targetPalette.lineStrong, lineWidth: 0.8)
+                            }
+                            .frame(width: 11, height: 11)
+
                             Text(style.title)
-                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
-                                .foregroundStyle(textColor(for: style, active: active))
+                                .font(.system(size: 10, weight: active ? .bold : .medium))
+                                .foregroundStyle(active ? targetPalette.ink : palette.inkSoft)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.88)
                         }
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 6)
                     }
-                    .frame(height: 25)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 27)
                     .overlay(
-                        Capsule()
-                            .strokeBorder(borderColor(for: style, active: active), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                            .strokeBorder(
+                                active ? targetPalette.brand.opacity(0.85) : palette.line,
+                                lineWidth: active ? 1.2 : 0.9
+                            )
                     )
                     .shadow(
-                        color: active ? glowColor(for: style) : .clear,
-                        radius: 6,
-                        y: 2
+                        color: active ? targetPalette.brand.opacity(0.22) : .clear,
+                        radius: 5,
+                        y: 1.5
                     )
                 }
                 .buttonStyle(.plain)
-                .magneticPull(strength: 0.18, maxOffset: 2.2)
-                .accessibilityLabel("主题：\(style.title)")
+                .accessibilityLabel("主题：\(style.title)（\(style.materialSubtitle)）")
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
     }
+}
 
-    private func iconName(for style: WorkspaceCoordinator.ThemeStyle) -> String {
-        switch style {
-        case .solarPaper: return "sun.max.fill"
-        case .emberNight: return "flame.fill"
-        case .morningGlass: return "sparkles.rectangle.stack.fill"
-        }
-    }
+private struct GildedFoilSparkOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState private var twinkle: Bool = false
 
-    private func pillBackground(for style: WorkspaceCoordinator.ThemeStyle, active: Bool) -> Color {
-        guard active else { return palette.trayBg }
-        switch style {
-        case .solarPaper: return Color(hex: "#FBF1D8")
-        case .emberNight: return Color(hex: "#331D17")
-        case .morningGlass: return Color(hex: "#E9F3EE")
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(hex: "#FFE29A").opacity(0.38),
+                    Color.clear,
+                    Color(hex: "#F5B8A8").opacity(0.26)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            if !reduceMotion {
+                ForEach(0..<4, id: \.self) { idx in
+                    Circle()
+                        .fill(Color(hex: "#D89A26"))
+                        .frame(width: 2.2, height: 2.2)
+                        .offset(x: CGFloat(idx - 2) * 11 + 5, y: idx.isMultiple(of: 2) ? -5 : 5)
+                        .opacity(twinkle ? 0.85 : 0.22)
+                        .animation(
+                            .easeInOut(duration: 1.1 + Double(idx) * 0.2).repeatForever(autoreverses: true),
+                            value: twinkle
+                        )
+                }
+            }
         }
-    }
-
-    private func iconColor(for style: WorkspaceCoordinator.ThemeStyle, active: Bool) -> Color {
-        guard active else { return palette.inkFaint }
-        switch style {
-        case .solarPaper: return Color(hex: "#C9851E")
-        case .emberNight: return Color(hex: "#FF7D54")
-        case .morningGlass: return Color(hex: "#3E7B67")
+        .onAppear {
+            if !reduceMotion { twinkle = true }
         }
-    }
-
-    private func textColor(for style: WorkspaceCoordinator.ThemeStyle, active: Bool) -> Color {
-        guard active else { return palette.inkSoft }
-        switch style {
-        case .solarPaper: return Color(hex: "#3E2D14")
-        case .emberNight: return Color(hex: "#FFE9DC")
-        case .morningGlass: return Color(hex: "#1E3B31")
-        }
-    }
-
-    private func borderColor(for style: WorkspaceCoordinator.ThemeStyle, active: Bool) -> Color {
-        guard active else { return palette.line }
-        switch style {
-        case .solarPaper: return Color(hex: "#DFB86C")
-        case .emberNight: return Color(hex: "#EF7A63")
-        case .morningGlass: return Color(hex: "#84B9A6")
-        }
-    }
-
-    private func glowColor(for style: WorkspaceCoordinator.ThemeStyle) -> Color {
-        switch style {
-        case .solarPaper: return Color(hex: "#F2C14E").opacity(0.32)
-        case .emberNight: return Color(hex: "#EF7A63").opacity(0.45)
-        case .morningGlass: return Color(hex: "#84B9A6").opacity(0.32)
-        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -170,34 +176,50 @@ private struct EmberSparkOverlay: View {
 public struct TearOffDayBadge: View {
     public let dayYMD: String
     public let isToday: Bool
+    public let isBirthdaySpecialDay: Bool
+    public let recipientName: String
     public let almanac: SolarAlmanac.AlmanacSnapshot?
     public let unlockedSealCount: Int
+    public var commemorativeText: String?
     public let palette: OrchardPalette
     public let onTapToday: () -> Void
     public var onTapSolarTerm: (() -> Void)?
+    public var onReplayBirthdayGift: (() -> Void)?
+    public var onOpenCommemorative: (() -> Void)?
     public var onInteractiveHoverChanged: ((Bool) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var tearing: Bool = false
     @ViewState private var isSealHovered: Bool = false
+    @ViewState private var isGiftHovered: Bool = false
 
     public init(
         dayYMD: String,
         isToday: Bool,
+        isBirthdaySpecialDay: Bool = false,
+        recipientName: String = "挚友",
         almanac: SolarAlmanac.AlmanacSnapshot?,
         unlockedSealCount: Int = 0,
+        commemorativeText: String? = nil,
         palette: OrchardPalette,
         onTapToday: @escaping () -> Void,
         onTapSolarTerm: (() -> Void)? = nil,
+        onReplayBirthdayGift: (() -> Void)? = nil,
+        onOpenCommemorative: (() -> Void)? = nil,
         onInteractiveHoverChanged: ((Bool) -> Void)? = nil
     ) {
         self.dayYMD = dayYMD
         self.isToday = isToday
+        self.isBirthdaySpecialDay = isBirthdaySpecialDay
+        self.recipientName = recipientName
         self.almanac = almanac
         self.unlockedSealCount = unlockedSealCount
+        self.commemorativeText = commemorativeText
         self.palette = palette
         self.onTapToday = onTapToday
         self.onTapSolarTerm = onTapSolarTerm
+        self.onReplayBirthdayGift = onReplayBirthdayGift
+        self.onOpenCommemorative = onOpenCommemorative
         self.onInteractiveHoverChanged = onInteractiveHoverChanged
     }
 
@@ -241,18 +263,32 @@ public struct TearOffDayBadge: View {
                             bottomTrailingRadius: 0,
                             topTrailingRadius: 7
                         )
-                        .fill(isToday ? palette.brand : palette.lineStrong)
+                        .fill(
+                            (isBirthdaySpecialDay || palette.isFestiveGilded)
+                                ? AnyShapeStyle(
+                                    LinearGradient(
+                                        colors: [palette.sealVermilion, palette.goldAccent],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                : AnyShapeStyle(isToday ? palette.brand : palette.lineStrong)
+                        )
                         .frame(width: 40, height: 9)
 
                         HStack(spacing: 14) {
-                            Circle().fill(palette.bg).frame(width: 3.0, height: 3.0)
-                            Circle().fill(palette.bg).frame(width: 3.0, height: 3.0)
+                            Circle()
+                                .fill((isBirthdaySpecialDay || palette.isFestiveGilded) ? palette.onSeal : palette.bg)
+                                .frame(width: 3.0, height: 3.0)
+                            Circle()
+                                .fill((isBirthdaySpecialDay || palette.isFestiveGilded) ? palette.onSeal : palette.bg)
+                                .frame(width: 3.0, height: 3.0)
                         }
                     }
 
                     Text(dayNumText)
-                        .font(.system(size: 18.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(palette.ink)
+                        .font(.system(size: 18, weight: .bold, design: .serif))
+                        .foregroundStyle(isBirthdaySpecialDay ? palette.brand : palette.ink)
                         .contentTransition(reduceMotion ? .identity : .numericText())
                         .frame(width: 40, height: 26)
                         .background(palette.cardRaised)
@@ -261,8 +297,24 @@ public struct TearOffDayBadge: View {
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(isToday ? palette.brand.opacity(0.65) : palette.lineStrong, lineWidth: 1)
+                        .strokeBorder(
+                            (isBirthdaySpecialDay || palette.isFestiveGilded)
+                                ? palette.goldAccent.opacity(0.85)
+                                : (isToday ? palette.brand.opacity(0.65) : palette.lineStrong),
+                            lineWidth: (isBirthdaySpecialDay || palette.isFestiveGilded) ? 1.15 : 1
+                        )
                 )
+                .overlay(alignment: .bottomTrailing) {
+                    if !isToday {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 7.2, weight: .bold))
+                            .foregroundStyle(palette.onBrand)
+                            .padding(.horizontal, 3)
+                            .padding(.vertical, 1.2)
+                            .background(palette.brand, in: RoundedRectangle(cornerRadius: 3))
+                            .padding(2)
+                    }
+                }
                 .shadow(color: Color.black.opacity(palette.isDark ? 0.32 : 0.08), radius: 3, y: 1.5)
                 .rotation3DEffect(
                     .degrees((tearing && !reduceMotion) ? -38 : 0),
@@ -272,18 +324,50 @@ public struct TearOffDayBadge: View {
                 )
             }
             .buttonStyle(.plain)
-            .help(isToday ? "今日台历签" : "点击撕回今天")
+            .help(isToday ? "今天" : "点击回到今天")
             .accessibilityLabel("\(monthWeekdayText) \(dayNumText) 日，\(isToday ? "今天" : "点击返回今天")")
 
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Text(monthWeekdayText)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
 
-                    if isToday, let lunar = almanac?.lunarText {
+                    if let comm = commemorativeText, !comm.isEmpty {
+                        ViewThatFits(in: .horizontal) {
+                            if isToday, let lunar = almanac?.lunarText {
+                                HStack(spacing: 4) {
+                                    Text(lunar)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(palette.inkFaint)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                    commemorativeHeaderBadge(label: comm)
+                                }
+                            }
+                            commemorativeHeaderBadge(label: comm)
+                            if let replayGift = onReplayBirthdayGift {
+                                birthdayReplayPill(compactIconOnly: true, action: replayGift)
+                            }
+                        }
+                    } else if let replayGift = onReplayBirthdayGift {
+                        ViewThatFits(in: .horizontal) {
+                            if isToday, let lunar = almanac?.lunarText {
+                                HStack(spacing: 4) {
+                                    Text(lunar)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(palette.inkFaint)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                    birthdayReplayPill(compactIconOnly: false, action: replayGift)
+                                }
+                            }
+                            birthdayReplayPill(compactIconOnly: false, action: replayGift)
+                            birthdayReplayPill(compactIconOnly: true, action: replayGift)
+                        }
+                    } else if let lunar = almanac?.lunarText {
                         ViewThatFits(in: .horizontal) {
                             Text(lunar)
                                 .font(.system(size: 10, weight: .medium))
@@ -293,20 +377,6 @@ public struct TearOffDayBadge: View {
                             Color.clear.frame(width: 0, height: 1)
                         }
                     }
-
-                    if !isToday {
-                        Button("回今天") {
-                            HapticsEngine.tick()
-                            onTapToday()
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(palette.brand)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(palette.brandSoft, in: Capsule())
-                        .fixedSize()
-                    }
                 }
 
                 if let alm = almanac {
@@ -315,50 +385,132 @@ public struct TearOffDayBadge: View {
                             HapticsEngine.tick()
                             onTapSolarTerm?()
                         } label: {
-                            HStack(spacing: 3) {
-                                Text("\(alm.currentTerm)·\(alm.pentadOrder)")
-                                    .font(.system(size: 10, weight: .semibold, design: .serif))
-                                if unlockedSealCount > 0 {
-                                    Text("印\(unlockedSealCount)")
-                                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                        .opacity(0.92)
-                                }
+                            HStack(spacing: 3.5) {
+                                Image(systemName: "seal.fill")
+                                    .font(.system(size: 8.5, weight: .semibold))
+
+                                Text(alm.currentTerm)
+                                    .font(.system(size: 10, weight: .semibold))
+
+                                Text("· 节气章 \(unlockedSealCount)/24")
+                                    .font(.system(size: 9.2, weight: .medium))
+                                    .opacity(0.90)
+
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 7.5, weight: .bold))
+                                    .font(.system(size: 7, weight: .bold))
                                     .opacity(isSealHovered ? 1.0 : 0.65)
                             }
                             .foregroundStyle(alm.isExactTermDay ? palette.onBrand : palette.brand)
                             .padding(.horizontal, 5.5)
                             .padding(.vertical, 1.5)
                             .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(alm.isExactTermDay ? palette.brand : palette.brandSoft.opacity(isSealHovered ? 1.0 : 0.85))
+                                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                    .fill(alm.isExactTermDay ? palette.brand : (isSealHovered ? palette.cardRaised : palette.brandSoft.opacity(0.85)))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .strokeBorder(palette.brand.opacity(isSealHovered ? 0.65 : 0.34), lineWidth: 0.9)
+                                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                    .strokeBorder(palette.brand.opacity(isSealHovered ? 0.72 : 0.36), lineWidth: 0.9)
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(OrchardPressScaleStyle())
                         .fixedSize(horizontal: true, vertical: false)
                         .onHover { h in
                             isSealHovered = h
                             onInteractiveHoverChanged?(h)
                         }
-                        .help("掀开「四时印谱 · 二十四节气藏印匣」（已解锁 \(unlockedSealCount)/24 枚）")
-
-                        ViewThatFits(in: .horizontal) {
-                            Text(alm.phenology)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(palette.inkFaint)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                            Color.clear.frame(width: 0, height: 1)
-                        }
+                        .help("查看二十四节气徽章（已解锁 \(unlockedSealCount)/24 枚）")
                     }
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func commemorativeHeaderBadge(label: String) -> some View {
+        Button {
+            HapticsEngine.stamp()
+            if let openComm = onOpenCommemorative {
+                openComm()
+            } else {
+                onReplayBirthdayGift?()
+            }
+        } label: {
+            HStack(spacing: 2.5) {
+                Image(systemName: onReplayBirthdayGift != nil ? "gift.fill" : "sparkles")
+                    .font(.system(size: 8, weight: .bold))
+                Text(label)
+                    .font(.system(size: 9.5, weight: .bold, design: .serif))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(palette.goldInk)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(
+                palette.goldSoft.opacity(isGiftHovered ? 1.0 : 0.90),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(palette.goldAccent.opacity(isGiftHovered ? 0.95 : 0.72), lineWidth: 0.85)
+            )
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+        .onHover { h in
+            isGiftHovered = h
+            onInteractiveHoverChanged?(h)
+        }
+        .help(onReplayBirthdayGift != nil ? "点击重温生日贺卡或查看纪念日倒数" : "点击管理倒数日与纪念日")
+    }
+
+    @ViewBuilder
+    private func birthdayReplayPill(compactIconOnly: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            HapticsEngine.stamp()
+            action()
+        } label: {
+            HStack(spacing: 2) {
+                Image(systemName: "gift.fill")
+                    .font(.system(size: 8, weight: .bold))
+                if !compactIconOnly {
+                    Text(isBirthdaySpecialDay ? "生日" : "贺卡")
+                        .font(.system(size: 9.5, weight: .bold, design: .serif))
+                }
+            }
+            .foregroundStyle(palette.goldInk)
+            .padding(.horizontal, compactIconOnly ? 4.5 : 5.5)
+            .padding(.vertical, 1.5)
+            .background(
+                palette.goldSoft.opacity(isGiftHovered ? 1.0 : 0.90),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(palette.goldAccent.opacity(isGiftHovered ? 0.95 : 0.72), lineWidth: 0.85)
+            )
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
+        .onHover { h in
+            isGiftHovered = h
+            onInteractiveHoverChanged?(h)
+        }
+        .help("打开送给\(recipientName)的生日贺卡与许愿蜡烛")
+    }
+
+    @ViewBuilder
+    private func jumpTodayCapsule(title: String) -> some View {
+        Button(title) {
+            HapticsEngine.tick()
+            onTapToday()
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 9.5, weight: .semibold))
+        .foregroundStyle(palette.brand)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 1)
+        .background(palette.brandSoft, in: Capsule())
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -391,9 +543,7 @@ public struct HapticTimeDial: View {
     }
 
     private var dialBackgroundColors: [Color] {
-        palette.isDark
-            ? [Color(hex: "#353029"), Color(hex: "#1E1A16")]
-            : [Color(hex: "#FAF6EE"), Color(hex: "#E5DDD0")]
+        [palette.cardRaised, palette.recessedBottom]
     }
 
     private var dialKnobView: some View {
@@ -413,7 +563,7 @@ public struct HapticTimeDial: View {
         .frame(width: 30, height: 30)
         .shadow(color: Color.black.opacity(0.14), radius: 2, y: 1)
         .gesture(dialDragGesture)
-        .help("上下/左右拨动棘轮旋钮调节专注分钟数")
+        .help("拖动旋钮调节默认专注时长（分钟）")
     }
 
     private var dialDragGesture: some Gesture {

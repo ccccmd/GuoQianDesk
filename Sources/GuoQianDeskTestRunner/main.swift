@@ -556,7 +556,7 @@ func runVisualImpactV21Suite() throws {
     // 直接划销积压 >=3 天任务触发「积压 N 天的酸，挤掉了」柠檬专属回执
     let restoredAcid = store.overdueTriageQueue.first(where: { $0.realTaskID == acidTask.id })!
     store.toggleComplete(restoredAcid)
-    expect(store.undoStack.first?.message.contains("天的酸，挤掉了") == true, "Completing >=3d overdue task emits signature lemon squeeze message")
+    expect(store.undoStack.first?.message.contains("已完成逾期") == true, "Completing >=3d overdue task emits clear overdue completion message")
 
     // 4. Stage 3 迷你燃香灵动浮囊阶位记忆与解锁自动退囊
     store.desktopStage = .expanded
@@ -1123,7 +1123,7 @@ func runUiVisualMotionV222Suite() throws {
     store.isExpandedCalendarCollapsed = true
     expectEqual(store.isExpandedCalendarCollapsed, true, "Expanded calendar folds to single-row week ribbon on demand")
 
-    // 2. 一键昼夜圆形帷幕换肤循环（宣纸昼光 -> 炉火夜读 -> 晴窗琉璃 -> 宣纸昼光）
+    // 2. 一键昼夜圆形帷幕换肤循环（宣纸昼光 -> 炉火夜读 -> 天青琉璃 -> 竹露茗笺 -> 庆生洒金 -> 靛夜星笺 -> 宣纸昼光）
     store.themeStyle = .solarPaper
     store.cycleThemeWithCurtain(originNormX: 0.93, originNormY: 0.44)
     expectEqual(store.themeStyle, .emberNight, "cycleThemeWithCurtain transitions solarPaper -> emberNight")
@@ -1132,7 +1132,13 @@ func runUiVisualMotionV222Suite() throws {
     store.cycleThemeWithCurtain(originNormX: 0.93, originNormY: 0.44)
     expectEqual(store.themeStyle, .morningGlass, "cycleThemeWithCurtain transitions emberNight -> morningGlass")
     store.cycleThemeWithCurtain(originNormX: 0.93, originNormY: 0.44)
-    expectEqual(store.themeStyle, .solarPaper, "cycleThemeWithCurtain wraps morningGlass -> solarPaper")
+    expectEqual(store.themeStyle, .bambooGrove, "cycleThemeWithCurtain transitions morningGlass -> bambooGrove")
+    store.cycleThemeWithCurtain(originNormX: 0.93, originNormY: 0.44)
+    expectEqual(store.themeStyle, .festiveGilded, "cycleThemeWithCurtain transitions bambooGrove -> festiveGilded")
+    store.cycleThemeWithCurtain(originNormX: 0.93, originNormY: 0.44)
+    expectEqual(store.themeStyle, .indigoStarlight, "cycleThemeWithCurtain transitions festiveGilded -> indigoStarlight")
+    store.cycleThemeWithCurtain(originNormX: 0.93, originNormY: 0.44)
+    expectEqual(store.themeStyle, .solarPaper, "cycleThemeWithCurtain wraps indigoStarlight -> solarPaper")
 
     // 3. 三拍真实空间坐标抛物线飞果入签（从被点勾选钮真实坐标飞向竹签空槽；子任务勾选不产生幽灵顶签飞果）
     store.updateNextSkewerTailSlotNorm(x: 0.71, y: 0.12)
@@ -1487,17 +1493,18 @@ func runAuditHardeningV231Suite() throws {
 
     let undoCountBeforeLemon = store.undoStack.count
     let freshChA = store.chainMembers(for: chA).first!
-    expectEqual(store.endowTaskIntoFruitPocket(freshChA, targetFruit: .lemon), true, "Endow chA into Lemon pocket")
+    expectEqual(store.endowTaskIntoFruitPocket(freshChA, targetFruit: .lemon), true, "Endow chA into Lemon pocket triggers non-destructive 5m icebreaker")
     expectEqual(store.undoStack.count, undoCountBeforeLemon + 1, "Dropping into Lemon pocket pushes exactly 1 atomic Undo ticket")
     let autoSlices = store.subtasksByParent[chA.realTaskID] ?? []
     expectEqual(autoSlices.count, 1, "Lemon pocket endowment auto-created 1 5m icebreaker subtask")
-    expectEqual(autoSlices.first?.list_id, lemonID, "Auto-created 5m slice subtask inherits Lemon list_id")
+    expectEqual(autoSlices.first?.list_id, hawID, "Non-destructive Lemon icebreaker preserves parent Tanghulu list_id without mutating ownership")
+    expectEqual(store.chainMembers(for: chA).map(\.realTaskID), [chA.realTaskID, chB.realTaskID], "Non-destructive Lemon icebreaker keeps continuation chain [chA, chB] unbroken")
 
     store.performUndo(store.undoStack.first!)
     expectEqual((store.subtasksByParent[chA.realTaskID] ?? []).count, 0, "Single atomic Undo removes auto-created 5m slice subtask without orphan")
     let restoredChain = store.chainMembers(for: chA)
-    expectEqual(restoredChain.first?.list_id, hawID, "Atomic Undo restores chA back to Tanghulu list")
-    expectEqual(restoredChain.map(\.realTaskID), [chA.realTaskID, chB.realTaskID], "Atomic Undo re-attaches detached chain successor chB")
+    expectEqual(restoredChain.first?.list_id, hawID, "Atomic Undo preserves chA Tanghulu list_id")
+    expectEqual(restoredChain.map(\.realTaskID), [chA.realTaskID, chB.realTaskID], "Atomic Undo keeps chain successor chB attached")
 
     // 柠檬破冰台排除改期至未来的任务与 someday 搁置任务
     let lemonToday = store.createTask(draft: TaskDraft(
@@ -1543,6 +1550,601 @@ func runAuditHardeningV231Suite() throws {
     expectEqual(TimeZoneHelper.hm(of: alignedSnap?.task.reminder_at, in: storeTZ), "08:45", "Reminder clock 08:45 preserved after seed alignment")
 }
 
+// MARK: - Suite 14: 可选纪念特制版档案与开箱状态机测试
+
+@MainActor
+func runBirthdaySpecialEditionSuite() throws {
+    print("--> Suite 14: Gift Edition Profile & Ceremony State Machine")
+
+    let gift = BirthdayEditionProfile.embeddedGift
+    expectEqual(gift.recipientName, "挚友", "Neutral gift recipientName is 挚友")
+    expectEqual(gift.sealText, "岁岁常欢", "Neutral gift square seal text is 岁岁常欢")
+    expectEqual(gift.birthdayMonth, 1, "Default neutral gift month is 1")
+    expectEqual(gift.birthdayDay, 1, "Default neutral gift day is 1")
+    expectEqual(gift.formattedBirthdayLabel, "1月1日", "Formatted neutral label is 1月1日")
+    expect(gift.ageNumber == nil, "Gift profile does not expose nth birthday / age")
+    expectEqual(gift.scrollHeadline, "祝你生日快乐", "Scroll headline uses neutral greeting")
+    expectEqual(gift.ritualSeeds.count, 4, "4 seed tasks across the Four Fruits")
+
+    expect(gift.isBirthday(ymd: "2026-01-01"), "2026-01-01 matches 01-01")
+    expect(!gift.isBirthday(ymd: "2026-12-22"), "2026-12-22 is not 01-01")
+    expectEqual(gift.daysUntilNextBirthday(from: "2026-01-01"), 0, "0 days remaining on exact day")
+    expectEqual(gift.daysUntilNextBirthday(from: "2026-12-28"), 4, "4 days remaining from 12-28 to 01-01")
+    expectEqual(gift.daysUntilNextBirthday(from: "2026-01-02"), 364, "Cross-year countdown wraps to next year")
+
+    let leapProfile = gift.withMonthDay(month: 2, day: 29)
+    expect(leapProfile.isBirthday(ymd: "2028-02-29"), "Leap year 2028 matches 02-29")
+    expect(leapProfile.isBirthday(ymd: "2026-02-28"), "Common year 2026 gracefully matches 02-28 for Feb-29 birthday")
+    expectEqual(leapProfile.anchorTargetYMD(referenceTodayYMD: "2027-03-01"), "2024-02-29", "Common-year Feb-29 birthday uses leap anchor 2024-02-29 without degrading to 02-28")
+    expectEqual(leapProfile.daysUntilNextBirthday(from: "2028-02-28"), 1, "Day before leap-year Feb-29 has 1 day remaining")
+    expectEqual(leapProfile.daysUntilNextBirthday(from: "2028-02-29"), 0, "Exact leap-year Feb-29 has 0 days remaining")
+
+    // 3. 首次开箱自动引导：默认激活「庆生洒金」、精巧展卷 `.expanded`（默认折叠月历）、不混入假逾期欢迎任务、弹出三幕开屏礼匣
+    let wsDir = FileManager.default.temporaryDirectory.appendingPathComponent("gq-bday-\(UUID().uuidString)")
+    let suiteName = "gq.test.bday.\(UUID().uuidString)"
+    let suiteDefaults = UserDefaults(suiteName: suiteName)!
+    defer {
+        suiteDefaults.removePersistentDomain(forName: suiteName)
+        try? FileManager.default.removeItem(at: wsDir)
+    }
+
+    // 预写入旧版残留自定义日期，验证特制版启动时强制写死回归 12 月 26 日
+    suiteDefaults.set(5, forKey: "gq.birthday.customMonth.v1")
+    suiteDefaults.set(10, forKey: "gq.birthday.customDay.v1")
+
+    let bStore = WorkspaceCoordinator(
+        appSupportRoot: wsDir,
+        defaults: suiteDefaults,
+        appVersion: "2.4.0",
+        enableBirthdayEditionBootstrap: true
+    )
+    expectEqual(bStore.birthdayProfile.birthdayMonth, 1, "Gift Edition locks to profile month 1")
+    expectEqual(bStore.birthdayProfile.birthdayDay, 1, "Gift Edition locks to profile day 1")
+    expectEqual(bStore.themeStyle, .festiveGilded, "First launch of Birthday Edition defaults to .festiveGilded theme")
+    expectEqual(bStore.desktopStage, .expanded, "First launch of Birthday Edition opens in jewel-box .expanded stage")
+    expect(bStore.isExpandedCalendarCollapsed, "First launch collapses 6x7 month calendar by default so window stays concise")
+    expect(bStore.isBirthdayCeremonyPresented, "First launch automatically presents 3-Act Birthday Opening Ceremony")
+    expectEqual(bStore.overdueTriageQueue.count, 0, "Birthday unboxing has 0 fake overdue starter clutter")
+    expectEqual(bStore.todayTasks.count, 4, "Birthday unboxing seeds strictly the 4 curated Four-Fruit rituals")
+    expectEqual(bStore.selectedDayPendingByFruit[.lemon, default: 0], 0, "Birthday unboxing keeps Lemon (overdue) count at 0 without misclassifying wishes as overdue")
+    expect(gift.ritualSeeds.allSatisfy { $0.fruit != .lemon && $0.fruit != .tennis }, "Birthday seed tasks use only Project (.tanghulu) and Daily (.bread), never Overdue (.lemon) or unruled Recurring (.tennis)")
+    expect(bStore.expandedSubtaskParentIDs.isEmpty, "Birthday unboxing keeps subtask skewer compact on launch")
+    expectEqual(bStore.currentAtmosphericParticle, .birthdayGoldPetals, "Festive gilded theme activates 24K gold leaf & petal particles")
+    expect(bStore.pinnedCountdowns.contains(where: { bStore.isRecipientBirthdayCountdown($0) && $0.title == "生日纪念" }), "Pinned countdown uses neutral title 生日纪念")
+
+    // 3b. 零学习成本导航与全图形化任务编辑保存校验（点击果袋默认停留在与日历同步的标准列表、切回紧凑小卡自动解除隐藏过滤、支持图形化日期/时刻/提醒/重复编辑）
+    bStore.basketFilter = .fruit(.tanghulu)
+    expect(!bStore.isFruitAtelierActive, "Selecting a fruit tab defaults to standard calendar-synced list without hijacking view")
+    bStore.desktopStage = .compact
+    expectEqual(bStore.basketFilter, .all, "Collapsing to .compact automatically resets hidden fruit filter back to .all")
+    bStore.desktopStage = .expanded
+
+    if let editableTask = bStore.todayTasks.first(where: { $0.parent_id == nil && $0.status == .pending }) {
+        let origYMD = TimeZoneHelper.ymd(of: editableTask.effectiveISO, in: bStore.activeTimeZone) ?? bStore.todayYMD
+        bStore.applyDetailedTaskEdit(
+            editableTask,
+            title: editableTask.title,
+            notes: editableTask.notes,
+            priority: 1,
+            listID: editableTask.list_id,
+            hasDate: true,
+            dateYMD: origYMD,
+            hasTime: true,
+            hour: 14,
+            minute: 30,
+            hasReminder: true,
+            recurChoice: "daily"
+        )
+        let edited = bStore.todayTasks.first(where: { $0.id == editableTask.id })
+        expectEqual(edited?.priority, 1, "applyDetailedTaskEdit updates priority")
+        expectEqual(TimeZoneHelper.hm(of: edited?.effectiveISO, in: bStore.activeTimeZone), "14:30", "applyDetailedTaskEdit updates wall-clock HH:mm to 14:30")
+        expectEqual(TimeZoneHelper.hm(of: edited?.reminder_at, in: bStore.activeTimeZone), "14:30", "applyDetailedTaskEdit enables punctual reminder_at")
+        expectEqual(edited?.recur?.freq, .daily, "applyDetailedTaskEdit sets daily recurrence rule")
+
+        if let recTask = edited {
+            bStore.applyDetailedTaskEdit(
+                recTask,
+                title: recTask.title,
+                notes: recTask.notes,
+                priority: 0,
+                listID: recTask.list_id,
+                hasDate: true,
+                dateYMD: origYMD,
+                hasTime: false,
+                hour: 9,
+                minute: 0,
+                hasReminder: false,
+                recurChoice: "none"
+            )
+            let cleared = bStore.todayTasks.first(where: { $0.id == editableTask.id })
+            expect(cleared?.recur == nil, "applyDetailedTaskEdit clears recurrence rule when recurChoice is none")
+            expect(cleared?.reminder_at == nil, "applyDetailedTaskEdit clears reminder_at when hasReminder is false")
+        }
+    }
+
+    let seededTitles = Set(bStore.todayTasks.map(\.title))
+    for seed in gift.ritualSeeds {
+        expect(seededTitles.contains(seed.title), "Ritual seed task '\(seed.title)' seeded on first unboxing")
+    }
+    let idempotentAdded = bStore.seedBirthdayRitualTasks(force: true)
+    expectEqual(idempotentAdded, 0, "seedBirthdayRitualTasks is idempotent when pending rituals already exist")
+
+    // 4. 拆封完成标记、从紧凑态重播后自动恢复紧凑态、非生辰日重启免打扰（倘若测试运行于 12-26 当日则已登记当日已播免重复打断）
+    bStore.dismissBirthdayOpeningCeremony(markUnsealed: true)
+    expect(!bStore.isBirthdayCeremonyPresented, "dismissBirthdayOpeningCeremony closes overlay")
+
+    bStore.desktopStage = .compact
+    bStore.replayBirthdayOpeningCeremony()
+    expectEqual(bStore.desktopStage, .expanded, "Replaying ceremony from .compact temporarily expands to .expanded")
+    bStore.dismissBirthdayOpeningCeremony(markUnsealed: true)
+    expectEqual(bStore.desktopStage, .compact, "Dismissing replayed ceremony restores previous .compact stage")
+
+    let bRestart = WorkspaceCoordinator(
+        appSupportRoot: wsDir,
+        defaults: suiteDefaults,
+        appVersion: "2.4.0",
+        enableBirthdayEditionBootstrap: true
+    )
+    expectEqual(bRestart.birthdayProfile.birthdayMonth, 1, "Birthday month 1 preserved across restart")
+    expectEqual(bRestart.birthdayProfile.birthdayDay, 1, "Birthday day 1 preserved across restart")
+    expect(!bRestart.isBirthdayCeremonyPresented, "Subsequent restart on same/non-birthday day after unsealing does not interrupt daily work")
+
+    // 5. 完成任务触发 24K 金粉爆发、单张原子票据收纳微仪式（一键完整撤销）、以及重封礼匣重置种子
+    if let ritualTask = bRestart.todayTasks.first(where: { $0.title == gift.ritualSeeds[1].title }) {
+        bRestart.toggleComplete(ritualTask, sourceNormX: 0.12, sourceNormY: 0.58)
+        expect(!bRestart.birthdaySparkleBursts.isEmpty, "Completing task emits 24K gold-sugar sparkle burst")
+    }
+    let duplicateAfterDone = bRestart.seedBirthdayRitualTasks(force: true)
+    expectEqual(duplicateAfterDone, 0, "seedBirthdayRitualTasks does not duplicate rituals already completed today")
+
+    for u in bRestart.undoStack { bRestart.dismissUndo(u.id) }
+    let archivedCount = bRestart.archivePendingBirthdayRitualTasks()
+    expectEqual(archivedCount, 3, "archivePendingBirthdayRitualTasks archives remaining 3 pending ritual tasks")
+    expectEqual(bRestart.undoStack.count, 1, "Batch archive pushes strictly 1 atomic UndoTicket without overflowing undoStack")
+    if let batchTicket = bRestart.undoStack.first {
+        bRestart.performUndo(batchTicket)
+        let restoredPending = bRestart.todayTasks.filter { $0.status == .pending }.count
+        expectEqual(restoredPending, 3, "Undoing single batch ticket restores all 3 archived ritual tasks & subtasks")
+    }
+
+    _ = bRestart.archivePendingBirthdayRitualTasks()
+    bRestart.resealBirthdayGiftForFirstOpen(presentImmediately: false)
+    let bRecipientFirstOpen = WorkspaceCoordinator(
+        appSupportRoot: wsDir,
+        defaults: suiteDefaults,
+        appVersion: "2.4.0",
+        enableBirthdayEditionBootstrap: true
+    )
+    expect(bRecipientFirstOpen.isBirthdayCeremonyPresented, "resealBirthdayGiftForFirstOpen restores automatic first-open ceremony")
+    expectEqual(bRecipientFirstOpen.todayTasks.filter { $0.status == .pending }.count, 3, "resealBirthdayGiftForFirstOpen re-seeds archived pending rituals for recipient")
+}
+
+// MARK: - Suite 15: v2.4.1 高端精品产品与系统架构闭环（EditionManifest 通道隔离、零分配 ISO8601、5000 行 SQL 窗口压测、跨页子父延迟链接、四果正交与六大能力黑洞闭环）
+
+@MainActor
+func runBoutiqueArchitectureV241Suite() throws {
+    print("--> Suite 15: Boutique Product & Architecture Overhaul (EditionChannel, Zero-Alloc ISO, 5k SQL Benchmark, Cross-Page Sync & Ecosystem Closure)")
+
+    // 1. EditionManifest 编码回环、六色东方文房主题独立性与 GitHubReleaseChecker 专属礼匣通道防覆盖隔离
+    expectEqual(WorkspaceCoordinator.ThemeStyle.allCases.count, 6, "6 distinct Song-Dynasty stationery themes registered")
+    let lightThemes = WorkspaceCoordinator.ThemeStyle.allCases.filter { !$0.isDark }
+    let darkThemes = WorkspaceCoordinator.ThemeStyle.allCases.filter(\.isDark)
+    expectEqual(lightThemes.count, 4, "4 distinct daylight paper/glaze themes (solarPaper, morningGlass, bambooGrove, festiveGilded)")
+    expectEqual(darkThemes.count, 2, "2 distinct night lacquer/astral themes (emberNight, indigoStarlight)")
+    expectEqual(Set(WorkspaceCoordinator.ThemeStyle.allCases.map(\.materialSubtitle)).count, 6, "Every theme has a unique material archetype subtitle")
+    let manifestData = try JSONEncoder().encode(EditionManifest.customGiftEdition)
+    let decodedManifest = try JSONDecoder().decode(EditionManifest.self, from: manifestData)
+    expectEqual(decodedManifest.channel, .giftLocked, "Custom gift manifest uses .giftLocked update channel")
+    expectEqual(decodedManifest.releaseTagPrefix, "birthday-v", "Custom gift manifest locks tag prefix to birthday-v")
+    expect(decodedManifest.isGiftEdition, "Custom gift manifest identifies as gift edition")
+    expect(!EditionManifest.standardEdition.isGiftEdition, "Standard manifest does not activate gift edition")
+
+    let sampleReleases: [GitHubReleaseChecker.ReleaseInfo] = [
+        .init(tagName: "v9.9.9", htmlURL: "https://example.com/v9.9.9"),
+        .init(tagName: "birthday-v2.4.0", htmlURL: "https://example.com/birthday-v2.4.0"),
+        .init(tagName: "v2.4.2", htmlURL: "https://example.com/v2.4.2")
+    ]
+    let giftCheckSame = GitHubReleaseChecker.selectMatchingRelease(
+        from: sampleReleases,
+        currentVersion: "2.4.0",
+        channel: .giftLocked,
+        releaseTagPrefix: "birthday-v"
+    )
+    expectEqual(giftCheckSame.latest?.tagName, "birthday-v2.4.0", "Gift-locked channel ignores standard v9.9.9 release")
+    expectEqual(giftCheckSame.hasNewer, false, "Standard v9.9.9 never triggers update prompt on gift-locked v2.4.0")
+
+    let releasesWithGiftUpgrade = sampleReleases + [
+        .init(tagName: "birthday-v2.5.0", htmlURL: "https://example.com/birthday-v2.5.0")
+    ]
+    let giftCheckNewer = GitHubReleaseChecker.selectMatchingRelease(
+        from: releasesWithGiftUpgrade,
+        currentVersion: "2.4.0",
+        channel: .giftLocked,
+        releaseTagPrefix: "birthday-v"
+    )
+    expectEqual(giftCheckNewer.latest?.tagName, "birthday-v2.5.0", "Gift-locked channel picks matching birthday-v2.5.0")
+    expectEqual(giftCheckNewer.hasNewer, true, "Gift-locked channel detects newer birthday-v2.5.0")
+
+    let stdCheck = GitHubReleaseChecker.selectMatchingRelease(
+        from: releasesWithGiftUpgrade,
+        currentVersion: "2.4.0",
+        channel: .standard,
+        releaseTagPrefix: "v"
+    )
+    expectEqual(stdCheck.latest?.tagName, "v9.9.9", "Standard channel selects latest standard v* release and ignores birthday-v*")
+    expectEqual(stdCheck.hasNewer, true, "Standard channel detects v9.9.9 > 2.4.0")
+
+    // 2. 零分配 UTF-8 ISO8601 解析与格式化精度（Z / +08:00 / -07:00 / 闰日毫秒）
+    let shTZ = TimeZone(identifier: "Asia/Shanghai")!
+    let laTZ = TimeZone(identifier: "America/Los_Angeles")!
+    let leapInstant = TimeZoneHelper.parseISO("2024-02-29T23:59:59.987Z")
+    expect(leapInstant != nil, "Fast UTF-8 parser parses leap day 2024-02-29T23:59:59.987Z")
+    if let leapInstant {
+        expectEqual(TimeZoneHelper.formatISO(leapInstant), "2024-02-29T23:59:59.987Z", "Zero-alloc formatISO preserves exact millisecond round-trip")
+        expectEqual(TimeZoneHelper.ymd(of: "2024-02-29T23:59:59.987Z", in: shTZ), "2024-03-01", "Shanghai wall-clock rolls leap night into 2024-03-01")
+    }
+    let plus8 = TimeZoneHelper.parseISO("2026-12-26T08:30:00+08:00")
+    let utcSame = TimeZoneHelper.parseISO("2026-12-26T00:30:00Z")
+    expectEqual(plus8, utcSame, "Fast UTF-8 parser handles +08:00 timezone offset accurately")
+    let minus7 = TimeZoneHelper.parseISO("2026-07-04T17:15:00-07:00")
+    let utcJuly = TimeZoneHelper.parseISO("2026-07-05T00:15:00Z")
+    expectEqual(minus7, utcJuly, "Fast UTF-8 parser handles -07:00 timezone offset accurately")
+    expectEqual(TimeZoneHelper.ymd(of: "2026-07-05T00:15:00Z", in: laTZ), "2026-07-04", "Cached Calendar resolves LA wall-clock date accurately")
+    expect(TimeZoneHelper.parseISO("not-an-iso-date") == nil, "Malformed string returns nil safely")
+
+    // 3. 跨页增量同步 `deferred_parent_links`（子任务先于父任务到达不丢父子关系，且 sync_seq 事务内原子提交）
+    let syncDBFile = FileManager.default.temporaryDirectory.appendingPathComponent("gq_v241_sync_\(UUID().uuidString).sqlite")
+    defer { try? FileManager.default.removeItem(at: syncDBFile) }
+    let syncDB = try SQLiteDatabase(path: syncDBFile.path)
+    let syncRepo = try LocalTaskRepository(db: syncDB, seedStarterDataIfEmpty: false)
+
+    let childBeforeParent = TaskItem(
+        id: 902,
+        parent_id: 901,
+        title: "跨页先到达的子任务",
+        due_at: "2026-12-26T04:00:00.000Z"
+    )
+    try syncRepo.applyIncrementalDelta(
+        SyncPullResponse(
+            epoch: 3,
+            next_seq: 11,
+            has_more: true,
+            full_reset: false,
+            today: "2026-12-26",
+            revisions: [:],
+            upserts: SyncUpsertPayload(tasks: [childBeforeParent]),
+            deletes: []
+        ),
+        syncEpoch: 3,
+        syncSeq: 11
+    )
+    expectEqual(syncRepo.getMeta("sync_epoch"), "3", "Atomic sync_epoch=3 committed inside page-1 transaction")
+    expectEqual(syncRepo.getMeta("sync_seq"), "11", "Atomic sync_seq=11 committed inside page-1 transaction")
+    try expect(try syncRepo.fetchTask(byID: 902) != nil, "Out-of-order child #902 persisted safely without FK violation")
+
+    let arrivingParent = TaskItem(
+        id: 901,
+        parent_id: nil,
+        title: "跨页后到达的父任务",
+        due_at: "2026-12-26T04:00:00.000Z"
+    )
+    try syncRepo.applyIncrementalDelta(
+        SyncPullResponse(
+            epoch: 3,
+            next_seq: 20,
+            has_more: false,
+            full_reset: false,
+            today: "2026-12-26",
+            revisions: [:],
+            upserts: SyncUpsertPayload(tasks: [arrivingParent]),
+            deletes: []
+        ),
+        syncEpoch: 3,
+        syncSeq: 20
+    )
+    expectEqual(syncRepo.getMeta("sync_seq"), "20", "Atomic sync_seq=20 committed inside page-2 transaction")
+    let resolvedChildren = try syncRepo.fetchSubtasks(parentID: 901)
+    expectEqual(resolvedChildren.map(\.id), [902], "deferred_parent_links automatically re-linked child #902 to parent #901 once parent arrived")
+
+    // 4. 四果正交模型 + 六大功能闭环（暂缓、收集箱、自建清单 CRUD、近期 14 天、标签与截止日、回收站）+ 4000 行历史 SQL 窗口性能基准
+    let wsDir = FileManager.default.temporaryDirectory.appendingPathComponent("gq-v241-\(UUID().uuidString)")
+    let suiteName = "gq.test.v241.\(UUID().uuidString)"
+    let suiteDefaults = UserDefaults(suiteName: suiteName)!
+    defer {
+        suiteDefaults.removePersistentDomain(forName: suiteName)
+        try? FileManager.default.removeItem(at: wsDir)
+    }
+
+    let store = WorkspaceCoordinator(
+        appSupportRoot: wsDir,
+        defaults: suiteDefaults,
+        appVersion: "2.4.0",
+        enableBirthdayEditionBootstrap: false
+    )
+    let tz = store.activeTimeZone
+    let today = store.todayYMD
+
+    // 4a. 柠檬去实体清单化：`@柠檬` 不再将新建任务塞进柠檬清单，且默认欢迎种子无假柠檬项
+    let parsedLemon = QuickCaptureParser.parse(
+        raw: "明天整理季度总结 @柠檬 #复盘",
+        lists: store.lists,
+        tags: store.tags,
+        in: tz,
+        now: Date()
+    )
+    expect(parsedLemon.fruitKind == nil && parsedLemon.listId == nil, "@柠檬 is ignored as a manual destination list because Lemon is purely computed overdue state")
+    expectEqual(parsedLemon.tagNames, ["复盘"], "#复盘 tag still parsed accurately")
+
+    // 4b. 图形化新建任务（含独立截止日 `dueDateYMD` 与 `#标签` 绑定/编辑）+ 近期 14 天日程流
+    let threeDaysLater = TimeZoneHelper.shiftYMD(today, days: 3)
+    let sevenDaysLater = TimeZoneHelper.shiftYMD(today, days: 7)
+    let createdDetailed = store.createDetailedTask(
+        title: "提交年度精品架构评审稿",
+        notes: "附性能压测曲线",
+        priority: 2,
+        listID: store.lists.first(where: { $0.kind == .tanghulu })?.id,
+        hasDate: true,
+        dateYMD: threeDaysLater,
+        dueDateYMD: sevenDaysLater,
+        hasTime: true,
+        hour: 15,
+        minute: 0,
+        hasReminder: false,
+        recurChoice: "none",
+        tagNames: ["架构", "里程碑"],
+        subtaskTitles: ["核对 SQLite EXPLAIN QUERY PLAN"]
+    )
+    expect(createdDetailed != nil, "createDetailedTask created project task with tags & deadline")
+    if let task = createdDetailed {
+        expectEqual(TimeZoneHelper.ymd(of: task.plan_at, in: tz), threeDaysLater, "plan_at set to scheduled date (+3d)")
+        expectEqual(TimeZoneHelper.ymd(of: task.due_at, in: tz), sevenDaysLater, "due_at set to separate deadline (+7d)")
+        expectEqual(Set(task.tags.map(\.name)), Set(["架构", "里程碑"]), "Initial tags bound on createDetailedTask")
+        expect(store.upcomingDayGroups.contains(where: { $0.ymd == threeDaysLater && $0.items.contains(where: { $0.realTaskID == task.realTaskID }) }), "Upcoming 14-day stream surfaces +3d scheduled task")
+
+        store.updateTaskTags(task, tagNames: ["架构", "已定稿"])
+        let refreshed = store.upcomingDayGroups.flatMap(\.items).first(where: { $0.realTaskID == task.realTaskID })
+        expectEqual(Set(refreshed?.tags.map(\.name) ?? []), Set(["架构", "已定稿"]), "updateTaskTags updates task tags cleanly")
+
+        // 4c. 「暂缓 (Someday)」闭环：移入暂缓 -> 出现在 somedayTasks -> 一键排回今天
+        store.moveTaskToSomeday(task)
+        expect(store.somedayTasks.contains(where: { $0.realTaskID == task.realTaskID }), "moveTaskToSomeday places task into visible somedayTasks")
+        if let somedayItem = store.somedayTasks.first(where: { $0.realTaskID == task.realTaskID }) {
+            store.scheduleSomedayTaskToToday(somedayItem)
+        }
+        expect(!store.somedayTasks.contains(where: { $0.realTaskID == task.realTaskID }), "scheduleSomedayTaskToToday removes task from somedayTasks")
+        expect(store.todayTasks.contains(where: { $0.realTaskID == task.realTaskID }), "scheduleSomedayTaskToToday schedules task onto today")
+    }
+
+    // 4d. 自建清单 CRUD（创建 -> 改名改色 -> 删除并安全归还任务至收集箱）
+    let customList = store.createUserCustomList(name: "礼物筹备", color: "#B83B2A")
+    expect(customList != nil, "createUserCustomList creates custom mineral-color list")
+    if let cl = customList {
+        let customTask = store.createDetailedTask(
+            title: "挑选定制丝带包装",
+            listID: cl.id,
+            hasDate: true,
+            dateYMD: today
+        )!
+        expectEqual(customTask.list_id, cl.id, "Task assigned to custom list")
+        store.updateUserCustomList(id: cl.id, name: "季度项目筹备", color: "#9E6B24")
+        expectEqual(store.lists.first(where: { $0.id == cl.id && $0.kind == .custom })?.name, "季度项目筹备", "updateUserCustomList renames custom list")
+        store.basketFilter = .customList(cl.id)
+        store.deleteUserCustomList(id: cl.id)
+        expectEqual(store.basketFilter, .all, "Deleting active custom list resets basketFilter back to .all")
+        let returnedInboxTask = store.todayTasks.first(where: { $0.realTaskID == customTask.realTaskID })
+        expect(returnedInboxTask?.list_id == nil, "Deleting custom list preserves its tasks safely in Inbox (list_id == nil)")
+
+        // 4e. 回收站闭环（软删进回收站 -> 还原 -> 再删 -> 清空回收站）
+        if let toDelete = returnedInboxTask {
+            store.deleteTaskWithEraser(toDelete)
+            expect(store.trashItems.contains(where: { $0.id == toDelete.realTaskID }), "Soft-deleted task appears in store.trashItems")
+            if let trashEntry = store.trashItems.first(where: { $0.id == toDelete.realTaskID }) {
+                store.restoreTrashItem(trashEntry)
+            }
+            expect(store.todayTasks.contains(where: { $0.realTaskID == toDelete.realTaskID }), "restoreTrashItem brings task back from Trash")
+            if let again = store.todayTasks.first(where: { $0.realTaskID == toDelete.realTaskID }) {
+                store.deleteTaskWithEraser(again)
+            }
+            expect(!store.trashItems.isEmpty, "Trash has deleted item before emptyAllTrash")
+            store.emptyAllTrash()
+            expect(store.trashItems.isEmpty, "emptyAllTrash permanently clears Trash")
+        }
+    }
+
+    // 4f. 菜单栏弹窗 `.compact` 收起同样重置隐藏过滤器 + FocusSessionStore 独立计时隔离
+    store.popoverStage = .expanded
+    store.primaryTab = .lists
+    store.basketFilter = .someday
+    store.popoverStage = .compact
+    expectEqual(store.basketFilter, .all, "Collapsing menu-bar popoverStage to .compact resets hidden basketFilter to .all")
+    expectEqual(store.primaryTab, .today, "Collapsing menu-bar popoverStage to .compact resets primaryTab to .today")
+    store.toggleFocusZipper(locked: true)
+    expect(store.focusSession.remainingSeconds > 0, "Isolated FocusSessionStore tracks active countdown seconds independently")
+    store.toggleFocusZipper(locked: false)
+
+    // 5. 4,000 行历史已完成任务压测：`reloadAllFromActiveRepo(forceAteliers: false)` 索引窗口化查询必须在 < 180ms 内完成
+    let benchDB = try SQLiteDatabase(path: store.standaloneDBPath)
+    defer { benchDB.close() }
+    try benchDB.inTransaction { conn in
+        let insTask = try SQLiteDatabase.prepare(
+            conn,
+            sql: """
+            INSERT INTO tasks (title, notes, status, priority, due_at, completed_at, bucket, sort_order, updated_at)
+            VALUES (?, '', 'done', 0, ?, ?, 'active', ?, ?);
+            """
+        )
+        defer { sqlite3_finalize(insTask) }
+        for i in 0..<4000 {
+            let daysBack = 40 + (i % 720)
+            let ymd = TimeZoneHelper.shiftYMD(today, days: -daysBack)
+            let iso = "\(ymd)T09:00:00.000Z"
+            sqlite3_reset(insTask)
+            sqlite3_clear_bindings(insTask)
+            SQLiteDatabase.bindText(insTask, index: 1, "历史归档事项 #\(i)")
+            SQLiteDatabase.bindText(insTask, index: 2, iso)
+            SQLiteDatabase.bindText(insTask, index: 3, iso)
+            SQLiteDatabase.bindDouble(insTask, index: 4, Double(i))
+            SQLiteDatabase.bindText(insTask, index: 5, iso)
+            try SQLiteDatabase.stepDone(insTask, conn, context: "压测批量写入 #\(i)")
+        }
+    }
+    // 预热一次再测稳态延迟
+    store.reloadAllFromActiveRepo(forceAteliers: false)
+    let t0 = CFAbsoluteTimeGetCurrent()
+    store.reloadAllFromActiveRepo(forceAteliers: false)
+    let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+    print(String(format: "    [Benchmark] 4,000-row indexed reloadAllFromActiveRepo(forceAteliers: false): %.2f ms", elapsedMs))
+    expect(elapsedMs < 180.0, "4,000-row indexed reload completes under 180ms budget (actual: \(String(format: "%.1f", elapsedMs))ms)")
+}
+
+// MARK: - 16. v2.4.2 全站东方文房零系统控件与多选整理 / 结构化速记回归套件
+
+@MainActor
+func runFullBespokeStationeryV242Suite() throws {
+    print("--- [Suite 16] Full Bespoke Stationery & Batch / Structured QuickCapture (v2.4.2) ---")
+
+    let wsDir = FileManager.default.temporaryDirectory.appendingPathComponent("gq-v242-\(UUID().uuidString)")
+    let suiteName = "gq.test.v242.\(UUID().uuidString)"
+    let suiteDefaults = UserDefaults(suiteName: suiteName)!
+    defer {
+        suiteDefaults.removePersistentDomain(forName: suiteName)
+        try? FileManager.default.removeItem(at: wsDir)
+    }
+
+    let store = WorkspaceCoordinator(
+        appSupportRoot: wsDir,
+        defaults: suiteDefaults,
+        appVersion: "2.4.0",
+        enableBirthdayEditionBootstrap: false
+    )
+    let tz = store.activeTimeZone
+    let today = store.todayYMD
+    let hawID = store.lists.first(where: { $0.kind == .tanghulu })!.id
+    let breadID = store.lists.first(where: { $0.kind == .bread })!.id
+
+    // 1. 自建清单创建与持久化拖拽/上下排序 `reorderUserCustomLists`
+    let clA = store.createUserCustomList(name: "科研稿件", color: "#2D5A7B")!
+    let clB = store.createUserCustomList(name: "生活采买", color: "#3A6B5C")!
+    store.reorderUserCustomLists(orderedIDs: [clB.id, clA.id])
+    let orderedCustomIDs = store.lists.filter { $0.kind == .custom }.map(\.id)
+    expectEqual(orderedCustomIDs, [clB.id, clA.id], "reorderUserCustomLists persists exact custom list sort_order")
+
+    // 2. 结构化速记 `QuickCaptureOverrides`：正文含邮箱 `@` 与感叹号 `!` 时，绝不丢失显式点选的清单、排期日与优先级；显式收集箱覆盖当前过滤篮
+    let fourDaysLater = TimeZoneHelper.shiftYMD(today, days: 4)
+    let structuredEmailTask = store.quickAdd(
+        rawInput: "发邮件给 wang@corp.com 确认封面打样",
+        overrides: .init(
+            explicitDateYMD: fourDaysLater,
+            explicitListSelection: .listID(clA.id),
+            explicitPriority: 1
+        )
+    )
+    expect(structuredEmailTask != nil, "quickAdd with QuickCaptureOverrides creates task cleanly when title contains email @")
+    if let stTask = structuredEmailTask {
+        expectEqual(stTask.list_id, clA.id, "Explicit custom list selection preserved despite @ in email address")
+        expectEqual(TimeZoneHelper.ymd(of: stTask.plan_at, in: tz), fourDaysLater, "Explicit date override applied in account timezone")
+        expectEqual(stTask.priority, 1, "Explicit priority=1 preserved via QuickCaptureOverrides")
+        expect(stTask.title.contains("wang@corp.com"), "Email address preserved intact in task title")
+    }
+
+    store.basketFilter = .fruit(.tanghulu)
+    let forcedInboxTask = store.quickAdd(
+        rawInput: "随手记一条灵感",
+        overrides: .init(explicitListSelection: .inbox)
+    )
+    expect(forcedInboxTask?.list_id == nil, "Explicit .inbox override places task in Inbox even while viewing Tanghulu filter")
+    store.basketFilter = .all
+
+    // 3. `nextMondayYMD` 跨周边界校验（周日 -> 次日周一 +1d；周一 -> 下周一 +7d）
+    expectEqual(store.nextMondayYMD(from: "2026-12-27"), "2026-12-28", "Sunday resolves nextMondayYMD to tomorrow (+1d)")
+    expectEqual(store.nextMondayYMD(from: "2026-12-21"), "2026-12-28", "Monday resolves nextMondayYMD to next week's Monday (+7d)")
+    expectEqual(store.nextMondayYMD(from: "2026-12-23"), "2026-12-28", "Wednesday resolves nextMondayYMD to upcoming Monday (+5d)")
+
+    let inspectDB = try SQLiteDatabase(path: store.standaloneDBPath)
+    defer { inspectDB.close() }
+    let inspectRepo = try LocalTaskRepository(db: inspectDB, seedStarterDataIfEmpty: false)
+
+    // 4. 多选条 `performUserBatchAction`：
+    //    (a) 移到原清单是空操作、不断延续链（严守 AGENTS.md）；移到别的清单才断链，且单步撤销完整恢复原清单与延续链
+    let chainA = store.createTask(draft: TaskDraft(title: "延续链首果", list_id: hawID))!
+    let chainB = store.appendContinuationTask(after: chainA, title: "延续链次果")!
+    expectEqual(chainB.prev_id, chainA.realTaskID, "Continuation chain linked before batch move")
+
+    let sameListRes = store.performUserBatchAction(
+        taskIDs: [chainA.realTaskID, chainB.realTaskID],
+        action: .moveList(hawID)
+    )
+    expectEqual(sameListRes.affected, 0, "Moving tasks to their existing list is a strict no-op (affected == 0)")
+    let chainBAfterNoop = try inspectRepo.fetchTask(byID: chainB.realTaskID)
+    expectEqual(chainBAfterNoop?.prev_id, chainA.realTaskID, "Same-list batch move never breaks continuation chain")
+
+    let crossListRes = store.performUserBatchAction(
+        taskIDs: [chainA.realTaskID],
+        action: .moveList(breadID)
+    )
+    expect(crossListRes.affected >= 1, "Cross-list batch move updates task list")
+    let chainBAfterBreak = try inspectRepo.fetchTask(byID: chainB.realTaskID)
+    expect(chainBAfterBreak?.prev_id == nil, "Cross-list batch move detaches continuation successor cleanly")
+
+    if let undoMoveTicket = store.undoStack.first {
+        store.performUndo(undoMoveTicket)
+    }
+    let chainARestored = try inspectRepo.fetchTask(byID: chainA.realTaskID)
+    let chainBRestored = try inspectRepo.fetchTask(byID: chainB.realTaskID)
+    expectEqual(chainARestored?.list_id, hawID, "Undo batch move restores chainA list_id")
+    expectEqual(chainBRestored?.prev_id, chainA.realTaskID, "Undo batch move re-links continuation chain prev_id")
+
+    //    (b) 批量改期：只换日期、保留原具体时刻 `(14:35)`，且自动跳过循环任务并计入 `skippedRecurring`
+    guard let (ty, tm, td) = TimeZoneHelper.parseYMD(today) else { return }
+    let timedTask = store.createTask(draft: TaskDraft(
+        title: "下午两点三十五分评审",
+        list_id: breadID,
+        plan_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 14, minute: 35, in: tz))
+    ))!
+    let recurringTask = store.createDetailedTask(
+        title: "每日晨跑循环",
+        listID: store.lists.first(where: { $0.kind == .tennis })?.id,
+        hasDate: true,
+        dateYMD: today,
+        hasTime: true,
+        hour: 7,
+        minute: 30,
+        recurChoice: "daily"
+    )!
+    let nextMon = store.nextMondayYMD(from: today)
+    let reschedOutcome = store.performUserBatchAction(
+        taskIDs: [timedTask.realTaskID, recurringTask.realTaskID],
+        action: .reschedule(targetYMD: nextMon, label: "下周一")
+    )
+    expectEqual(reschedOutcome.affected, 1, "Batch reschedule updates 1 non-recurring task")
+    expectEqual(reschedOutcome.skippedRecurring, 1, "Batch reschedule skips 1 recurring task and reports skippedRecurring=1")
+    if let updatedTimed = try inspectRepo.fetchTask(byID: timedTask.realTaskID),
+       let pISO = updatedTimed.plan_at,
+       let dt = TimeZoneHelper.parseISO(pISO, defaultTimeZone: tz) {
+        let wp = TimeZoneHelper.wallParts(of: dt, in: tz)
+        expectEqual(wp.ymd, nextMon, "Batch reschedule shifts date to nextMondayYMD")
+        expectEqual(wp.hour, 14, "Batch reschedule preserves original hour (14)")
+        expectEqual(wp.minute, 35, "Batch reschedule preserves original minute (35)")
+    }
+    if let untouchedRecur = try inspectRepo.fetchTask(byID: recurringTask.realTaskID) {
+        expectEqual(TimeZoneHelper.ymd(of: untouchedRecur.due_at, in: tz), today, "Recurring task anchor date remains untouched during batch reschedule")
+    }
+
+    //    (c) 批量删除 + 单张原子撤销凭条一键还原
+    let delOutcome = store.performUserBatchAction(
+        taskIDs: [chainA.realTaskID, timedTask.realTaskID],
+        action: .delete
+    )
+    expectEqual(delOutcome.affected, 2, "Batch delete soft-deletes both selected tasks")
+    expect(store.trashItems.contains(where: { $0.id == chainA.realTaskID }), "Batch-deleted task #1 enters Trash")
+    expect(store.trashItems.contains(where: { $0.id == timedTask.realTaskID }), "Batch-deleted task #2 enters Trash")
+    if let undoDelTicket = store.undoStack.first {
+        store.performUndo(undoDelTicket)
+    }
+    expect(!store.trashItems.contains(where: { $0.id == chainA.realTaskID }), "Single atomic undo restores batch-deleted task #1")
+    expect(!store.trashItems.contains(where: { $0.id == timedTask.realTaskID }), "Single atomic undo restores batch-deleted task #2")
+}
+
 // MARK: - Entry (驱动主线程 RunLoop，确保 `@MainActor` 状态机测试不死锁)
 
 nonisolated(unsafe) var isFinished = false
@@ -1561,6 +2163,9 @@ Task { @MainActor in
         try runUiVisualMotionV222Suite()
         try runFourFruitAteliersV23Suite()
         try runAuditHardeningV231Suite()
+        try runBirthdaySpecialEditionSuite()
+        try runBoutiqueArchitectureV241Suite()
+        try runFullBespokeStationeryV242Suite()
 
         if CommandLine.arguments.contains("--e2e"),
            let e2eURL = ProcessInfo.processInfo.environment["GUOQIAN_E2E_URL"],

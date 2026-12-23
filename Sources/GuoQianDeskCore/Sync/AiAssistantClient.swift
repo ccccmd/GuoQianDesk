@@ -6,9 +6,9 @@ import Foundation
 /// 3. 未配置或离线时自动无感回退至 `NaturalLanguageBatchEngine`，任何情况下 100% 可用。
 public final class AiAssistantClient: @unchecked Sendable {
     public enum EngineSource: String, Equatable, Sendable {
-        case serverCloud = "果签云端灵犀 AI"
-        case directLLM = "本地直连大模型"
-        case offlineRule = "离线多句分词引擎"
+        case serverCloud = "云端 AI"
+        case directLLM = "自定义 AI"
+        case offlineRule = "本地快速识别"
     }
 
     public struct BatchGenerationResult: Equatable, Sendable {
@@ -140,14 +140,14 @@ public final class AiAssistantClient: @unchecked Sendable {
                     return BatchGenerationResult(
                         drafts: offline,
                         source: .offlineRule,
-                        fallbackNotice: "大模型暂不可达（\(error.localizedDescription)），已无感切换离线多句分词"
+                        fallbackNotice: "AI 服务暂不可用（\(error.localizedDescription)），已自动切换为本地快速识别"
                     )
                 }
             }
         }
 
         let offline = NaturalLanguageBatchEngine.parseBatch(rawText: rawText, lists: lists, tags: tags, in: tz)
-        let notice = serverFallbackReason.map { "云端灵犀未启用或暂不可用（\($0)），已切换离线多句分词" }
+        let notice = serverFallbackReason.map { "云端 AI 未启用或暂不可用（\($0)），已自动切换为本地快速识别" }
         return BatchGenerationResult(drafts: offline, source: .offlineRule, fallbackNotice: notice)
     }
 
@@ -192,7 +192,7 @@ public final class AiAssistantClient: @unchecked Sendable {
                 return DecomposeResult(
                     steps: fallback,
                     source: .offlineRule,
-                    fallbackNotice: "大模型暂不可达，已生成本地启发式拆解步骤草稿"
+                    fallbackNotice: "AI 模型暂不可用，已自动生成常规步骤建议"
                 )
             }
         }
@@ -200,7 +200,7 @@ public final class AiAssistantClient: @unchecked Sendable {
         return DecomposeResult(
             steps: NaturalLanguageBatchEngine.heuristicDecompose(title: title, notes: notes),
             source: .offlineRule,
-            fallbackNotice: serverFallbackReason.map { "云端灵犀暂不可用（\($0)），已生成本地启发式拆解草稿" }
+            fallbackNotice: serverFallbackReason.map { "云端 AI 暂不可用（\($0)），已自动生成常规步骤建议" }
         )
     }
 
@@ -274,7 +274,7 @@ public final class AiAssistantClient: @unchecked Sendable {
         return DailyPlanResult(
             slots: packed,
             source: .offlineRule,
-            fallbackNotice: serverFallbackReason.map { "云端排程暂不可用（\($0)），已采用本地时间盒算法排布" }
+            fallbackNotice: serverFallbackReason.map { "云端 AI 排程暂不可用（\($0)），已使用本地智能排程" }
         )
     }
 

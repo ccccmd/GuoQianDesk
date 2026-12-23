@@ -1,21 +1,21 @@
-# 果签桌面端 · GuoQianDesk（macOS & Windows 双平台原生版）
+# 果签 · GuoQianDesk（macOS & Windows 双平台原生桌面版）
 
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-14.0%2B_(Apple_Silicon)-1E1B17?logo=apple&logoColor=white" alt="macOS 14+" />
   <img src="https://img.shields.io/badge/Windows-10_%2F_11_(x64_Single_File)-0078D4?logo=windows11&logoColor=white" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/macOS_Core-Swift_6_%2B_AppKit_%2B_SwiftUI-F05138?logo=swift&logoColor=white" alt="Swift 6" />
   <img src="https://img.shields.io/badge/Windows_Core-.NET_8_%2B_WPF_%2B_Win32-512BD4?logo=dotnet&logoColor=white" alt=".NET 8 WPF" />
-  <img src="https://img.shields.io/badge/Storage-SQLite3_Local_%2B_GuoQian_Cloud_Sync-C23A2E" alt="Dual Storage" />
+  <img src="https://img.shields.io/badge/Storage-本机保存_%2B_自有服务器云同步-C23A2E" alt="Dual Storage" />
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" />
 </p>
 
-> **把日子串起来，贴在桌面上——macOS 与 Windows 同仓单主线维护，功能同步演进。**  
-> 基于「果签 GuoQian · 四果铺」设计体系（宣纸为底、墨为字、朱砂为印）打造的 **macOS（Swift 6 + AppKit/SwiftUI）与 Windows 10/11（.NET 8 + WPF/Win32）纯原生宣纸琉璃日历与待办桌面插件**。坚持 **零 Electron / 零 WebView** 内存开销，支持 **单机本地 SQLite** 与 **自托管果签服务端 REST API v1 增量同步** 自由切换。
+> **轻量常驻桌面的日历与待办应用——macOS 与 Windows 同仓单主线维护，功能同步演进。**  
+> 基于「果签 GuoQian」设计体系打造的 **macOS（Swift 6 + AppKit/SwiftUI）与 Windows 10/11（.NET 8 + WPF/Win32）纯原生桌面插件**。坚持 **零 Electron / 零 WebView** 低内存开销、**全定制界面控件** 与 **一眼即懂的直白中文文案**，支持 **仅保存在本机（免登录开箱即用）** 与 **连接自有服务器多设备云同步** 自由切换。
 
-- **糖葫芦**（山楂红 · 项目与子步骤）—— 项目真串子果重排、`◎●○` 线性延续链、满串拔签盖「收」印陈列架
-- **网球**（荧光黄绿 · 循环习惯）—— 一键设定重复周期（每天/工作日/法定工作日/每周）+ 14 日打卡落点轨迹
-- **面包**（麦棕 · 每日日常）—— 早/午/晚三炉暖麦方砖一键完成 + 连续 7 天切片面包金黄出炉
-- **柠檬**（柠檬黄 · 逾期与破冰）—— 自动汇聚逾期待办 + 「拆出 5 分钟第一步 & 5 分钟微专注」零阻力起步
+- **项目**（糖葫芦图标）—— 大目标拆分子任务、按顺序推进的顺序任务、已完成项目自动归档
+- **习惯**（网球图标）—— 一键设定重复周期（每天 / 工作日 / 法定工作日 / 每周 / 每月）+ 近 14 天打卡记录
+- **日常**（面包图标）—— 按上午 / 下午 / 晚上分组的日常小事 + 连续 7 天完成进度
+- **逾期**（柠檬图标）—— 自动汇总过期未做事项 + 「拆出 5 分钟第一步」轻松开始与逐条快速处理
 
 ---
 
@@ -23,48 +23,52 @@
 
 1. [双端界面与交互预览](#一双端界面与交互预览)
 2. [快速安装与源码构建](#二快速安装与源码构建)
-3. [存储模式与服务端联机配置指南](#三存储模式与服务端联机配置指南)
+3. [数据保存方式与服务端联机配置指南](#三数据保存方式与服务端联机配置指南)
 4. [核心产品与交互特性](#四核心产品与交互特性)
-5. [双平台快捷键与自然语言速记语法](#五双平台快捷键与自然语言速记语法)
+5. [双平台快捷键与一句话快速输入](#五双平台快捷键与一句话快速输入)
 6. [单仓双原生工程架构与发布规范](#六单仓双原生工程架构与发布规范)
 
 ---
 
 ## 一、双端界面与交互预览
 
-### 1. macOS 原生端（AppKit `NSPanel` + SwiftUI `Canvas`）
-| 紧凑桌面贴纸（晴窗竹影 · 竹签 + 7日折页周历） | 展卷全览笺（6×7 节气月历 + 拉链专注舱 + 磨砂果袋） | 炉火夜读暗色主题（微火苗粒子 + 软胶橡皮擦滑轨） |
-| :---: | :---: | :---: |
-| ![macOS 紧凑桌面贴纸](docs/screenshots/compact-sticker.png) | ![macOS 展卷全览笺](docs/screenshots/expanded-folio.png) | ![macOS 炉火夜读](docs/screenshots/ember-night.png) |
-
-| 「宋式焚香」26 节点可破风拨烟流体专注幕 | 「四时印谱」二十四节气鎏金阴阳藏印匣 |
-| :---: | :---: |
-| ![macOS 宋式焚香专注幕](docs/screenshots/incense-zen.png) | ![macOS 二十四节气藏印匣](docs/screenshots/seal-cabinet.png) |
-
-| AI 自然语言段落批量提炼与大目标拆解 | 置顶倒数日 + 真实时长 ICS 双车道光轴 + 科学四象限 |
-| :---: | :---: |
-| ![macOS 灵犀拟签台](docs/screenshots/ai-composer.png) | ![macOS 倒数签与四象限时间盒](docs/screenshots/quadrant-countdown.png) |
-
-| 「四果百戏 · 专属微工坊」（串签坊 · 对打球场 · 三炉烘焙坊 · 鲜榨破冰台） |
+### 1. macOS 原生端（AppKit `NSPanel` + SwiftUI 全定制界面）
+| 六套主题配色全景（经典暖白 · 清爽天青 · 护眼竹绿 · 胭脂暖粉 · 夜间暖棕 · 夜间深蓝） |
 | :---: |
-| ![macOS 四果专属微工坊全景](docs/screenshots/four-fruit-ateliers.png) |
+| ![macOS 六套主题配色全景](docs/screenshots/six-themes-showcase.png) |
+
+| 定制农历节气日期选择器 · 24 小时时间选择器 · 任务右键菜单 · 菜单栏快捷面板 |
+| :---: |
+| ![macOS 全定制选择器与菜单](docs/screenshots/bespoke-pickers-and-menus.png) |
+
+| 小窗口模式（进度条 + 7天周历 + 今日待办） | 展开大窗口（月历 + 专注计时条 + 列表/四象限） | 夜间暖棕深色模式 |
+| :---: | :---: | :---: |
+| ![macOS 小窗口](docs/screenshots/compact-sticker.png) | ![macOS 展开大窗口](docs/screenshots/expanded-folio.png) | ![macOS 夜间暖棕](docs/screenshots/ember-night.png) |
+
+| 四栏「设置」面板（外观 / 窗口 / 数据与同步 / AI与日历） | 四类专属视图（项目看板 · 打卡记录 · 分时段 · 逾期清理） |
+| :---: | :---: |
+| ![macOS 设置面板](docs/screenshots/settings-studio-appearance.png) | ![macOS 四类专属视图](docs/screenshots/four-fruit-ateliers.png) |
+
+| AI 批量添加待办与子任务拆分 | 顶部倒数日 + 日历时间轴 + 重要紧急四象限 |
+| :---: | :---: |
+| ![macOS AI 批量添加待办](docs/screenshots/ai-composer.png) | ![macOS 倒数日与四象限](docs/screenshots/quadrant-countdown.png) |
 
 ### 2. Windows 10 / 11 原生端（.NET 8 + WPF Vector + Win32 单文件便携版）
-| 紧凑桌面贴纸（晴窗竹影 · 竹签 + 7日折页周历） | 展卷全览笺（6×7 节气月历 + 拉链专注舱 + 磨砂果袋） | 炉火夜读暗色主题（暖光辉映 + 软胶橡皮擦滑轨） |
+| 小窗口模式（进度条 + 7天周历 + 今日待办） | 展开大窗口（月历 + 专注计时条 + 清单筛选） | 夜间暖棕深色模式 |
 | :---: | :---: | :---: |
-| ![Windows 紧凑桌面贴纸](docs/screenshots/win-compact-sticker.png) | ![Windows 展卷全览笺](docs/screenshots/win-expanded-folio.png) | ![Windows 炉火夜读](docs/screenshots/win-ember-night.png) |
+| ![Windows 小窗口](docs/screenshots/win-compact-sticker.png) | ![Windows 展开大窗口](docs/screenshots/win-expanded-folio.png) | ![Windows 夜间暖棕](docs/screenshots/win-ember-night.png) |
 
-| 「宋式焚香」26 节点可破风拨烟流体专注幕（WPF） | 「四时印谱」二十四节气鎏金阴阳藏印匣（WPF） |
+| 全屏专注倒计时画面（WPF） | 二十四节气纪念章（WPF） |
 | :---: | :---: |
-| ![Windows 宋式焚香专注幕](docs/screenshots/win-incense-zen.png) | ![Windows 二十四节气藏印匣](docs/screenshots/win-seal-cabinet.png) |
+| ![Windows 专注画面](docs/screenshots/win-incense-zen.png) | ![Windows 节气纪念章](docs/screenshots/win-seal-cabinet.png) |
 
-| AI 自然语言段落批量提炼与拆解（WPF） | 置顶倒数日 + 真实时长 ICS 双车道光轴 + 科学四象限（WPF） |
+| AI 批量添加待办与拆分（WPF） | 顶部倒数日 + 日历时间轴 + 重要紧急四象限（WPF） |
 | :---: | :---: |
-| ![Windows 灵犀拟签台](docs/screenshots/win-ai-composer.png) | ![Windows 倒数签与四象限时间盒](docs/screenshots/win-quadrant-countdown.png) |
+| ![Windows AI 批量添加待办](docs/screenshots/win-ai-composer.png) | ![Windows 倒数日与四象限](docs/screenshots/win-quadrant-countdown.png) |
 
-| 「四果百戏 · 专属微工坊」（WPF 串签坊 · 对打球场 · 三炉烘焙坊 · 鲜榨破冰台） |
+| 四类专属视图（WPF 项目看板 · 打卡记录 · 分时段 · 逾期清理） |
 | :---: |
-| ![Windows 四果专属微工坊全景](docs/screenshots/win-four-fruit-ateliers.png) |
+| ![Windows 四类专属视图](docs/screenshots/win-four-fruit-ateliers.png) |
 
 ---
 
@@ -72,8 +76,8 @@
 
 ### 方式一：下载预编译免安装发行包
 前往 [GitHub Releases](https://github.com/ccccmd/GuoQianDesk/releases) 下载对应平台最新发行包：
-- **macOS（Apple Silicon, macOS 14.0+）**：下载 `GuoQianDesk-macOS-arm64.zip`，解压后将 `GuoQianDesk.app` 拖入 `/Applications` 双击运行（首次打开如遇系统隔离提示，可在终端执行 `xattr -cr /Applications/GuoQianDesk.app`）。
-- **Windows（x64, Windows 10 / 11）**：下载 `GuoQianDesk-Windows-x64.zip`，解压后直接双击单文件 **`GuoQianDesk.exe`** 即可运行（已内置 `.NET 8` 与 SQLite 原生运行时，无需额外安装任何环境）。
+- **macOS（Apple Silicon, macOS 14.0+）**：下载 `GuoQianDesk-macOS-arm64.zip`，解压后将 `GuoQianDesk.app` 拖入 `/Applications` 双击运行（首次打开如遇系统安全提示，可在终端执行 `xattr -cr /Applications/GuoQianDesk.app`）。
+- **Windows（x64, Windows 10 / 11）**：下载 `GuoQianDesk-Windows-x64.zip`，解压后直接双击单文件 **`GuoQianDesk.exe`** 即可运行（已内置 `.NET 8` 与 SQLite 运行时，无需额外安装环境）。
 
 ### 方式二：从源码一行构建
 
@@ -96,38 +100,38 @@ Start-Process dist\win-x64\GuoQianDesk.exe
 
 ---
 
-## 三、存储模式与服务端联机配置指南
+## 三、数据保存方式与服务端联机配置指南
 
-`GuoQianDesk` 原生支持 **「单机本地模式」** 与 **「联机云同步模式」**，随时可在设置（`⌘,` / `Ctrl+,`）中无缝切换。
+`GuoQianDesk` 原生支持 **「仅保存在本机」** 与 **「云端同步」** 两种方式，随时可在设置（`⌘,` / `Ctrl+,`）中无缝切换。
 
-### 3.1 单机本地模式（默认免登录开箱即用）
-- 所有数据存储在本地 SQLite（WAL 模式毫秒级持久化），无需额外部署任何后端。
-- **支持自定义本地存储目录**：可将数据库目录迁入 `iCloud Drive`、`OneDrive`、`Dropbox` 或 `坚果云` 同步文件夹（检测到目标目录已有数据库时支持「直接加载现有库」或「自动备份后迁移覆盖」）。
-- **JSON 备份双向互通**：导出的备份快照完全兼容果签服务端 `guoqian-backup-v1` 格式。
+### 3.1 仅保存在本机（默认免登录开箱即用）
+- 所有数据保存在本地 SQLite 文件中，无需部署任何后端服务器。
+- **支持更改本地保存文件夹**：可将本地数据文件夹改到 `iCloud Drive`、`OneDrive`、`Dropbox` 或 `坚果云` 同步目录中（检测到文件夹已有数据时，支持选择「使用该文件夹现有数据」或「备份旧文件并用当前数据覆盖」）。
+- **备份导入导出**：导出的 JSON 备份文件与果签服务端 `guoqian-backup-v1` 格式完全兼容。
 
-### 3.2 联机云同步模式（与果签服务端 Web / 移动端多端实时互通）
-桌面端内置完整的果签 **REST API v1** 增量同步客户端（`/api/v1/health`、`/auth/*`、`/workspace/state`、`/sync/pull`、`/sync/push`）及本地离线 `Outbox` 队列：
-- **服务端零代码改造、免配 CORS**：桌面端使用系统原生网络栈（macOS `URLSession` / Windows `HttpClient`），不受浏览器 CORS 限制，直接连接现有的果签 `server` 即可与 Web 网页端、Android / iOS 客户端实时互通。
-- **凭证系统级加密**：登录 JWT 分别加密保存在 **macOS Keychain** 与 **Windows DPAPI** 中。
+### 3.2 云端同步模式（与果签服务端网页端 / 手机端多设备实时互通）
+桌面端内置完整的果签 **REST API v1** 增量同步客户端（`/api/v1/health`、`/auth/*`、`/workspace/state`、`/sync/pull`、`/sync/push`）及本地离线自动补推队列：
+- **服务端零代码修改、无需配置 CORS**：直接连接现有的果签 `server` 即可与网页端、手机端实时同步。
+- **登录凭证系统级加密**：登录令牌分别加密保存在 **macOS 钥匙串（Keychain）** 与 **Windows DPAPI** 中。
 
-#### （1）网络接入方式与桌面端地址安全规则
-为防止账号凭证在公网明文泄露或遭受重定向劫持，桌面端对服务地址执行严格校验（**不自动跟随 `301/302/307` 重定向**，请直接填写最终根地址）：
+#### （1）三种网络接入方式
+为保护账号安全，桌面端对服务器地址执行严格校验（**不自动跟随 `301/302/307` 重定向**，请直接填写最终根地址）：
 
-| 部署场景 | 服务地址填写示例 | HTTPS 要求 | 桌面端配置要点 |
+| 部署场景 | 服务器地址填写示例 | HTTPS 要求 | 桌面端配置要点 |
 | :--- | :--- | :--- | :--- |
-| **公网云服务器（推荐绑定域名）** | `https://todo.yourdomain.com` | **强制 HTTPS**（拒绝公网明文 `http://`） | 直接填入 `https://` 根地址 |
-| **Tailscale / ZeroTier 异地组网或局域网 NAS** | `http://100.x.y.z:1226`<br>`http://192.168.x.x:1226` | 允许私网 HTTP（自动识别 `192.168.*`、`10.*`、`172.16-31.*`、Tailscale `100.64-127.*`、`.local`） | 在桌面端登录处勾选 **「允许局域网自托管 HTTP」** |
+| **公网云服务器（绑定域名）** | `https://todo.yourdomain.com` | **必须 HTTPS**（拦截公网明文 `http://`） | 直接填入 `https://` 根地址 |
+| **Tailscale / ZeroTier 异地组网或局域网 NAS** | `http://100.x.y.z:1226`<br>`http://192.168.x.x:1226` | 允许内网 HTTP（自动识别 `192.168.*`、`10.*`、`172.16-31.*`、Tailscale `100.64-127.*`、`.local`） | 在设置中勾选 **「允许局域网或内网连接（HTTP）」** |
 | **本机开发联调** | `http://127.0.0.1:8787` | 无需 | 直接连接 |
 
-#### （2）果签服务端部署（Docker Compose 一键拉起）
+#### （2）果签服务端部署（Docker Compose 一键启动）
 在果签主仓库（含 `server/`、`web/`、`shared/`、`Dockerfile`、`docker-compose.yml`）根目录下执行：
 
 ```bash
-# 1. 创建持久化 SQLite 数据目录，并赋权给容器内非 root 的 node 用户 (uid 1000)
+# 1. 创建持久化数据目录，并赋权给容器内非 root 的 node 用户 (uid 1000)
 mkdir -p ./data
 sudo chown -R 1000:1000 ./data
 
-# 2. 创建生产环境 .env 密钥文件（GUOQIAN_JWT_SECRET 为核心必填项）
+# 2. 创建生产环境 .env 密钥文件（GUOQIAN_JWT_SECRET 为必填项）
 cat > .env <<EOF
 GUOQIAN_JWT_SECRET=$(openssl rand -hex 32)
 GUOQIAN_AI_KEY_SECRET=$(openssl rand -hex 32)
@@ -138,7 +142,7 @@ chmod 600 .env
 # 3. 构建并后台启动容器（默认宿主机 1226 端口映射容器内 8787 端口）
 docker compose up -d --build
 
-# 4. 验证健康检查（返回 {"ok":true,"version":"0.1.0",...} 即就绪）
+# 4. 验证服务运行状态（返回 {"ok":true,...} 即就绪）
 curl http://127.0.0.1:1226/api/v1/health
 ```
 
@@ -148,77 +152,78 @@ cd server && npm ci
 GUOQIAN_JWT_SECRET="$(openssl rand -hex 32)" PORT=8787 npm start
 ```
 
-#### （3）公网 HTTPS 反向代理与安全收口
-1. **挂载 HTTPS 反代（Caddy / Nginx）**：将域名 HTTPS 流量反代至 `127.0.0.1:1226`（例如 Caddyfile 仅需两行：`todo.yourdomain.com` + `reverse_proxy 127.0.0.1:1226`），并在 `.env` 中开启单跳代理解析（防止所有客户端共享同一反代 IP 触发登录限流）：
+#### （3）公网 HTTPS 反向代理与关闭公开注册
+1. **配置 HTTPS 反向代理（Caddy / Nginx）**：将域名 HTTPS 流量转发至 `127.0.0.1:1226`（例如 Caddyfile 仅需两行：`todo.yourdomain.com` + `reverse_proxy 127.0.0.1:1226`），并在 `.env` 中开启代理解析：
    ```env
    GUOQIAN_BEHIND_PROXY=1
    ```
-2. **注册完成后关闭公开注册（推荐私人/家庭自托管开启）**：创建完自己的账号后，在 `.env` 追加以下配置并执行 `docker compose up -d`：
+2. **注册完成后关闭公开注册（推荐私人/家庭服务器开启）**：创建完自己的账号后，在 `.env` 追加以下配置并执行 `docker compose up -d`：
    ```env
    GUOQIAN_DISABLE_REGISTER=1
    ```
    此后陌生人注册将返回 `403`，已有账号登录与多端同步完全不受影响。
 
-#### （4）服务端环境变量速查表
+#### （4）服务端环境变量一览
 
 | 环境变量 | 默认值 | 用途说明 |
 | :--- | :--- | :--- |
-| `GUOQIAN_JWT_SECRET` | 开发默认值 | **生产必改**（如 `openssl rand -hex 32`），用于签发登录 JWT |
+| `GUOQIAN_JWT_SECRET` | 开发默认值 | **生产必改**（如 `openssl rand -hex 32`），用于签发登录令牌 |
 | `PORT` | `8787` | 服务端监听端口（Docker Compose 默认映射宿主机 `1226:8787`） |
-| `GUOQIAN_DB` | `server/data/guoqian.db` | SQLite 数据库文件路径（Compose 内为 `/data/guoqian.db`） |
-| `GUOQIAN_BEHIND_PROXY` | 未开启 | 位于 Caddy / Nginx 反代后时设为 `1`，按真实客户端 IP 统计登录限流 |
-| `GUOQIAN_DISABLE_REGISTER` | 未开启 | 设为 `1` 关闭新用户注册（自托管建好账号后建议开启） |
-| `GUOQIAN_BACKUP_ENABLE` | `1`（开启） | 启动 15 秒后及每 24 小时自动生成在线 SQLite 热备快照（设 `0` 关闭） |
-| `GUOQIAN_BACKUP_KEEP` | `7` | 自动保留最近 `1–90` 份按日期命名的快照备份 |
-| `GUOQIAN_AI_KEY_SECRET` | 回退至 JWT 密钥 | 单独加密服务端已存 AI API Key，配置后轮换 JWT 密钥不影响 AI 配置 |
-| `GUOQIAN_ALLOW_HOSTS` | 空 | 服务端 AI `base_url` 允许访问的局域网模型白名单（逗号分隔 `IP:端口`） |
-| `GUOQIAN_CORS_ORIGINS` | 空 | 仅第三方 WebView 客户端需要时精确放行；原生桌面端与同源 Web 无需配置 |
+| `GUOQIAN_DB` | `server/data/guoqian.db` | 数据库文件路径（Compose 内为 `/data/guoqian.db`） |
+| `GUOQIAN_BEHIND_PROXY` | 未开启 | 位于 Caddy / Nginx 反向代理后时设为 `1` |
+| `GUOQIAN_DISABLE_REGISTER` | 未开启 | 设为 `1` 关闭新用户注册（自建服务器建好账号后建议开启） |
+| `GUOQIAN_BACKUP_ENABLE` | `1`（开启） | 启动 15 秒后及每 24 小时自动生成数据库备份（设 `0` 关闭） |
+| `GUOQIAN_BACKUP_KEEP` | `7` | 自动保留最近 `1–90` 份按日期命名的每日备份 |
+| `GUOQIAN_AI_KEY_SECRET` | 回退至 JWT 密钥 | 单独加密服务端已保存的 AI 密钥 |
+| `GUOQIAN_ALLOW_HOSTS` | 空 | 服务端 AI 接口允许访问的内网模型地址白名单（逗号分隔 `IP:端口`） |
+| `GUOQIAN_CORS_ORIGINS` | 空 | 仅第三方 WebView 客户端需要时放行；原生桌面端与同源网页端无需配置 |
 
-#### （5）桌面端连接与单机数据合并上云步骤
-1. 在桌面端按下 `⌘,`（macOS）或 `Ctrl+,`（Windows）打开设置 → 进入联机/云同步页。
-2. 填入服务根地址（如 `https://todo.yourdomain.com` 或 `http://100.x.y.z:1226`，**无需**拼接 `/api/v1`；私网 HTTP 勾选允许开关）→ 点击 **「测试连通」** 确认探活绿灯。
-3. 登录或注册账号（服务端自动下发账号所属 IANA 时区，桌面端「今天」与循环推进严格按账号时区对齐）。
-4. 若此前在单机模式已有积攒的待办、子任务或自建清单，点击 **「将单机数据合并上云」** 即可按父子与延续链拓扑顺序幂等迁入云端；断网期间的一切增删改查自动暂存本地 `Outbox`，网络恢复后自动补推同步。
+#### （5）桌面端登录与本地数据合并到云端
+1. 在桌面端按下 `⌘,`（macOS）或 `Ctrl+,`（Windows）打开设置 → 进入「数据与同步」页。
+2. 填入服务器地址（如 `https://todo.yourdomain.com` 或 `http://100.x.y.z:1226`，**无需**加 `/api/v1`；内网 HTTP 勾选允许开关）→ 点击 **「测试连接」**。
+3. 登录或注册账号（服务端自动同步账号时区，桌面端「今天」与循环任务严格按账号时区对齐）。
+4. 若此前在本地已有待办、子任务或自建清单，向右滑动 **「将本地数据合并到云端」** 即可一键上传；断网期间的一切修改会自动暂存本地，恢复联网后自动同步。
 
 ---
 
 ## 四、核心产品与交互特性
 
-1. **单卡四阶悬浮形态与三种驻留层级**
-   - **四阶自由切换**：`26×192` 贴边呼吸感应条 ↔ `186×38` 迷你燃香专注浮囊 ↔ `368×364` 紧凑桌面贴纸 ↔ 展卷全览工作台（左右边缘磁吸贴靠，菜单栏弹窗展开时桌面贴纸自动柔和退让，零双窗重叠）。
-   - **三档驻留模式**：**钉在桌面壁纸层**（写代码不挡任何窗口）/ **全局悬浮置顶** / **仅顶部菜单栏或系统托盘常驻**（内置进程文件锁/互斥锁防多开）。
-2. **「四果百戏」专属微工坊与正交清单体系**
-   - **糖葫芦 · 串签坊**：短横杆收签陈列架、`prev_id` 线性任务延续链、子步骤上下重排与满串盖印仪式；
-   - **网球 · 对打球场**：一键周期定拍（每天 / 工作日 / 法定工作日 / 每周 / 每月）与近 14 日打卡轨迹；
-   - **面包 · 三炉烘焙坊**：早/午/晚三炉日常卡片与 7 日连签切片面包炉头；
-   - **柠檬 · 鲜榨破冰台**：自动归集逾期积压待办，支持「拆出 5 分钟第一步 + 5 分钟破冰微专注」与 3D 扑克快速分拣；
-   - 同时完整支持 **收集箱、暂缓阁（Someday）、自建矿物色清单、近期 14 天日程流、标签与独立截止日、回收站还原**。
-3. **AI 智能拟签、外部 ICS 日历光轴与四象限时间盒**
-   - **AI 自然语言批量创建与拆解**：联机复用服务端 AI 接口，单机支持接入 DeepSeek / 通义千问 / Moonshot / OpenAI / Claude / 本地 Ollama，离线自动回退本地多句日期继承分词引擎。
-   - **十二时辰双车道光轴 + `.ics` 订阅同屏**：支持 `https://` / `webcal://` 飞书、iCloud、Outlook 日历订阅与本地 `.ics` 导入，支持拖拽排期与底缘调整耗时。
-   - **重要 × 紧急四象限矩阵**、**置顶倒数日/纪念日带**、**晨间空闲排程与晚间小结 2x 海报导出**。
-4. **纯视觉新中式光影与微拟物触感控件（零音效打扰）**
-   - 晴窗竹影推移、四季节气微粒、生宣入水洇染、宋式焚香 26 节点可拨烟流体专注幕、黄铜拉链番茄专注舱、软胶橡皮擦收纳滑轨与二十四节气阴阳金石藏印匣（自动响应系统「减弱动态效果」无障碍设置）。
+1. **四种窗口形态与三种显示方式**
+   - **四种形态自由切换**：屏幕边缘侧边栏 ↔ 迷你专注计时条 ↔ 小窗口 ↔ 展开大窗口（菜单栏面板打开时桌面窗口自动礼貌隐藏，避免出现双窗口重叠）。
+   - **三种显示方式**：**固定在桌面**（不遮挡其他软件窗口）/ **始终置顶** / **仅菜单栏或系统托盘**（内置单实例锁防止重复多开）。
+2. **直观好懂的分类体系与四类专属视图**
+   - **项目（糖葫芦）**：拆分子任务、支持上下排序、`1/2/3` 顺序任务与已完成项目归档；
+   - **习惯（网球）**：一键设置重复周期（每天 / 工作日 / 法定工作日 / 每周 / 每月）与近 14 天打卡记录；
+   - **日常（面包）**：上午 / 下午 / 晚上分时段日常小事与连续 7 天完成进度；
+   - **逾期（柠檬）**：自动归集过期未做事项，支持「拆出 5 分钟第一步」与卡片逐条快速处理；
+   - 同时完整支持 **收集箱、待定事项、自定义颜色清单、未来 14 天日程、#标签与独立截止日、回收站还原**。
+3. **AI 批量添加待办、外部日历订阅与四象限视图**
+   - **AI 批量识别与拆分子任务**：云同步模式自动复用服务端 AI，本地模式支持接入 DeepSeek / 通义千问 / Kimi / OpenAI / Claude / 本地 Ollama，未配 AI 时也可按行快速识别多条待办。
+   - **时间轴与外部 `.ics` 日历同屏**：支持 `https://` / `webcal://` 飞书、iCloud、Outlook、课程表订阅与本地 `.ics` 文件导入，支持拖拽排期与调整时长。
+   - **重要 × 紧急四象限**、**顶部倒数日/纪念日**、**自动安排今日空闲时间** 与 **今日小结 / 完成纪念卡导出**。
+4. **六套清晰区分的主题配色与全定制界面控件（零音效打扰）**
+   - 内置 **经典暖白、清爽天青、护眼竹绿、胭脂暖粉、夜间暖棕、夜间深蓝** 六套主题，全部采用自绘农历节气选日器、24 小时选时器、任务快捷菜单、专注拉链计时条与二十四节气纪念章（自动适配系统「减弱动态效果」）。
 
 ---
 
-## 五、双平台快捷键与自然语言速记语法
+## 五、双平台快捷键与一句话快速输入
 
 | 功能说明 | macOS 快捷键 | Windows 快捷键 |
 | :--- | :--- | :--- |
-| 全局一键显示 / 隐藏桌面果签贴纸（可在设置开关） | `⌃ + ⌥ + G` | `Ctrl + Alt + G` |
-| 将桌面贴纸收起至顶部菜单栏 / 系统托盘 | `⌘ + H` / `⌘ + W` | `Ctrl + H` / `Ctrl + W` / `Alt + F4` |
-| 全局唤出「寻签令 · 一句话速记与全文检索台」 | `⌃ + ⌥ + K`（应用内 `⌘ + K`） | `Ctrl + Alt + K`（应用内 `Ctrl + K`） |
-| 在「紧凑桌面贴纸」与「展卷工作台」之间切换 | `⌘ + E` | `Ctrl + E` |
-| 打开外观、操控与本地/云端同步设置 | `⌘ + ,` | `Ctrl + ,` |
+| 全局显示 / 隐藏桌面窗口（可在设置中开关） | `⌃ + ⌥ + G` | `Ctrl + Alt + G` |
+| 关闭当前弹窗，或将桌面窗口收起至菜单栏 / 托盘 | `⌘ + H` / `⌘ + W` | `Ctrl + H` / `Ctrl + W` / `Alt + F4` |
+| 全局呼出「快速添加待办与搜索」 | `⌃ + ⌥ + K`（应用内 `⌘ + K`） | `Ctrl + Alt + K`（应用内 `Ctrl + K`） |
+| 在「小窗口」与「展开大窗口」之间切换 | `⌘ + E` | `Ctrl + E` |
+| 打开设置面板 | `⌘ + ,` | `Ctrl + ,` |
 
-**一句话自然语言速记示例（双端同构解析）：**
+**一句话快速输入示例（也可点输入框左侧 `+` 按钮直接点选日期、清单与优先级）：**
 ```text
-明早9点提交实验图表 @糖葫芦 #论文 !! 45m   # 明天 09:00 · 糖葫芦 · #论文 · 急 · 耗时 45 分钟
-今晚8点整理实验记录 #日常                   # 自动识别晚间 20:00
-每周一三五 晚上8点有氧慢跑 #运动           # 自动归入网球循环习惯并对齐最近周几 20:00
-法定工作日 9点半晨会理签                    # 自动跳过周末与法定节假日、跟随调休补班
-周五截止 终稿校对 !                         # 设定本周五截止 · 优先级「要紧」
+明早9点提交周会汇报 @项目 #工作 !! 45m     # 明天 09:00 · 项目 · #工作 · 紧急 · 预计 45 分钟
+今晚8点整理桌面文件 #日常                   # 自动识别晚上 20:00
+每周一三五 晚上8点慢跑30分钟 @习惯 #运动    # 自动设为每周一三五重复习惯
+法定工作日 早上9点查看今日计划               # 自动跳过周末与法定节假日、跟随调休补班
+周五截止 核对报销单 !                       # 设定本周五截止 · 优先级「重要」
+学吉他 ~待定                                # 放进「待定」，暂不排入具体日期
 ```
 
 ---
@@ -229,19 +234,19 @@ GUOQIAN_JWT_SECRET="$(openssl rand -hex 32)" PORT=8787 npm start
 
 ```text
 GuoQianDesk/
-├── VERSION                          # 双平台统一语义化版本号
+├── VERSION                          # 双平台统一版本号（当前 2.4.1）
 ├── CHANGELOG.md                     # 双平台版本演进日志
 ├── Package.swift                    # macOS Swift 6 工程清单
 ├── Sources/
-│   ├── GuoQianDeskCore/             # macOS 领域模型、SQLite 存储、Keychain、自然语言解析、ICS 与增量同步
-│   ├── GuoQianDesk/                 # macOS NSPanel 四阶悬浮窗、四果微工坊、日历光轴与文房拟物界面
-│   └── GuoQianDeskTestRunner/       # macOS 跨时区自动化回归测试套件
+│   ├── GuoQianDeskCore/             # macOS 数据模型、SQLite 存储、Keychain、自然语言解析、日历订阅与云同步
+│   ├── GuoQianDesk/                 # macOS 六套主题、全定制选择器/菜单控件、四类专属视图与主界面
+│   └── GuoQianDeskTestRunner/       # macOS 16 套跨时区自动化回归测试（439 项断言）
 ├── windows/
 │   ├── GuoQianDesk.sln              # Windows .NET 8 解决方案
-│   ├── GuoQianDesk.Core/            # C# 同构领域引擎、SQLite、DPAPI 与增量同步
-│   ├── GuoQianDesk.Windows/         # WPF PerMonitorV2 多屏悬浮贴纸、四果微工坊与矢量交互组件
+│   ├── GuoQianDesk.Core/            # C# 同构数据模型、SQLite、DPAPI 与增量同步
+│   ├── GuoQianDesk.Windows/         # WPF 多屏悬浮窗、四类专属视图与矢量交互控件
 │   ├── GuoQianDesk.Tests/           # Windows 自动化回归测试套件
-│   └── scripts/build_windows.ps1    # Windows 单文件打包、窗口几何自检与 2x 快照脚本
+│   └── scripts/build_windows.ps1    # Windows 单文件打包与自检脚本
 ├── scripts/
 │   ├── build_app.sh                 # macOS Release 签名打包脚本
 │   └── release.sh                   # 双平台版本号同步与发版打标脚本
@@ -251,9 +256,9 @@ GuoQianDesk/
 
 推送 `vX.Y.Z` 标签后由 GitHub Actions 自动完成双端测试、构建并汇总发布：
 ```bash
-bash scripts/release.sh 2.3.1 "版本更新说明"
+bash scripts/release.sh 2.4.1 "全站命名与界面文案直白通俗化"
 ```
 
 ## License
 
-基于 [MIT License](LICENSE) 开源。把每一天的琐碎小事，串成亮晶晶的四果签！
+基于 [MIT License](LICENSE) 开源。

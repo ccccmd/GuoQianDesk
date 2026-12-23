@@ -1658,7 +1658,7 @@ namespace GuoQianDesk.Windows
                 lemonRow.Children.Add(lemIcon);
                 lemonRow.Children.Add(new TextBlock
                 {
-                    Text = $"清酸·{_store.OverdueTriageQueue.Count}",
+                    Text = $"逾期·{_store.OverdueTriageQueue.Count}",
                     FontFamily = OrchardTheme.MonoFont,
                     FontSize = 9.5,
                     FontWeight = FontWeights.Bold,
@@ -1678,7 +1678,7 @@ namespace GuoQianDesk.Windows
                 };
                 tools.Children.Add(OrchardTheme.CreateBareButton(
                     triagePill,
-                    $"掀开 3D 景深扑克「清酸台」，极速分拣 {_store.OverdueTriageQueue.Count} 颗逾期柠檬",
+                    $"快速整理 {_store.OverdueTriageQueue.Count} 项逾期任务",
                     onClick: () => _store.SetOverdueTriageOpen(!_store.IsOverdueTriageOpen)));
             }
 

@@ -129,10 +129,11 @@ final class IncenseSmokeField {
 /// - 底部手绘宋式三足铜炉与按剩余时间比例真实燃短的檀香，香头炽红火星呼吸明灭并飘落金灰；
 /// - 鼠标直接划过三缕水墨青烟时，指针风场实时劈开、卷曲、吹散烟柱，移开后重新聚拢。
 public struct IncenseZenCurtainView: View {
-    public let remainingSeconds: Int
+    @ObservedObject public var focusSession: FocusSessionStore
     public let durationMinutes: Int
     public let boundTaskTitle: String?
     public let palette: OrchardPalette
+    public var allowContinuousAnimation: Bool
     public let onCollapseCurtain: () -> Void
     public let onShrinkToPill: () -> Void
     public let onUnlockStop: () -> Void
@@ -140,23 +141,30 @@ public struct IncenseZenCurtainView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var smokeField = IncenseSmokeField()
     @ViewState private var hasSweptSmoke: Bool = false
+    @ViewState private var confirmStop: Bool = false
 
     public init(
-        remainingSeconds: Int,
+        focusSession: FocusSessionStore,
         durationMinutes: Int,
         boundTaskTitle: String?,
         palette: OrchardPalette,
+        allowContinuousAnimation: Bool = true,
         onCollapseCurtain: @escaping () -> Void,
         onShrinkToPill: @escaping () -> Void,
         onUnlockStop: @escaping () -> Void
     ) {
-        self.remainingSeconds = remainingSeconds
+        self.focusSession = focusSession
         self.durationMinutes = durationMinutes
         self.boundTaskTitle = boundTaskTitle
         self.palette = palette
+        self.allowContinuousAnimation = allowContinuousAnimation
         self.onCollapseCurtain = onCollapseCurtain
         self.onShrinkToPill = onShrinkToPill
         self.onUnlockStop = onUnlockStop
+    }
+
+    private var remainingSeconds: Int {
+        focusSession.remainingSeconds
     }
 
     private var burnRemainingRatio: Double {
@@ -172,12 +180,14 @@ public struct IncenseZenCurtainView: View {
 
     public var body: some View {
         ZStack {
-            // 1. 宣纸/夜读沉静底幕
+            // 1. 六色东方文房器物沉静底幕（附纸/釉/漆专属肌理）
             RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous)
-                .fill(palette.bg.opacity(0.95))
+                .fill(palette.bg.opacity(0.96))
+            OrchardMaterialMotifOverlay(palette: palette, showCornerFrame: true, cornerRadius: OrchardRadius.l)
+                .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous))
 
-            // 2. 宋式铜炉 + 燃短檀香 + 26 节点可破风拨烟流体 Canvas
-            TimelineView(.animation(minimumInterval: 1.0 / 36.0, paused: reduceMotion)) { tl in
+            // 2. 宋式铜炉 + 燃短檀香 + 26 节点可破风拨烟流体 Canvas（窗口被遮挡或低电量时自动暂停 36fps 步进）
+            TimelineView(.animation(minimumInterval: 1.0 / 36.0, paused: reduceMotion || !allowContinuousAnimation)) { tl in
                 let now = tl.date.timeIntervalSinceReferenceDate
                 Canvas { (ctx: inout GraphicsContext, size: CGSize) in
                     let isCompactHeight = size.height < 430
@@ -208,9 +218,7 @@ public struct IncenseZenCurtainView: View {
                             smokePath.addLine(to: last)
                         }
 
-                        let smokeColor = palette.isDark
-                            ? Color(hex: "#DFD5C5")
-                            : Color(hex: "#585248")
+                        let smokeColor = palette.inkSoft
                         ctx.stroke(
                             smokePath,
                             with: .linearGradient(
@@ -226,9 +234,14 @@ public struct IncenseZenCurtainView: View {
                         )
                     }
 
-                    // B. 檀香木香柱与呼吸炽红香头火星
+                    // B. 檀香木香柱（配朱砂细竹香脚）与呼吸炽红香头火星
+                    var baseFoot = Path()
+                    baseFoot.move(to: CGPoint(x: censerCenterX, y: stickBottomY + 2))
+                    baseFoot.addLine(to: CGPoint(x: censerCenterX, y: stickBottomY - 6))
+                    ctx.stroke(baseFoot, with: .color(palette.sealVermilion), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+
                     var stick = Path()
-                    stick.move(to: CGPoint(x: censerCenterX, y: stickBottomY))
+                    stick.move(to: CGPoint(x: censerCenterX, y: stickBottomY - 5))
                     stick.addLine(to: emberTip)
                     ctx.stroke(
                         stick,
@@ -293,44 +306,29 @@ public struct IncenseZenCurtainView: View {
             // 3. 顶部倒计时题款与底部控制钮
             VStack(spacing: 6) {
                 HStack {
-                    Button {
-                        HapticsEngine.tick()
+                    OrchardButton(
+                        "返回列表",
+                        systemImage: "chevron.down",
+                        variant: .secondaryPaper,
+                        compact: true,
+                        palette: palette
+                    ) {
                         onCollapseCurtain()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9.5, weight: .bold))
-                            Text("收幕看签")
-                                .font(.system(size: 10.5, weight: .semibold))
-                        }
-                        .foregroundStyle(palette.inkSoft)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(palette.card.opacity(0.85), in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.line, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
 
                     Spacer()
 
-                    Button {
+                    OrchardButton(
+                        "迷你小窗",
+                        systemImage: "pip.enter",
+                        variant: .subtleTint,
+                        compact: true,
+                        palette: palette
+                    ) {
                         HapticsEngine.snap()
                         onShrinkToPill()
-                    } label: {
-                        HStack(spacing: 3.5) {
-                            Image(systemName: "pip.enter")
-                                .font(.system(size: 10, weight: .semibold))
-                            Text("缩为浮囊")
-                                .font(.system(size: 10.5, weight: .semibold))
-                        }
-                        .foregroundStyle(palette.brand)
-                        .padding(.horizontal, 8.5)
-                        .padding(.vertical, 4)
-                        .background(palette.brandSoft, in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.brand.opacity(0.45), lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
-                    .help("收缩为 186×38 迷你燃香悬浮胶囊")
+                    .help("缩小为桌面迷你专注计时条")
                 }
 
                 VStack(spacing: 3) {
@@ -340,17 +338,17 @@ public struct IncenseZenCurtainView: View {
                         .contentTransition(reduceMotion ? .identity : .numericText())
 
                     if let title = boundTaskTitle, !title.isEmpty {
-                        Text("守炉一事 · \(title)")
+                        Text("正在专注 · \(title)")
                             .font(.system(size: 11.5, weight: .semibold, design: .serif))
                             .foregroundStyle(palette.brand)
                             .lineLimit(1)
                     } else {
-                        Text("一炷清香 · 敛思守常")
+                        Text("安心专注 · 做好眼前这一件事")
                             .font(.system(size: 11.5, weight: .medium, design: .serif))
                             .foregroundStyle(palette.inkSoft)
                     }
 
-                    Text(hasSweptSmoke ? "清风拂烟 · 万虑澄明" : "移过青烟可拂风拨云 · 已燃 \(Int((1.0 - burnRemainingRatio) * 100))%")
+                    Text(hasSweptSmoke ? "安心专注 · 不急不躁" : "已完成 \(Int((1.0 - burnRemainingRatio) * 100))% · 鼠标轻划可拨动烟雾")
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                 }
@@ -360,19 +358,25 @@ public struct IncenseZenCurtainView: View {
 
                 HStack {
                     Spacer()
-                    Button {
-                        HapticsEngine.snap()
-                        onUnlockStop()
-                    } label: {
-                        Text("熄香结束专注")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(palette.inkSoft)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(palette.card.opacity(0.82), in: Capsule())
-                            .overlay(Capsule().strokeBorder(palette.line, lineWidth: 1))
+                    OrchardButton(
+                        confirmStop ? "再点结束本次专注" : "结束专注",
+                        systemImage: confirmStop ? "stop.fill" : nil,
+                        variant: confirmStop ? .primaryVermilion : .secondaryPaper,
+                        compact: true,
+                        palette: palette
+                    ) {
+                        if !confirmStop {
+                            confirmStop = true
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                                confirmStop = false
+                            }
+                        } else {
+                            confirmStop = false
+                            HapticsEngine.snap()
+                            onUnlockStop()
+                        }
                     }
-                    .buttonStyle(.plain)
                     Spacer()
                 }
             }
@@ -389,6 +393,10 @@ public struct IncenseZenCurtainView: View {
         let bronzeLight = palette.isDark ? Color(hex: "#B5955F") : Color(hex: "#9F7E49")
         let bronzeDeep = palette.isDark ? Color(hex: "#5A472B") : Color(hex: "#5E492B")
         let rimGold = Color(hex: "#DFC084")
+
+        // 案面三足落地暗影
+        let shadowRect = CGRect(x: centerX - 24, y: baseY + 6.5, width: 48, height: 6)
+        ctx.fill(Path(ellipseIn: shadowRect), with: .color(Color.black.opacity(palette.isDark ? 0.36 : 0.14)))
 
         // 三足
         for legOffset: CGFloat in [-16, 0, 16] {
@@ -433,9 +441,21 @@ public struct IncenseZenCurtainView: View {
         )
         ctx.stroke(bowl, with: .color(rimGold.opacity(0.65)), lineWidth: 1.0)
 
-        // 炉口香灰面与金口沿
+        // 宋炉腰部弦纹浮雕线
+        var waist = Path()
+        waist.move(to: CGPoint(x: centerX - 22, y: baseY - 14))
+        waist.addQuadCurve(to: CGPoint(x: centerX + 22, y: baseY - 14), control: CGPoint(x: centerX, y: baseY - 12))
+        ctx.stroke(waist, with: .color(rimGold.opacity(0.45)), lineWidth: 0.85)
+
+        // 炉口香灰面与随进度积落的微香灰
         let mouthRect = CGRect(x: centerX - 27, y: baseY - 24.5, width: 54, height: 5.5)
         ctx.fill(Path(ellipseIn: mouthRect), with: .color(Color(hex: "#CFC7B8")))
+        let burnedSpecs = Int((1.0 - burnRemainingRatio) * 8.0)
+        for idx in 0..<burnedSpecs {
+            let offsetX = CGFloat((idx % 2 == 0 ? 1 : -1) * (3 + idx * 2))
+            let specRect = CGRect(x: centerX + offsetX - 1.5, y: baseY - 22.8, width: 3.0, height: 1.3)
+            ctx.fill(Path(ellipseIn: specRect), with: .color(Color(hex: "#8E8578").opacity(0.75)))
+        }
         ctx.stroke(Path(ellipseIn: mouthRect), with: .color(rimGold), lineWidth: 1.2)
     }
 }
@@ -445,7 +465,7 @@ public struct IncenseZenCurtainView: View {
 /// 第四窗口形态 `CardStage.focusPill`（`186 × 38 pt`）：
 /// 底部横卧一根按真实剩余比例燃短的发光檀香丝与呼吸火星点，悬停浮现一键展笺按钮。
 public struct FocusIncensePillStageView: View {
-    public let remainingSeconds: Int
+    @ObservedObject public var focusSession: FocusSessionStore
     public let durationMinutes: Int
     public let boundTaskTitle: String?
     public let palette: OrchardPalette
@@ -459,7 +479,7 @@ public struct FocusIncensePillStageView: View {
     @ViewState private var isHovered: Bool = false
 
     public init(
-        remainingSeconds: Int,
+        focusSession: FocusSessionStore,
         durationMinutes: Int,
         boundTaskTitle: String?,
         palette: OrchardPalette,
@@ -469,7 +489,7 @@ public struct FocusIncensePillStageView: View {
         onStopFocus: @escaping () -> Void,
         onHideDesktop: (() -> Void)? = nil
     ) {
-        self.remainingSeconds = remainingSeconds
+        self.focusSession = focusSession
         self.durationMinutes = durationMinutes
         self.boundTaskTitle = boundTaskTitle
         self.palette = palette
@@ -478,6 +498,10 @@ public struct FocusIncensePillStageView: View {
         self.onExpandBack = onExpandBack
         self.onStopFocus = onStopFocus
         self.onHideDesktop = onHideDesktop
+    }
+
+    private var remainingSeconds: Int {
+        focusSession.remainingSeconds
     }
 
     private var burnRatio: CGFloat {
@@ -507,43 +531,35 @@ public struct FocusIncensePillStageView: View {
                         .frame(width: 6, height: 6)
                         .shadow(color: Color(hex: "#FFB85C"), radius: 3)
 
-                    Text(boundTaskTitle?.isEmpty == false ? boundTaskTitle! : "焚香专注")
+                    Text(boundTaskTitle?.isEmpty == false ? boundTaskTitle! : "专注计时中")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
 
                     Spacer(minLength: 2)
 
+                    Text(countdownText)
+                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(palette.brand)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+
                     if isHovered {
                         Button {
                             HapticsEngine.snap()
                             onExpandBack()
                         } label: {
-                            Text("展笺")
-                                .font(.system(size: 9.5, weight: .bold))
+                            Text("展开")
+                                .font(.system(size: 9, weight: .bold))
                                 .foregroundStyle(palette.onBrand)
-                                .padding(.horizontal, 6)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 5.5)
                                 .padding(.vertical, 2)
                                 .background(palette.brand, in: Capsule())
                         }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            HapticsEngine.tick()
-                            onStopFocus()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(palette.inkSoft)
-                                .frame(width: 16, height: 16)
-                                .background(palette.trayBg, in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        Text(countdownText)
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .foregroundStyle(palette.brand)
-                            .contentTransition(reduceMotion ? .identity : .numericText())
+                        .buttonStyle(OrchardPressScaleStyle())
                     }
                 }
 
@@ -588,14 +604,27 @@ public struct FocusIncensePillStageView: View {
             HapticsEngine.snap()
             onExpandBack()
         }
-        .contextMenu {
-            Button("展笺还原果签卡片") { onExpandBack() }
-            if let hide = onHideDesktop {
-                Button("隐藏桌面浮囊至顶部菜单栏") { hide() }
+        .orchardContextPopover(palette: palette) { dismiss in
+            VStack(alignment: .leading, spacing: 3) {
+                OrchardMenuRow("展开主面板", systemImage: "arrow.up.left.and.arrow.down.right", palette: palette) {
+                    dismiss()
+                    onExpandBack()
+                }
+                if let hide = onHideDesktop {
+                    OrchardMenuRow("隐藏到顶部菜单栏", systemImage: "menubar.rectangle", palette: palette) {
+                        dismiss()
+                        hide()
+                    }
+                }
+                OrchardHairline(palette: palette)
+                OrchardMenuRow("结束本次专注", systemImage: "stop.circle", isDestructiveTwoStep: true, palette: palette) {
+                    dismiss()
+                    onStopFocus()
+                }
             }
-            Divider()
-            Button("熄香结束专注") { onStopFocus() }
+            .padding(7)
+            .frame(width: 176)
         }
-        .help("双击或点「展笺」还原完整果签卡片（右键可隐藏至菜单栏）")
+        .help("双击或点击「展开」回到主面板（右键打开专注快控菜单）")
     }
 }

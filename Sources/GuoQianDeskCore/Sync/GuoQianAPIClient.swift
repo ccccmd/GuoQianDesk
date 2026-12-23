@@ -115,7 +115,7 @@ public final class GuoQianAPIClient: Sendable {
         if scheme != "https" {
             if scheme == "http" && isLocal {
                 if !allowPrivateHTTP && host != "127.0.0.1" && host != "localhost" {
-                    throw APIError(message: "局域网/组网 HTTP 地址请勾选「允许局域网自托管 HTTP」或改用 HTTPS", status: 0)
+                    throw APIError(message: "局域网或内网 HTTP 地址请勾选「允许局域网或内网连接（HTTP）」或改用 HTTPS", status: 0)
                 }
             } else {
                 throw APIError(message: "公网服务必须使用 HTTPS 地址以保护账号安全", status: 0)
@@ -334,6 +334,28 @@ public final class GuoQianAPIClient: Sendable {
             userID: session.user.id
         )
         return env.list
+    }
+
+    public func updateList(session: AuthSession, listID: Int, name: String, color: String) async throws -> TaskList {
+        let env: ListCreatedEnvelope = try await request(
+            origin: session.origin,
+            path: "/lists/\(listID)",
+            method: "PATCH",
+            body: ["name": name, "color": color],
+            token: session.token,
+            userID: session.user.id
+        )
+        return env.list
+    }
+
+    public func deleteList(session: AuthSession, listID: Int) async throws {
+        try await executeRawNoContent(
+            origin: session.origin,
+            path: "/lists/\(listID)",
+            method: "DELETE",
+            token: session.token,
+            userID: session.user.id
+        )
     }
 
     public func syncPull(session: AuthSession, epoch: Int?, sinceSeq: Int?) async throws -> SyncPullResponse {

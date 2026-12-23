@@ -30,9 +30,9 @@ namespace GuoQianDesk.Core.Sync
 
         public static string SourceLabel(EngineSource s) => s switch
         {
-            EngineSource.ServerCloud => "果签云端灵犀 AI",
-            EngineSource.DirectLlm => "本地直连大模型",
-            _ => "离线多句分词引擎"
+            EngineSource.ServerCloud => "果签云端 AI",
+            EngineSource.DirectLlm => "自定义 AI 模型",
+            _ => "本地快速识别"
         };
 
         public sealed record BatchGenerationResult(List<ProposedTaskDraft> Drafts, EngineSource Source, string? FallbackNotice);
@@ -127,7 +127,7 @@ namespace GuoQianDesk.Core.Sync
             }
 
             var offline = NaturalLanguageBatchEngine.ParseBatch(rawText, lists, tags, tz);
-            string? notice = serverFallbackReason != null ? $"云端灵犀未启用或暂不可用（{serverFallbackReason}），已切换离线多句分词" : null;
+            string? notice = serverFallbackReason != null ? $"云端 AI 未启用或暂不可用（{serverFallbackReason}），已切换本地快速识别" : null;
             return new BatchGenerationResult(offline, EngineSource.OfflineRule, notice);
         }
 
@@ -174,7 +174,7 @@ namespace GuoQianDesk.Core.Sync
                 }
             }
 
-            string? decNotice = serverFallbackReason != null ? $"云端灵犀暂不可用（{serverFallbackReason}），已生成本地启发式拆解草稿" : null;
+            string? decNotice = serverFallbackReason != null ? $"云端 AI 暂不可用（{serverFallbackReason}），已生成本地拆解步骤" : null;
             return new DecomposeResult(NaturalLanguageBatchEngine.HeuristicDecompose(title, notes), EngineSource.OfflineRule, decNotice);
         }
 

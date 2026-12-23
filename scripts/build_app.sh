@@ -166,7 +166,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
     <key>CFBundleDisplayName</key>
-    <string>果签桌面端</string>
+    <string>果签</string>
     <key>CFBundleExecutable</key>
     <string>GuoQianDesk</string>
     <key>CFBundleIconFile</key>

@@ -51,6 +51,15 @@ namespace GuoQianDesk.Core.Models
             _ => "糖葫芦"
         };
 
+        public static string RoleTag(this FruitKind kind) => kind switch
+        {
+            FruitKind.Tanghulu => "项目",
+            FruitKind.Tennis => "习惯",
+            FruitKind.Bread => "日常",
+            FruitKind.Lemon => "逾期",
+            _ => "项目"
+        };
+
         public static string DefaultColorHex(this FruitKind kind) => kind switch
         {
             FruitKind.Tanghulu => "#C8362B",
@@ -135,7 +144,7 @@ namespace GuoQianDesk.Core.Models
         [JsonPropertyName("pending_count")] public int? PendingCount { get; set; }
 
         [JsonIgnore]
-        public string ShortName => Kind.ToFruit() is FruitKind fk ? fk.Label() : Name;
+        public string ShortName => Kind.ToFruit() is FruitKind fk ? fk.RoleTag() : Name;
 
         public TaskList Clone() => (TaskList)MemberwiseClone();
     }
@@ -984,16 +993,16 @@ namespace GuoQianDesk.Core.Models
 
         public static string Title(this BreadOvenBatch b) => b switch
         {
-            BreadOvenBatch.MorningOven => "早炉 · 朝",
-            BreadOvenBatch.NoonOven => "午炉 · 昼",
-            _ => "晚炉 · 夕"
+            BreadOvenBatch.MorningOven => "上午",
+            BreadOvenBatch.NoonOven => "下午",
+            _ => "晚上与全天"
         };
 
         public static string Subtitle(this BreadOvenBatch b) => b switch
         {
-            BreadOvenBatch.MorningOven => "05:00–11:59 晨间口粮",
-            BreadOvenBatch.NoonOven => "12:00–17:59 午间续航",
-            _ => "18:00–23:59 及全天日常"
+            BreadOvenBatch.MorningOven => "05:00–11:59",
+            BreadOvenBatch.NoonOven => "12:00–17:59",
+            _ => "18:00–23:59 及不限时间"
         };
 
         public static BreadOvenBatch Classify(TaskItem task, TimeZoneInfo tz)
@@ -1032,9 +1041,9 @@ namespace GuoQianDesk.Core.Models
 
         public static string Title(this BreadStaplePreset p) => p switch
         {
-            BreadStaplePreset.MorningWater => "晨间温水与理签",
-            BreadStaplePreset.NoonEyeRest => "午后护眼远眺 5m",
-            _ => "晚间桌面归零"
+            BreadStaplePreset.MorningWater => "喝杯温水，看看今日计划",
+            BreadStaplePreset.NoonEyeRest => "午后远眺休息 5 分钟",
+            _ => "睡前整理明日待办"
         };
 
         public static (int Hour, int Minute) DefaultClock(this BreadStaplePreset p) => p switch
@@ -1046,9 +1055,9 @@ namespace GuoQianDesk.Core.Models
 
         public static string BatchLabel(this BreadStaplePreset p) => p switch
         {
-            BreadStaplePreset.MorningWater => "早炉 08:30",
-            BreadStaplePreset.NoonEyeRest => "午炉 14:30",
-            _ => "晚炉 21:30"
+            BreadStaplePreset.MorningWater => "上午 08:30",
+            BreadStaplePreset.NoonEyeRest => "下午 14:30",
+            _ => "晚上 21:30"
         };
     }
 
@@ -1068,7 +1077,7 @@ namespace GuoQianDesk.Core.Models
         public int SourTaskCount { get; set; }
         public string? OldestSourTaskTitle { get; set; }
         public int OldestOverdueDays { get; set; }
-        public string LevelLabel { get; set; } = "0° 清甜回甘";
+        public string LevelLabel { get; set; } = "没有过期事项";
         public List<TaskItem> SortedSourTasks { get; set; } = new List<TaskItem>();
     }
 }

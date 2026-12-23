@@ -7,20 +7,59 @@ public final class WorkspaceCoordinator: ObservableObject {
     // MARK: - 主题、驻留与折笺阶段枚举
 
     public enum ThemeStyle: String, CaseIterable, Codable, Sendable {
-        case solarPaper   // 宣纸昼光
-        case emberNight   // 炉火夜读（微火苗粒子 + 暖琥珀倒影）
-        case morningGlass // 晴窗琉璃（高通透壁纸散景）
+        case solarPaper      // 宣纸昼光（泾县净皮暖宣 · 松烟墨 · 朱砂印）
+        case morningGlass    // 天青琉璃（宋汝窑雨过天青 · 蝉翼开片 · 苍黛墨）
+        case bambooGrove     // 竹露茗笺（宇治茶席竹青帘纹 · 苔松墨 · 赭朱印）
+        case festiveGilded   // 庆生洒金（宫廷胭脂洒金笺 · 泥金曲尺阑格）
+        case emberNight      // 炉火夜读（徽州松烟胡桃大漆 · 暖琥珀火苗微晕）
+        case indigoStarlight // 靛夜星笺（敦煌青金石洒银夜笺 · 月白银墨）
 
         public var title: String {
             switch self {
-            case .solarPaper: return "宣纸昼光"
-            case .emberNight: return "炉火夜读"
-            case .morningGlass: return "晴窗琉璃"
+            case .solarPaper: return "经典暖白"
+            case .morningGlass: return "清爽天青"
+            case .bambooGrove: return "护眼竹绿"
+            case .festiveGilded: return "胭脂暖粉"
+            case .emberNight: return "夜间暖棕"
+            case .indigoStarlight: return "夜间深蓝"
+            }
+        }
+
+        public var shortTitle: String {
+            switch self {
+            case .solarPaper: return "暖白"
+            case .morningGlass: return "浅蓝"
+            case .bambooGrove: return "浅绿"
+            case .festiveGilded: return "暖粉"
+            case .emberNight: return "深棕"
+            case .indigoStarlight: return "深蓝"
+            }
+        }
+
+        public var materialSubtitle: String {
+            switch self {
+            case .solarPaper: return "柔和米白浅色（默认）"
+            case .morningGlass: return "干净淡蓝浅色"
+            case .bambooGrove: return "自然淡绿浅色"
+            case .festiveGilded: return "柔和暖粉金浅色"
+            case .emberNight: return "护眼暖棕深色模式"
+            case .indigoStarlight: return "安静藏蓝夜间模式"
+            }
+        }
+
+        public var iconName: String {
+            switch self {
+            case .solarPaper: return "sun.max.fill"
+            case .morningGlass: return "sparkles.rectangle.stack.fill"
+            case .bambooGrove: return "leaf.fill"
+            case .festiveGilded: return "sparkles"
+            case .emberNight: return "flame.fill"
+            case .indigoStarlight: return "moon.stars.fill"
             }
         }
 
         public var isDark: Bool {
-            self == .emberNight
+            self == .emberNight || self == .indigoStarlight
         }
     }
 
@@ -31,8 +70,8 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         public var label: String {
             switch self {
-            case .desktopWallpaper: return "钉在桌面"
-            case .floatingTop: return "悬浮置顶"
+            case .desktopWallpaper: return "固定在桌面"
+            case .floatingTop: return "始终置顶"
             case .menuBarOnly: return "仅菜单栏"
             }
         }
@@ -51,20 +90,20 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         public var label: String {
             switch self {
-            case .full: return "灵动满血"
-            case .subtle: return "静谧微光"
+            case .full: return "动态光效"
+            case .subtle: return "静态省电"
             }
         }
     }
 
     public enum CalendarDisplayMode: String, CaseIterable, Codable, Sendable {
         case weekOrMonth      // 7 日周历 / 6×7 月历
-        case daylightTimeline // 08:00–22:00 十二时辰刻度光轴
+        case daylightTimeline // 08:00–22:00 今日时间轴
 
         public var label: String {
             switch self {
             case .weekOrMonth: return "日历"
-            case .daylightTimeline: return "辰光"
+            case .daylightTimeline: return "时间轴"
             }
         }
     }
@@ -151,6 +190,8 @@ public final class WorkspaceCoordinator: ObservableObject {
 
     public enum BasketFilter: Equatable, Hashable, Sendable {
         case all
+        case inbox
+        case someday
         case fruit(FruitKind)
         case customList(Int)
     }
@@ -269,15 +310,42 @@ public final class WorkspaceCoordinator: ObservableObject {
         }
     }
 
+    @Published public var primaryTab: PrimaryWorkspaceTab = .today {
+        didSet {
+            defaults.set(primaryTab.rawValue, forKey: Keys.primaryTab)
+            if primaryTab == .lists {
+                ensureAtelierSnapshotsFresh()
+            }
+        }
+    }
+    @Published public var scheduleLens: ScheduleLens = .monthSplit {
+        didSet { defaults.set(scheduleLens.rawValue, forKey: Keys.scheduleLens) }
+    }
+    @Published public var isTodayWeekStripCollapsed: Bool = false {
+        didSet { defaults.set(isTodayWeekStripCollapsed, forKey: Keys.todayWeekCollapsed) }
+    }
+
     /// 桌面悬浮贴纸与菜单栏弹窗各自独立持有折笺阶段，避免菜单栏切换导致桌面贴纸尺寸错位
     @Published public var desktopStage: CardStage = .compact {
         didSet {
             if desktopStage != .focusPill {
                 defaults.set(desktopStage.rawValue, forKey: Keys.desktopStage)
             }
+            // 收起为紧凑贴纸时，筛选栏隐藏，自动切回「全部」与「今日」避免部分任务“无提示隐身”
+            if desktopStage == .compact {
+                if basketFilter != .all { basketFilter = .all }
+                if primaryTab != .today { primaryTab = .today }
+            }
         }
     }
-    @Published public var popoverStage: CardStage = .compact
+    @Published public var popoverStage: CardStage = .compact {
+        didSet {
+            if popoverStage == .compact {
+                if basketFilter != .all { basketFilter = .all }
+                if primaryTab != .today { primaryTab = .today }
+            }
+        }
+    }
     @Published public var dockedEdgeRaw: String = "right" {
         didSet { defaults.set(dockedEdgeRaw, forKey: Keys.dockedSide) }
     }
@@ -296,15 +364,22 @@ public final class WorkspaceCoordinator: ObservableObject {
     @Published public var basketFilter: BasketFilter = .all {
         didSet {
             if case .fruit = basketFilter, oldValue != basketFilter {
-                isFruitAtelierActive = true
-                if taskListDisplayMode != .stream {
-                    taskListDisplayMode = .stream
-                }
+                // 默认先展示标准列表，可通过看板切换钮一键开启四果专属看板
+                isFruitAtelierActive = false
+            }
+            if isFruitAtelierActive {
+                ensureAtelierSnapshotsFresh()
             }
         }
     }
-    /// v2.3.0 选中具体果袋时是否开启该果子的「专属微工坊」舞台（顶栏支持一键切换回常规列表）
-    @Published public var isFruitAtelierActive: Bool = true
+    /// 选中具体四果清单时是否切换到该果子的「专项看板」视图（默认 `false` 保持标准列表）
+    @Published public var isFruitAtelierActive: Bool = false {
+        didSet {
+            if isFruitAtelierActive {
+                ensureAtelierSnapshotsFresh()
+            }
+        }
+    }
     @Published public var expandedSubtaskParentIDs: Set<Int> = []
     @Published public var isShowingFoldedCompleted: Bool = false
 
@@ -322,6 +397,11 @@ public final class WorkspaceCoordinator: ObservableObject {
     @Published public private(set) var previewTasksByFruit: [FruitKind: [TaskItem]] = [:]
     @Published public private(set) var selectedDayPendingByFruit: [FruitKind: Int] = [:]
     @Published public private(set) var selectedDayTotalPendingCount: Int = 0
+    @Published public private(set) var inboxPendingCount: Int = 0
+    @Published public private(set) var somedayTasks: [TaskItem] = []
+    @Published public private(set) var upcomingDayGroups: [(ymd: String, items: [TaskItem])] = []
+    @Published public private(set) var trashItems: [LocalTaskRepository.DeletedTrashItem] = []
+    @Published public var isTrashSheetOpen: Bool = false
     @Published public private(set) var foldedCompletedCountForSelectedDay: Int = 0
     private var foldedDoneKeysForSelectedDay: Set<String> = []
 
@@ -332,7 +412,7 @@ public final class WorkspaceCoordinator: ObservableObject {
     @Published public private(set) var pendingOutboxCount: Int = 0
     @Published public private(set) var failedOutboxCount: Int = 0
     @Published public private(set) var failedOutboxFirstError: String?
-    @Published public private(set) var lastSyncText: String = "单机本地实时落盘"
+    @Published public private(set) var lastSyncText: String = "本地存储 · 实时自动保存"
     @Published public private(set) var syncErrorBanner: String?
 
     // 动效、水墨洇染、24节气藏印、3D清酸台与宋式焚香专注状态
@@ -387,6 +467,12 @@ public final class WorkspaceCoordinator: ObservableObject {
     @Published public private(set) var breadBakerySnapshot: BreadBakerySnapshot = BreadBakerySnapshot()
     @Published public private(set) var lemonAciditySnapshot: LemonAciditySnapshot = LemonAciditySnapshot()
 
+    // 可选纪念版仪式、金粉粒子与档案状态
+    @Published public private(set) var birthdayProfile: BirthdayEditionProfile = .embeddedGift
+    @Published public var isBirthdayCeremonyPresented: Bool = false
+    @Published public private(set) var birthdaySparkleBursts: [InkBloomBurst] = []
+    private var stageBeforeBirthdayCeremony: CardStage? = nil
+
     @Published public var isFocusLocked: Bool = false
     @Published public var isIncenseCurtainOpen: Bool = false
     @Published public var focusDurationMinutes: Int = 25 {
@@ -404,13 +490,19 @@ public final class WorkspaceCoordinator: ObservableObject {
         }
     }
     @Published public private(set) var activeFocusSessionMinutes: Int = 25
-    @Published public private(set) var focusRemainingSeconds: Int = 25 * 60
+    /// 独立 1Hz 番茄计时状态源（每秒倒计时跳变不触发 `WorkspaceCoordinator.objectWillChange` 整树重绘！）
+    public let focusSession: FocusSessionStore
+    public var focusRemainingSeconds: Int {
+        get { focusSession.remainingSeconds }
+        set { focusSession.remainingSeconds = newValue }
+    }
     @Published public var focusBoundTaskTitle: String?
     @Published public var focusBoundTaskID: Int?
 
     // MARK: - 内部成员
 
     public let appVersion: String
+    public let editionManifest: EditionManifest
     public let apiClient = GuoQianAPIClient()
     public let aiClient = AiAssistantClient()
     private let defaults: UserDefaults
@@ -423,6 +515,10 @@ public final class WorkspaceCoordinator: ObservableObject {
     private var lastKnownRemoteTaskRev: Int?
     private var lastKnownRemoteCalendarRev: Int?
     private var lastIcsCacheKey: String?
+    private var batchReloadSuspensionDepth: Int = 0
+    private var needsDeferredReload: Bool = false
+    private var needsDeferredOutboxFlush: Bool = false
+    private var atelierSnapshotsDirty: Bool = true
 
     private enum Keys {
         static let storageMode = "gq.desk.storageMode"
@@ -440,13 +536,23 @@ public final class WorkspaceCoordinator: ObservableObject {
         static let ambientVisualIntensity = "gq.desk.ambientVisualIntensity"
         static let calendarDisplayMode = "gq.desk.calendarDisplayMode"
         static let taskListDisplayMode = "gq.desk.taskListDisplayMode"
+        static let primaryTab = "gq.desk.primaryTab"
+        static let scheduleLens = "gq.desk.scheduleLens"
+        static let todayWeekCollapsed = "gq.desk.todayWeekCollapsed"
         static let aiConfig = "gq.desk.aiConfig"
+        static let birthdayCustomMonth = "gq.birthday.customMonth.v1"
+        static let birthdayCustomDay = "gq.birthday.customDay.v1"
+        static let birthdayThemeInitialized = "gq.birthday.themeInit.v1"
+        static let birthdayRitualsSeeded = "gq.birthday.ritualsSeeded.v1"
+        static let birthdayUnsealedOnce = "gq.birthday.unsealedOnce.v1"
+        static let birthdayLastAutoPlayedYMD = "gq.birthday.lastAutoPlayedYMD.v1"
     }
 
     public init(
         appSupportRoot: URL? = nil,
         defaults: UserDefaults = .standard,
-        appVersion: String = "2.3.1"
+        appVersion: String = "2.4.0",
+        enableBirthdayEditionBootstrap: Bool = false
     ) {
         self.defaults = defaults
         self.appVersion = appVersion
@@ -486,10 +592,13 @@ public final class WorkspaceCoordinator: ObservableObject {
         } else {
             self.globalHotkeysEnabled = defaults.bool(forKey: Keys.globalHotkeysEnabled)
         }
+        let loadedEdition = EditionManifest.loadCurrent(fallbackToBirthdayGift: enableBirthdayEditionBootstrap)
+        self.editionManifest = loadedEdition
+
         let savedFocusMins = (defaults.object(forKey: Keys.focusDurationMinutes) as? Int).map { min(180, max(1, $0)) } ?? 25
+        self.focusSession = FocusSessionStore(initialSeconds: savedFocusMins * 60)
         self.focusDurationMinutes = savedFocusMins
         self.activeFocusSessionMinutes = savedFocusMins
-        self.focusRemainingSeconds = savedFocusMins * 60
 
         self.ambientVisualIntensity = defaults.string(forKey: Keys.ambientVisualIntensity)
             .flatMap(AmbientVisualIntensity.init(rawValue:)) ?? .full
@@ -497,6 +606,11 @@ public final class WorkspaceCoordinator: ObservableObject {
             .flatMap(CalendarDisplayMode.init(rawValue:)) ?? .weekOrMonth
         self.taskListDisplayMode = defaults.string(forKey: Keys.taskListDisplayMode)
             .flatMap(TaskListDisplayMode.init(rawValue:)) ?? .stream
+        self.primaryTab = defaults.string(forKey: Keys.primaryTab)
+            .flatMap(PrimaryWorkspaceTab.init(rawValue:)) ?? .today
+        self.scheduleLens = defaults.string(forKey: Keys.scheduleLens)
+            .flatMap(ScheduleLens.init(rawValue:)) ?? .monthSplit
+        self.isTodayWeekStripCollapsed = defaults.bool(forKey: Keys.todayWeekCollapsed)
         if let aiData = defaults.data(forKey: Keys.aiConfig),
            let decodedAI = try? JSONDecoder().decode(AiProviderConfig.self, from: aiData) {
             self.aiConfig = decodedAI
@@ -514,7 +628,11 @@ public final class WorkspaceCoordinator: ObservableObject {
             preferredFile = defaultStandaloneFile
         }
 
-        let opened = Self.openStandaloneRepositorySafely(preferred: preferredFile, fallback: defaultStandaloneFile)
+        let opened = Self.openStandaloneRepositorySafely(
+            preferred: preferredFile,
+            fallback: defaultStandaloneFile,
+            seedStarterData: !enableBirthdayEditionBootstrap
+        )
         self.standaloneRepo = opened.repo
         self.standaloneDBPath = opened.actualPath
         let startupBanner = opened.warningMessage
@@ -534,6 +652,17 @@ public final class WorkspaceCoordinator: ObservableObject {
         self.storageMode = initialMode
         self.syncErrorBanner = startupBanner
 
+        var initialProfile = loadedEdition.birthdayGift ?? BirthdayEditionProfile.embeddedGift
+        if enableBirthdayEditionBootstrap || loadedEdition.channel == .giftLocked {
+            // 生辰特制版按 EditionManifest 锁定公历 12 月 26 日，清理任何历史自定义残留
+            defaults.removeObject(forKey: Keys.birthdayCustomMonth)
+            defaults.removeObject(forKey: Keys.birthdayCustomDay)
+        } else if let savedM = defaults.object(forKey: Keys.birthdayCustomMonth) as? Int,
+                  let savedD = defaults.object(forKey: Keys.birthdayCustomDay) as? Int {
+            initialProfile = initialProfile.withMonthDay(month: savedM, day: savedD)
+        }
+        self.birthdayProfile = initialProfile
+
         let tz = Self.resolveActiveTimeZone(mode: initialMode, session: savedSession)
         let nowParts = TimeZoneHelper.wallParts(of: Date(), in: tz)
         self.todayYMD = nowParts.ymd
@@ -542,7 +671,14 @@ public final class WorkspaceCoordinator: ObservableObject {
         self.viewingMonth = nowParts.month
         self.almanac = SolarAlmanac.compute(for: nowParts.ymd)
 
+        if initialMode == .standalone {
+            opened.repo.migrateMisassignedFutureLemonTasksIfNeeded(todayYMD: nowParts.ymd, in: tz)
+        }
+
         reloadAllFromActiveRepo()
+        if enableBirthdayEditionBootstrap {
+            bootstrapBirthdaySpecialEditionIfNeeded()
+        }
         configureBackgroundSyncTimer()
         configureReminderTimer()
         if initialMode == .online {
@@ -555,26 +691,27 @@ public final class WorkspaceCoordinator: ObservableObject {
 
     private static func openStandaloneRepositorySafely(
         preferred: URL,
-        fallback: URL
+        fallback: URL,
+        seedStarterData: Bool = true
     ) -> (repo: LocalTaskRepository, actualPath: String, warningMessage: String?) {
         if let db = try? SQLiteDatabase(path: preferred.path),
-           let repo = try? LocalTaskRepository(db: db, seedStarterDataIfEmpty: true) {
+           let repo = try? LocalTaskRepository(db: db, seedStarterDataIfEmpty: seedStarterData) {
             return (repo, preferred.path, nil)
         }
         if preferred.path != fallback.path,
            let db = try? SQLiteDatabase(path: fallback.path),
-           let repo = try? LocalTaskRepository(db: db, seedStarterDataIfEmpty: true) {
+           let repo = try? LocalTaskRepository(db: db, seedStarterDataIfEmpty: seedStarterData) {
             return (
                 repo,
                 fallback.path,
-                "原自定义数据目录暂不可访问（可能未挂载或无权限），已安全回退至本地默认目录"
+                "之前选择的自定义文件夹暂时无法访问，已自动切回默认文件夹"
             )
         }
         // 终极内存兜底，确保应用在极端磁盘故障下也绝不闪退
         let memDB = (try? SQLiteDatabase(path: ":memory:"))
             ?? (try? SQLiteDatabase(path: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("gq_emergency.sqlite").path))!
-        let memRepo = (try? LocalTaskRepository(db: memDB, seedStarterDataIfEmpty: true))!
-        return (memRepo, ":memory:", "本地磁盘目录只读或受限，当前以临时保护库运行，请在设置中更换数据目录")
+        let memRepo = (try? LocalTaskRepository(db: memDB, seedStarterDataIfEmpty: seedStarterData))!
+        return (memRepo, ":memory:", "当前文件夹只读或无法保存数据，请在设置中更换数据保存文件夹")
     }
 
     public var activeTimeZone: TimeZone {
@@ -642,7 +779,39 @@ public final class WorkspaceCoordinator: ObservableObject {
         }
     }
 
-    public func reloadAllFromActiveRepo() {
+    /// 批量写合并包装器：在批量新建/改期/顺延循环期间暂停中间 `reloadAllFromActiveRepo` 与并发 `flushOutboxAndPull`，循环结束后一次性刷新与同步
+    public func performBatchMutations<T>(_ block: () -> T) -> T {
+        batchReloadSuspensionDepth += 1
+        let result = block()
+        batchReloadSuspensionDepth = max(0, batchReloadSuspensionDepth - 1)
+        if batchReloadSuspensionDepth == 0 {
+            if needsDeferredReload {
+                needsDeferredReload = false
+                reloadAllFromActiveRepo()
+            }
+            if needsDeferredOutboxFlush {
+                needsDeferredOutboxFlush = false
+                Task { await flushOutboxAndPull() }
+            }
+        }
+        return result
+    }
+
+    public func ensureAtelierSnapshotsFresh() {
+        guard atelierSnapshotsDirty else { return }
+        let tz = activeTimeZone
+        let repo = activeRepo
+        var subMap = subtasksByParent
+        recomputeFourFruitAtelierSnapshots(repo: repo, in: tz, subMap: &subMap)
+        subtasksByParent = subMap
+        atelierSnapshotsDirty = false
+    }
+
+    public func reloadAllFromActiveRepo(forceAteliers: Bool = true) {
+        if batchReloadSuspensionDepth > 0 {
+            needsDeferredReload = true
+            return
+        }
         let tz = activeTimeZone
         let curParts = TimeZoneHelper.wallParts(of: Date(), in: tz)
         if todayYMD != curParts.ymd {
@@ -657,22 +826,30 @@ public final class WorkspaceCoordinator: ObservableObject {
         let repo = activeRepo
         lists = (try? repo.fetchLists(todayYMD: todayYMD, in: tz)) ?? []
         tags = (try? repo.fetchTags()) ?? []
-        todayTasks = (try? repo.fetchTodayTasks(todayYMD: todayYMD, in: tz)) ?? []
-        selectedDayTasks = (try? repo.fetchTasksForDay(selectedDayYMD, todayYMD: todayYMD, in: tz)) ?? []
-
-        var subMap: [Int: [TaskItem]] = [:]
-        for task in selectedDayTasks where !task.isSyntheticCompletionRow && (task.subtasks.total > 0 || expandedSubtaskParentIDs.contains(task.id)) {
-            subMap[task.id] = (try? repo.fetchSubtasks(parentID: task.id)) ?? []
+        let fetchedToday = (try? repo.fetchTodayTasks(todayYMD: todayYMD, in: tz)) ?? []
+        todayTasks = fetchedToday
+        if selectedDayYMD == todayYMD {
+            selectedDayTasks = fetchedToday
+        } else {
+            selectedDayTasks = (try? repo.fetchTasksForDay(selectedDayYMD, todayYMD: todayYMD, in: tz)) ?? []
         }
+
+        let parentIDsNeedingSubs = selectedDayTasks
+            .filter { !$0.isSyntheticCompletionRow && ($0.subtasks.total > 0 || expandedSubtaskParentIDs.contains($0.id)) }
+            .map(\.id)
+        var subMap: [Int: [TaskItem]] = (try? repo.fetchSubtasksMap(parentIDs: parentIDsNeedingSubs)) ?? [:]
 
         if let (days, map) = try? repo.buildMonthSummaries(year: viewingYear, month: viewingMonth, todayYMD: todayYMD, in: tz) {
             monthGridDays = days
             monthSummaries = map
         }
 
-        // 预计算选中日的四果待办计数与悬停扇形探卡预览（与 `filteredTasksForDisplay` 同源同口径）
+        // 预计算选中日的四果待办计数、收集箱待办数与悬停扇形探卡预览
         let pendingOnDay = selectedDayTasks.filter { $0.status == .pending }
         selectedDayTotalPendingCount = pendingOnDay.count
+        inboxPendingCount = pendingOnDay.filter {
+            $0.list_id == nil && effectiveBasketFruit(for: $0, tz: tz) != .lemon
+        }.count
         var countsMap: [FruitKind: Int] = [:]
         var previewsMap: [FruitKind: [TaskItem]] = [:]
         for fk in FruitKind.allCases {
@@ -683,14 +860,19 @@ public final class WorkspaceCoordinator: ObservableObject {
         selectedDayPendingByFruit = countsMap
         previewTasksByFruit = previewsMap
 
-        // 统计选中日已被底部汇总橡皮擦收纳折叠的已完成数
+        // 同步刷新暂缓阁（Someday）、近期 14 天日程分组与回收站快照
+        somedayTasks = (try? repo.fetchSomedayTasks()) ?? []
+        upcomingDayGroups = (try? repo.fetchUpcomingDayGroups(todayYMD: todayYMD, daysAhead: 14, in: tz)) ?? []
+        trashItems = (try? repo.fetchDeletedTrashTasks(limit: 50)) ?? []
+
+        // 统计选中日已被收纳折叠的已完成数
         let foldedKeys = loadFoldedDoneKeys(for: selectedDayYMD, repo: repo)
         foldedDoneKeysForSelectedDay = foldedKeys
         foldedCompletedCountForSelectedDay = selectedDayTasks.filter {
             $0.status == .done && foldedKeys.contains(Self.completedRowHideKey(for: $0))
         }.count
 
-        // 预计算二十四节气藏印解锁态与非循环逾期「清酸台」叠卡队列
+        // 预计算二十四节气藏印解锁态与非循环逾期队列（均已升级为纯索引投影查询）
         let dailySummaries = (try? repo.fetchDailyCompletionSummaries(in: tz)) ?? []
         seasonalSeals = SeasonalSealEngine.computeSeals(from: dailySummaries)
         overdueTriageQueue = (try? repo.fetchOverduePendingTasks(todayYMD: todayYMD, in: tz)) ?? []
@@ -698,13 +880,23 @@ public final class WorkspaceCoordinator: ObservableObject {
             isOverdueTriageOpen = false
         }
 
-        // v2.3.0 预计算四座「果袋专属微工坊」快照，并为工坊项目卡与破冰卡预热子果缓存（渲染期零同步 SQLite）
-        recomputeFourFruitAtelierSnapshots(repo: repo, in: tz, subMap: &subMap)
+        if forceAteliers || primaryTab == .lists || isFruitAtelierActive {
+            recomputeFourFruitAtelierSnapshots(repo: repo, in: tz, subMap: &subMap)
+            atelierSnapshotsDirty = false
+        } else {
+            atelierSnapshotsDirty = true
+        }
         subtasksByParent = subMap
 
         // v2.2.0 同步刷新吉日倒数签、外部 ICS 日历订阅事件与当日复盘记录
         countdowns = (try? repo.fetchCountdowns()) ?? []
-        pinnedCountdowns = Array(countdowns.filter(\.is_pinned).prefix(2))
+        let allPinned = countdowns.filter(\.is_pinned).sorted { lhs, rhs in
+            let lb = isRecipientBirthdayCountdown(lhs)
+            let rb = isRecipientBirthdayCountdown(rhs)
+            if lb != rb { return lb }
+            return lhs.id < rhs.id
+        }
+        pinnedCountdowns = Array(allPinned.prefix(2))
         calendarSubscriptions = (try? repo.fetchCalendarSubscriptions()) ?? []
         recomputeSubscribedCalendarEvents(in: tz)
         selectedDayReview = try? repo.fetchDailyReview(for: selectedDayYMD)
@@ -715,11 +907,14 @@ public final class WorkspaceCoordinator: ObservableObject {
         failedOutboxFirstError = permFailed.first?.lastError
 
         if storageMode == .standalone {
-            lastSyncText = "单机本地 · 实时保存"
+            lastSyncText = "本地存储 · 实时自动保存"
         }
     }
 
     public var filteredTasksForDisplay: [TaskItem] {
+        if basketFilter == .someday {
+            return somedayTasks
+        }
         let tz = activeTimeZone
         return selectedDayTasks.filter { task in
             if task.status == .done && !isShowingFoldedCompleted && foldedDoneKeysForSelectedDay.contains(Self.completedRowHideKey(for: task)) {
@@ -728,6 +923,10 @@ public final class WorkspaceCoordinator: ObservableObject {
             switch basketFilter {
             case .all:
                 return true
+            case .inbox:
+                return task.list_id == nil && effectiveBasketFruit(for: task, tz: tz) != .lemon
+            case .someday:
+                return task.bucket == .someday
             case .fruit(let fk):
                 return effectiveBasketFruit(for: task, tz: tz) == fk
             case .customList(let lid):
@@ -796,50 +995,160 @@ public final class WorkspaceCoordinator: ObservableObject {
 
     // MARK: - 任务交互动作（单机直落库 / 联机乐观落库 + 入队 Outbox）
 
+    /// 速记框结构化显式覆盖项（避免字符串拼接在正文包含邮箱 `@` 或感叹号 `!` 时静默丢弃用户点选的清单与优先级）
+    public struct QuickCaptureOverrides: Equatable, Sendable {
+        public enum ExplicitListSelection: Equatable, Sendable {
+            case inbox
+            case listID(Int)
+        }
+
+        public var explicitDateYMD: String?
+        public var explicitListSelection: ExplicitListSelection?
+        public var explicitPriority: Int?
+
+        public init(
+            explicitDateYMD: String? = nil,
+            explicitListSelection: ExplicitListSelection? = nil,
+            explicitPriority: Int? = nil
+        ) {
+            self.explicitDateYMD = explicitDateYMD
+            self.explicitListSelection = explicitListSelection
+            self.explicitPriority = explicitPriority
+        }
+
+        public var isEmpty: Bool {
+            explicitDateYMD == nil && explicitListSelection == nil && explicitPriority == nil
+        }
+    }
+
+    public enum BatchTaskAction: Equatable, Sendable {
+        case complete
+        case moveList(Int?)
+        case reschedule(targetYMD: String, label: String)
+        case delete
+    }
+
+    /// 按工作区账号时区计算距离 `baseYMD`（默认 `todayYMD`）的下一个周一（若今天是周一则返回下周一 +7 天，1:1 对齐服务端 `下周一` 语义）
+    public func nextMondayOffsetDays(from baseYMD: String? = nil) -> Int {
+        let anchor = baseYMD ?? todayYMD
+        let dow = TimeZoneHelper.weekday0Sun(forYMD: anchor) // 0=周日, 1=周一 ... 6=周六
+        return dow == 0 ? 1 : (8 - dow)
+    }
+
+    public func nextMondayYMD(from baseYMD: String? = nil) -> String {
+        let anchor = baseYMD ?? todayYMD
+        return TimeZoneHelper.shiftYMD(anchor, days: nextMondayOffsetDays(from: anchor))
+    }
+
     @discardableResult
-    public func quickAdd(rawInput: String, defaultFruit: FruitKind? = nil) -> TaskItem? {
+    public func quickAdd(
+        rawInput: String,
+        defaultFruit: FruitKind? = nil,
+        overrides: QuickCaptureOverrides? = nil
+    ) -> TaskItem? {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let tz = activeTimeZone
-        let parsed = QuickCaptureParser.parse(raw: trimmed, lists: lists, tags: tags, in: tz)
+        let parsed = QuickCaptureParser.parse(
+            raw: trimmed,
+            lists: lists,
+            tags: tags,
+            in: tz,
+            contextDayYMD: overrides?.explicitDateYMD
+        )
 
         var chosenListID = parsed.listId
-        if chosenListID == nil, let df = defaultFruit {
-            chosenListID = lists.first(where: { $0.kind.fruit == df })?.id
-        }
-        if chosenListID == nil {
-            switch basketFilter {
-            case .fruit(let fk) where fk != .lemon:
-                chosenListID = lists.first(where: { $0.kind.fruit == fk })?.id
-            case .customList(let lid):
-                chosenListID = lid
-            default:
-                break
+        if let explicitSel = overrides?.explicitListSelection {
+            switch explicitSel {
+            case .inbox:
+                chosenListID = nil
+            case .listID(let lid):
+                if lists.first(where: { $0.id == lid })?.kind != .lemon {
+                    chosenListID = lid
+                }
+            }
+        } else {
+            if chosenListID == nil, let df = defaultFruit {
+                chosenListID = lists.first(where: { $0.kind.fruit == df })?.id
+            }
+            if chosenListID == nil {
+                switch basketFilter {
+                case .fruit(let fk) where fk != .lemon:
+                    chosenListID = lists.first(where: { $0.kind.fruit == fk })?.id
+                case .customList(let lid):
+                    chosenListID = lid
+                default:
+                    break
+                }
             }
         }
 
-        // 如果用户正在浏览非今天的某一天且输入里没带任何日期，默认计划到当前选中的那一天（搁置桶除外）
         var planISO = parsed.planISO
-        if parsed.bucket != .someday && planISO == nil && parsed.dueISO == nil && selectedDayYMD != todayYMD,
-           let (y, m, d) = TimeZoneHelper.parseYMD(selectedDayYMD) {
+        var dueISO = parsed.dueISO
+        var reminderISO = parsed.reminderISO
+        if let explicitYMD = overrides?.explicitDateYMD,
+           let (ey, em, ed) = TimeZoneHelper.parseYMD(explicitYMD) {
+            if planISO == nil && dueISO == nil {
+                planISO = TimeZoneHelper.formatISO(
+                    TimeZoneHelper.instant(year: ey, month: em, day: ed, hour: 9, minute: 0, in: tz)
+                )
+            } else if let existingPlan = planISO,
+                      let dt = TimeZoneHelper.parseISO(existingPlan, defaultTimeZone: tz) {
+                let wp = TimeZoneHelper.wallParts(of: dt, in: tz)
+                if wp.ymd == todayYMD && explicitYMD != todayYMD {
+                    let shifted = TimeZoneHelper.formatISO(
+                        TimeZoneHelper.instant(year: ey, month: em, day: ed, hour: wp.hour, minute: wp.minute, in: tz)
+                    )
+                    planISO = shifted
+                    if dueISO == existingPlan {
+                        dueISO = shifted
+                    }
+                    if let oldRem = reminderISO,
+                       let remDt = TimeZoneHelper.parseISO(oldRem, defaultTimeZone: tz),
+                       let newPlanDt = TimeZoneHelper.parseISO(shifted, defaultTimeZone: tz) {
+                        let delta = newPlanDt.timeIntervalSince(dt)
+                        reminderISO = TimeZoneHelper.formatISO(remDt.addingTimeInterval(delta))
+                    }
+                }
+            }
+        } else if parsed.bucket != .someday && planISO == nil && dueISO == nil && selectedDayYMD != todayYMD,
+                  let (y, m, d) = TimeZoneHelper.parseYMD(selectedDayYMD) {
             planISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: 9, minute: 0, in: tz))
         }
 
-        let effectiveBucket: TaskBucket = (parsed.recur != nil || parsed.dueISO != nil || planISO != nil)
+        var effectiveRecur = parsed.recur
+        if effectiveRecur != nil, let anchorISO = dueISO ?? planISO {
+            dueISO = anchorISO
+            effectiveRecur = RecurrenceEngine.withAnchor(effectiveRecur!, dueISO: anchorISO)
+            let curKind = chosenListID.flatMap { id in lists.first(where: { $0.id == id })?.kind }
+            if curKind == nil || curKind == .bread {
+                chosenListID = lists.first(where: { $0.kind == .tennis })?.id ?? chosenListID
+            }
+        }
+
+        let effectivePriority: Int = {
+            if let ep = overrides?.explicitPriority {
+                return max(parsed.priority, ep)
+            }
+            return parsed.priority
+        }()
+
+        let effectiveBucket: TaskBucket = (effectiveRecur != nil || dueISO != nil || planISO != nil)
             ? .active
             : parsed.bucket
 
+        let cleanTitle = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let draft = TaskDraft(
-            title: parsed.title,
+            title: cleanTitle.isEmpty ? trimmed : cleanTitle,
             list_id: chosenListID,
-            due_at: parsed.dueISO,
+            due_at: dueISO,
             plan_at: planISO,
-            reminder_at: parsed.reminderISO,
+            reminder_at: reminderISO,
             remind_offset_min: parsed.remindOffsetMin,
-            priority: parsed.priority,
+            priority: effectivePriority,
             duration_min: parsed.durationMin,
             bucket: effectiveBucket,
-            recur: parsed.recur,
+            recur: effectiveRecur,
             tag_ids: parsed.matchedTagIds.isEmpty ? nil : parsed.matchedTagIds,
             tag_names: parsed.newTagNames.isEmpty ? nil : parsed.newTagNames
         )
@@ -905,7 +1214,11 @@ public final class WorkspaceCoordinator: ObservableObject {
             }
 
             try? repo.enqueueMutation(MutationItem(op: .taskCreate, temp_id: tid, payload: payload))
-            Task { await flushOutboxAndPull() }
+            if batchReloadSuspensionDepth > 0 {
+                needsDeferredOutboxFlush = true
+            } else {
+                Task { await flushOutboxAndPull() }
+            }
         }
 
         reloadAllFromActiveRepo()
@@ -954,6 +1267,13 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         // 仅顶层主任务触发飞果入签抛物线动画（从真实勾选钮坐标飞向竹签下一空槽坐标，落地那一刻点亮计数）
         let key = "t-\(task.realTaskID)"
+        let burstStartX = sourceNormX ?? 0.09
+        let burstStartY = sourceNormY ?? 0.64
+        triggerBirthdaySparkleBurst(
+            normX: burstStartX,
+            normY: burstStartY,
+            colorHex: task.fruitKind?.defaultColorHex ?? "#D49B38"
+        )
         if task.parent_id == nil {
             arrivingKeys.insert(key)
             activeFlight = FlyingFruitEvent(
@@ -961,29 +1281,35 @@ public final class WorkspaceCoordinator: ObservableObject {
                 taskKey: key,
                 fruit: task.fruitKind,
                 colorHex: task.list?.color,
-                startNormX: sourceNormX ?? 0.09,
-                startNormY: sourceNormY ?? 0.64,
+                startNormX: burstStartX,
+                startNormY: burstStartY,
                 endNormX: nextSkewerTailSlotNormX,
                 endNormY: nextSkewerTailSlotNormY
             )
+            let landX = nextSkewerTailSlotNormX
+            let landY = nextSkewerTailSlotNormY
+            let landHex = task.fruitKind?.defaultColorHex ?? "#F3CF7A"
+            Task {
+                try? await Task.sleep(nanoseconds: 310_000_000)
+                self.triggerBirthdaySparkleBurst(normX: landX, normY: landY, colorHex: landHex)
+            }
         }
 
-        var completionToast = "已点亮「\(task.title)」"
+        var completionToast = "已完成「\(task.title)」"
         if task.recur != nil, let nextISO = outcome.updatedTask.due_at, outcome.updatedTask.status == .pending {
-            let nextServe = Self.formatServeMomentLabel(iso: nextISO, todayYMD: todayYMD, in: tz, prefix: "下次回球：")
-            completionToast = "已挥拍「\(task.title)」· \(nextServe)"
+            let nextServe = Self.formatServeMomentLabel(iso: nextISO, todayYMD: todayYMD, in: tz, prefix: "下次：")
+            completionToast = "已完成「\(task.title)」· \(nextServe)"
         } else if let effYMD = TimeZoneHelper.ymd(of: task.effectiveISO, in: tz),
                   let effDays = TimeZoneHelper.daysFromYMD(effYMD),
                   let tDays = TimeZoneHelper.daysFromYMD(todayYMD),
                   (tDays - effDays) >= 1 {
             let overdueDays = tDays - effDays
-            let dropDeg = min(14, overdueDays)
-            completionToast = "积压 \(overdueDays) 天的酸，挤掉了（-\(dropDeg)°）· \(task.title)"
+            completionToast = "已完成逾期 \(overdueDays) 天的「\(task.title)」"
         } else if outcome.allSubtasksJustCleared,
                   let pid = task.parent_id,
                   let parentTask = try? repo.fetchTask(byID: pid),
                   parentTask.status == .pending {
-            completionToast = "「\(parentTask.title)」子果已满 · 可拔签收印"
+            completionToast = "「\(parentTask.title)」子任务已全部完成"
         }
 
         pushUndoTicket(UndoTicket(
@@ -1109,7 +1435,11 @@ public final class WorkspaceCoordinator: ObservableObject {
                 recordPendingOnlineNotesPatch(for: updated, notes: n, repo: repo)
             }
             if !payload.isEmpty || notes != nil {
-                Task { await flushOutboxAndPull() }
+                if batchReloadSuspensionDepth > 0 {
+                    needsDeferredOutboxFlush = true
+                } else {
+                    Task { await flushOutboxAndPull() }
+                }
             }
         }
         reloadAllFromActiveRepo()
@@ -1122,7 +1452,10 @@ public final class WorkspaceCoordinator: ObservableObject {
     }
 
     public var currentAtmosphericParticle: SeasonalSealEngine.AtmosphericParticleKind {
-        SeasonalSealEngine.particleKind(forTermName: almanac?.currentTerm)
+        if themeStyle == .festiveGilded || isSelectedDayRecipientBirthday || isTodayRecipientBirthday {
+            return .birthdayGoldPetals
+        }
+        return SeasonalSealEngine.particleKind(forTermName: almanac?.currentTerm)
     }
 
     public func triggerInkBloom(normX: Double, normY: Double, colorHex: String) {
@@ -1160,13 +1493,16 @@ public final class WorkspaceCoordinator: ObservableObject {
         }
     }
 
-    /// 主卡片表面一键轮换「昼·宣纸 → 夜·炉火 → 窗·琉璃」，无模态遮挡完整呈现圆形切场帷幕
+    /// 主卡片表面一键轮换「昼·宣纸 → 夜·炉火 → 窗·琉璃 → 庆·洒金」，无模态遮挡完整呈现圆形切场帷幕
     public func cycleThemeWithCurtain(originNormX: Double = 0.86, originNormY: Double = 0.52) {
         let next: ThemeStyle
         switch themeStyle {
         case .solarPaper: next = .emberNight
         case .emberNight: next = .morningGlass
-        case .morningGlass: next = .solarPaper
+        case .morningGlass: next = .bambooGrove
+        case .bambooGrove: next = .festiveGilded
+        case .festiveGilded: next = .indigoStarlight
+        case .indigoStarlight: next = .solarPaper
         }
         switchThemeWithCurtain(next, originNormX: originNormX, originNormY: originNormY)
     }
@@ -1289,7 +1625,7 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
-            message: "已排入 \(targetYMD) · \(task.title)",
+            message: "已安排到 \(targetYMD) · \(task.title)",
             kind: .rescheduled(taskID: task.realTaskID, prevPlanAt: prevPlan, prevDueAt: prevDue, prevReminderAt: prevRem, prevBucket: prevBucket),
             createdAt: Date()
         ))
@@ -1346,7 +1682,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             updateTask(task, planAt: .some(nil), dueAt: .some(nil), reminderAt: shiftedRem, bucket: .someday)
             pushUndoTicket(UndoTicket(
                 id: UUID().uuidString,
-                message: "已收入择日再议 · \(task.title)",
+                message: "已移到「待定」· \(task.title)",
                 kind: .rescheduled(taskID: task.realTaskID, prevPlanAt: prevPlan, prevDueAt: prevDue, prevReminderAt: prevRem, prevBucket: prevBucket),
                 createdAt: Date()
             ))
@@ -1396,6 +1732,544 @@ public final class WorkspaceCoordinator: ObservableObject {
         ))
     }
 
+    /// 任务编辑弹窗全图形化保存（标题、备注、优先级、清单、自定义计划日期、可选截止日期、具体时刻、准点提醒、重复周期与 `#标签` 一站式落盘）
+    public func applyDetailedTaskEdit(
+        _ inputTask: TaskItem,
+        title: String,
+        notes: String,
+        priority: Int,
+        listID: Int?,
+        hasDate: Bool,
+        dateYMD: String,
+        dueDateYMD: String? = nil,
+        hasTime: Bool,
+        hour: Int,
+        minute: Int,
+        hasReminder: Bool,
+        recurChoice: String?,
+        tagNames: [String]? = nil
+    ) {
+        if inputTask.isSyntheticCompletionRow { return }
+        let task = (try? activeRepo.fetchTask(byID: inputTask.realTaskID)) ?? inputTask
+        let tz = activeTimeZone
+
+        var nextDue: String?? = nil
+        var nextPlan: String?? = nil
+        var nextRem: String?? = nil
+        var nextRemOffset: Int?? = nil
+        var nextBucket: TaskBucket? = nil
+        var nextRecur: RecurRule?? = nil
+
+        // 柠檬去实体清单化：禁止手动把任务写入 lemon 清单，若传入 lemon 则回落至原清单或收集箱
+        var resolvedListID = listID
+        if let lid = resolvedListID, lists.first(where: { $0.id == lid })?.kind == .lemon {
+            resolvedListID = (task.list?.kind == .lemon) ? nil : task.list_id
+        }
+
+        if !hasDate {
+            nextDue = .some(nil)
+            nextPlan = .some(nil)
+            nextRem = .some(nil)
+            nextRemOffset = .some(nil)
+            if recurChoice != nil {
+                nextRecur = .some(nil)
+            }
+        } else if let (y, m, d) = TimeZoneHelper.parseYMD(dateYMD) {
+            let hh = hasTime ? min(23, max(0, hour)) : 0
+            let mm = hasTime ? min(59, max(0, minute)) : 0
+            let targetISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: hh, minute: mm, in: tz))
+            nextBucket = .active
+
+            let explicitDueISO: String? = {
+                guard let dStr = dueDateYMD, !dStr.isEmpty, let (dy, dm, dd) = TimeZoneHelper.parseYMD(dStr) else { return nil }
+                return TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: dy, month: dm, day: dd, hour: hh, minute: mm, in: tz))
+            }()
+
+            if let choice = recurChoice {
+                switch choice {
+                case "none":
+                    nextRecur = .some(nil)
+                    if let dISO = explicitDueISO {
+                        nextPlan = .some(targetISO)
+                        nextDue = .some(dISO)
+                    } else if task.due_at != nil && task.recur == nil && task.plan_at == nil {
+                        nextDue = .some(targetISO)
+                    } else {
+                        nextPlan = .some(targetISO)
+                        if task.recur != nil || dueDateYMD == "" { nextDue = .some(nil) }
+                    }
+                case "daily":
+                    let r = RecurrenceEngine.withAnchor(RecurRule(freq: .daily, interval: 1), dueISO: targetISO)
+                    nextRecur = .some(r)
+                    nextDue = .some(targetISO)
+                    nextPlan = .some(targetISO)
+                case "weekday":
+                    let r = RecurrenceEngine.withAnchor(RecurRule(freq: .weekly, interval: 1, byWeekday: [1, 2, 3, 4, 5]), dueISO: targetISO)
+                    nextRecur = .some(r)
+                    nextDue = .some(targetISO)
+                    nextPlan = .some(targetISO)
+                case "legal_workday":
+                    let r = RecurrenceEngine.withAnchor(RecurRule(freq: .daily, interval: 1, calendarPolicy: .cn_workday), dueISO: targetISO)
+                    nextRecur = .some(r)
+                    nextDue = .some(targetISO)
+                    nextPlan = .some(targetISO)
+                case "weekly":
+                    let wd = TimeZoneHelper.daysFromYMD(dateYMD).map(TimeZoneHelper.weekday0Sun(forDays:)) ?? 1
+                    let r = RecurrenceEngine.withAnchor(RecurRule(freq: .weekly, interval: 1, byWeekday: [wd]), dueISO: targetISO)
+                    nextRecur = .some(r)
+                    nextDue = .some(targetISO)
+                    nextPlan = .some(targetISO)
+                case "monthly":
+                    let r = RecurrenceEngine.withAnchor(RecurRule(freq: .monthly, interval: 1, byMonthday: [d]), dueISO: targetISO)
+                    nextRecur = .some(r)
+                    nextDue = .some(targetISO)
+                    nextPlan = .some(targetISO)
+                default:
+                    if let dISO = explicitDueISO {
+                        nextPlan = .some(targetISO)
+                        nextDue = .some(dISO)
+                    } else if task.due_at != nil || task.recur != nil {
+                        nextDue = .some(targetISO)
+                    } else {
+                        nextPlan = .some(targetISO)
+                    }
+                }
+            } else {
+                if let dISO = explicitDueISO {
+                    nextPlan = .some(targetISO)
+                    nextDue = .some(dISO)
+                } else if task.due_at != nil || task.recur != nil {
+                    nextDue = .some(targetISO)
+                } else {
+                    nextPlan = .some(targetISO)
+                    if dueDateYMD == "" { nextDue = .some(nil) }
+                }
+            }
+
+            // 正交化规则：一旦开启周期重复，若当前所属清单是单次「面包」或为空，自动归入「网球（循环习惯）」
+            let willHaveRecur: Bool = {
+                if let nr = nextRecur { return nr != nil }
+                return task.recur != nil
+            }()
+            if willHaveRecur {
+                let currentKind = resolvedListID.flatMap { id in lists.first(where: { $0.id == id })?.kind }
+                if currentKind == nil || currentKind == .bread {
+                    resolvedListID = lists.first(where: { $0.kind == .tennis })?.id ?? resolvedListID
+                }
+            }
+
+            if hasReminder {
+                let remH = hasTime ? hh : 9
+                let remM = hasTime ? mm : 0
+                let baseTarget = TimeZoneHelper.instant(year: y, month: m, day: d, hour: remH, minute: remM, in: tz)
+                // 保留用户已有的提前提醒偏移量（如提前 15 分钟 `remind_offset_min = 15`），绝不粗暴归零！
+                let preservedOffset = task.remind_offset_min ?? 0
+                let remInstant = baseTarget.addingTimeInterval(TimeInterval(-preservedOffset * 60))
+                nextRem = .some(TimeZoneHelper.formatISO(remInstant))
+                nextRemOffset = .some(preservedOffset)
+            } else {
+                nextRem = .some(nil)
+                nextRemOffset = .some(nil)
+            }
+        }
+
+        // 仅在备注文本真实变更时才下发 notes，绝不在仅改标题/排期时覆盖远端结构化手札！
+        let notesArg: String? = (notes != task.notes) ? notes : nil
+
+        performBatchMutations {
+            updateTask(
+                task,
+                title: title,
+                notes: notesArg,
+                listID: .some(resolvedListID),
+                priority: priority,
+                planAt: nextPlan,
+                dueAt: nextDue,
+                reminderAt: nextRem,
+                remindOffsetMin: nextRemOffset,
+                bucket: nextBucket,
+                recur: nextRecur
+            )
+            if let tNames = tagNames {
+                updateTaskTags(task, tagNames: tNames)
+            }
+        }
+    }
+
+    /// 空白图形化表单新建任务（支持计划日、截止日、时刻、准点提醒、重复规则、标签与初始子步骤一站式创建）
+    @discardableResult
+    public func createDetailedTask(
+        title: String,
+        notes: String = "",
+        priority: Int = 0,
+        listID: Int? = nil,
+        bucket: TaskBucket = .active,
+        hasDate: Bool = true,
+        dateYMD: String,
+        dueDateYMD: String? = nil,
+        hasTime: Bool = false,
+        hour: Int = 9,
+        minute: Int = 0,
+        hasReminder: Bool = false,
+        recurChoice: String = "none",
+        tagNames: [String] = [],
+        subtaskTitles: [String] = []
+    ) -> TaskItem? {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        let tz = activeTimeZone
+
+        var resolvedListID = listID
+        if let lid = resolvedListID, lists.first(where: { $0.id == lid })?.kind == .lemon {
+            resolvedListID = nil
+        }
+
+        var planISO: String? = nil
+        var dueISO: String? = nil
+        var remISO: String? = nil
+        var remOff: Int? = nil
+        var rule: RecurRule? = nil
+
+        if bucket != .someday && hasDate, let (y, m, d) = TimeZoneHelper.parseYMD(dateYMD) {
+            let hh = hasTime ? min(23, max(0, hour)) : 0
+            let mm = hasTime ? min(59, max(0, minute)) : 0
+            let targetISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: hh, minute: mm, in: tz))
+            planISO = targetISO
+
+            if let dStr = dueDateYMD, !dStr.isEmpty, let (dy, dm, dd) = TimeZoneHelper.parseYMD(dStr) {
+                dueISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: dy, month: dm, day: dd, hour: hh, minute: mm, in: tz))
+            }
+
+            switch recurChoice {
+            case "daily":
+                rule = RecurrenceEngine.withAnchor(RecurRule(freq: .daily, interval: 1), dueISO: targetISO)
+            case "weekday":
+                rule = RecurrenceEngine.withAnchor(RecurRule(freq: .weekly, interval: 1, byWeekday: [1, 2, 3, 4, 5]), dueISO: targetISO)
+            case "legal_workday":
+                rule = RecurrenceEngine.withAnchor(RecurRule(freq: .daily, interval: 1, calendarPolicy: .cn_workday), dueISO: targetISO)
+            case "weekly":
+                let wd = TimeZoneHelper.daysFromYMD(dateYMD).map(TimeZoneHelper.weekday0Sun(forDays:)) ?? 1
+                rule = RecurrenceEngine.withAnchor(RecurRule(freq: .weekly, interval: 1, byWeekday: [wd]), dueISO: targetISO)
+            case "monthly":
+                rule = RecurrenceEngine.withAnchor(RecurRule(freq: .monthly, interval: 1, byMonthday: [d]), dueISO: targetISO)
+            default:
+                break
+            }
+
+            if rule != nil {
+                dueISO = targetISO
+                let currentKind = resolvedListID.flatMap { id in lists.first(where: { $0.id == id })?.kind }
+                if currentKind == nil || currentKind == .bread {
+                    resolvedListID = lists.first(where: { $0.kind == .tennis })?.id ?? resolvedListID
+                }
+            } else if resolvedListID != nil && lists.first(where: { $0.id == resolvedListID })?.kind == .tennis {
+                // 在「网球（循环习惯）」清单新建任务默认自动赋予「每天」循环，杜绝无循环网球卡顿心智
+                rule = RecurrenceEngine.withAnchor(RecurRule(freq: .daily, interval: 1), dueISO: targetISO)
+                dueISO = targetISO
+            }
+
+            if hasReminder {
+                let remH = hasTime ? hh : 9
+                let remM = hasTime ? mm : 0
+                remISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: remH, minute: remM, in: tz))
+                remOff = 0
+            }
+        }
+
+        return performBatchMutations {
+            let draft = TaskDraft(
+                title: clean,
+                notes: notes.isEmpty ? nil : notes,
+                list_id: resolvedListID,
+                due_at: dueISO,
+                plan_at: planISO,
+                reminder_at: remISO,
+                remind_offset_min: remOff,
+                priority: priority,
+                bucket: bucket,
+                recur: rule,
+                tag_names: tagNames.isEmpty ? nil : tagNames
+            )
+            guard let created = createTask(draft: draft) else { return nil }
+            for sub in subtaskTitles {
+                let st = sub.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !st.isEmpty else { continue }
+                _ = createTask(draft: TaskDraft(
+                    title: st,
+                    list_id: resolvedListID,
+                    parent_id: created.realTaskID
+                ))
+            }
+            return (try? activeRepo.fetchTask(byID: created.realTaskID)) ?? created
+        }
+    }
+
+    public func updateTaskTags(_ inputTask: TaskItem, tagNames: [String]) {
+        guard !inputTask.isSyntheticCompletionRow else { return }
+        guard let updated = try? activeRepo.setTaskTags(taskID: inputTask.realTaskID, tagNames: tagNames) else { return }
+        if storageMode == .online && authSession != nil {
+            let names = updated.tags.map { JSONValue.string($0.name) }
+            try? activeRepo.enqueueMutation(MutationItem(
+                op: .taskUpdate,
+                target_id: targetRef(for: updated),
+                payload: ["tag_names": .array(names)]
+            ))
+            if batchReloadSuspensionDepth > 0 {
+                needsDeferredOutboxFlush = true
+            } else {
+                Task { await flushOutboxAndPull() }
+            }
+        }
+        reloadAllFromActiveRepo()
+    }
+
+    // MARK: - 自建清单管理、暂缓阁（Someday）与回收站操作
+
+    @discardableResult
+    public func createUserCustomList(name: String, color: String = "#C8362B") -> TaskList? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let created = try? activeRepo.createCustomList(name: trimmed, color: color) else { return nil }
+        if storageMode == .online, let session = authSession {
+            let client = apiClient
+            Task {
+                _ = try? await client.createList(session: session, name: trimmed, color: color)
+                await triggerSyncNow()
+            }
+        }
+        reloadAllFromActiveRepo()
+        return created
+    }
+
+    public func updateUserCustomList(id: Int, name: String, color: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard (try? activeRepo.updateCustomList(id: id, name: trimmed, color: color)) != nil else { return }
+        if storageMode == .online, let session = authSession, id > 0 {
+            let client = apiClient
+            Task {
+                _ = try? await client.updateList(session: session, listID: id, name: trimmed, color: color)
+                await triggerSyncNow()
+            }
+        }
+        reloadAllFromActiveRepo()
+    }
+
+    public func deleteUserCustomList(id: Int) {
+        if basketFilter == .customList(id) {
+            basketFilter = .all
+        }
+        try? activeRepo.deleteCustomList(id: id)
+        if storageMode == .online, let session = authSession, id > 0 {
+            let client = apiClient
+            Task {
+                try? await client.deleteList(session: session, listID: id)
+                await triggerSyncNow()
+            }
+        }
+        reloadAllFromActiveRepo()
+    }
+
+    public func reorderUserCustomLists(orderedIDs: [Int]) {
+        try? activeRepo.reorderCustomLists(orderedIDs: orderedIDs)
+        reloadAllFromActiveRepo()
+    }
+
+    /// 多选整理条批量操作（1:1 严守 `AGENTS.md`：
+    /// - 移清单：移到原清单是空操作、不断延续链，移到别的清单才断；
+    /// - 改期：支持今天 / 明天 / 下周一，只换日期、时刻不变，循环任务不动并计入 `skippedRecurring`；
+    /// - 删除：统一软删时间戳 + 单张原子撤销凭条）
+    @discardableResult
+    public func performUserBatchAction(
+        taskIDs: Set<Int>,
+        action: BatchTaskAction
+    ) -> (affected: Int, skippedRecurring: Int) {
+        guard !taskIDs.isEmpty else { return (0, 0) }
+        let repo = activeRepo
+        let tz = activeTimeZone
+        let resolvedTasks: [TaskItem] = taskIDs.sorted().compactMap { rawID in
+            guard rawID != 0 else { return nil }
+            return try? repo.fetchTask(byID: rawID)
+        }
+        guard !resolvedTasks.isEmpty else { return (0, 0) }
+
+        switch action {
+        case .complete:
+            var completedCount = 0
+            performBatchMutations {
+                for task in resolvedTasks where task.status == .pending && !task.virtualOccurrence {
+                    if let outcome = try? repo.completeTask(id: task.realTaskID, in: tz) {
+                        completedCount += 1
+                        if storageMode == .online && authSession != nil {
+                            let ref = targetRef(for: task)
+                            var payload: [String: JSONValue] = [:]
+                            if task.recur != nil, let occ = outcome.previousDueAt {
+                                payload["occurrence"] = .string(occ)
+                            }
+                            try? repo.enqueueMutation(MutationItem(op: .taskComplete, target_id: ref, payload: payload))
+                            needsDeferredOutboxFlush = true
+                        }
+                    }
+                }
+            }
+            if completedCount > 0 {
+                triggerInkBloom(normX: 0.5, normY: 0.45, colorHex: FruitKind.tanghulu.defaultColorHex)
+                let remainingPending = todayTasks.filter { $0.status == .pending }.count
+                if remainingPending == 0 && !todayTasks.isEmpty {
+                    celebrationSealVisible = true
+                    Task {
+                        try? await Task.sleep(nanoseconds: 2_400_000_000)
+                        self.celebrationSealVisible = false
+                    }
+                }
+            }
+            return (completedCount, 0)
+
+        case .moveList(let rawTargetListID):
+            let targetListID: Int? = {
+                guard let lid = rawTargetListID else { return nil }
+                return lists.first(where: { $0.id == lid })?.kind == .lemon ? nil : lid
+            }()
+            var snapshots: [TaskMutationSnapshot] = []
+            performBatchMutations {
+                for task in resolvedTasks {
+                    // 严守 `AGENTS.md`：「移到原清单」是空操作、不断延续链！
+                    guard task.list_id != targetListID else { continue }
+                    snapshots.append(contentsOf: makeMutationSnapshotsForListChange(task, nextListID: targetListID))
+                    updateTask(task, listID: .some(targetListID))
+                }
+            }
+            if !snapshots.isEmpty {
+                let targetName = targetListID.flatMap { id in lists.first(where: { $0.id == id })?.shortName } ?? "收集箱"
+                pushUndoTicket(UndoTicket(
+                    id: UUID().uuidString,
+                    message: "已移入「\(targetName)」（\(snapshots.count) 项）",
+                    kind: .batchMutated(snapshots: snapshots),
+                    createdAt: Date()
+                ))
+            }
+            return (snapshots.count, 0)
+
+        case .reschedule(let targetYMD, let label):
+            guard let (y, m, d) = TimeZoneHelper.parseYMD(targetYMD) else { return (0, 0) }
+            var snapshots: [TaskMutationSnapshot] = []
+            var skippedRecurring = 0
+            performBatchMutations {
+                for task in resolvedTasks {
+                    if task.recur != nil {
+                        skippedRecurring += 1
+                        continue
+                    }
+                    var hh = 0
+                    var mm = 0
+                    if let curISO = task.effectiveISO,
+                       let dt = TimeZoneHelper.parseISO(curISO, defaultTimeZone: tz) {
+                        let wp = TimeZoneHelper.wallParts(of: dt, in: tz)
+                        hh = wp.hour
+                        mm = wp.minute
+                    }
+                    let nextISO = TimeZoneHelper.formatISO(
+                        TimeZoneHelper.instant(year: y, month: m, day: d, hour: hh, minute: mm, in: tz)
+                    )
+                    snapshots.append(makeMutationSnapshot(for: task))
+                    let shiftedRem = computeShiftedReminderISO(for: task, nextEffectiveISO: nextISO, in: tz)
+                    if task.due_at != nil && task.plan_at == nil {
+                        updateTask(task, dueAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
+                    } else if let curPlan = task.plan_at,
+                              let curDue = task.due_at,
+                              let pYMD = TimeZoneHelper.ymd(of: curPlan, in: tz),
+                              let dYMD = TimeZoneHelper.ymd(of: curDue, in: tz),
+                              dYMD < targetYMD || pYMD == dYMD {
+                        updateTask(task, planAt: .some(nextISO), dueAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
+                    } else {
+                        updateTask(task, planAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
+                    }
+                }
+            }
+            if !snapshots.isEmpty || skippedRecurring > 0 {
+                let skipSuffix = skippedRecurring > 0 ? "（跳过 \(skippedRecurring) 项循环）" : ""
+                pushUndoTicket(UndoTicket(
+                    id: UUID().uuidString,
+                    message: snapshots.isEmpty
+                        ? "未改期\(skipSuffix)"
+                        : "已改期至\(label)（\(snapshots.count) 项）\(skipSuffix)",
+                    kind: .batchMutated(snapshots: snapshots),
+                    createdAt: Date()
+                ))
+            }
+            return (snapshots.count, skippedRecurring)
+
+        case .delete:
+            let sharedStamp = TimeZoneHelper.formatISO(Date())
+            var deletedIDs: [Int] = []
+            var onlineRefs: [TargetRef] = []
+            for task in resolvedTasks {
+                if (try? repo.softDeleteTask(id: task.realTaskID, sharedStamp: sharedStamp)) != nil {
+                    deletedIDs.append(task.realTaskID)
+                    if storageMode == .online && authSession != nil {
+                        let ref = targetRef(for: task)
+                        onlineRefs.append(ref)
+                        try? repo.enqueueMutation(MutationItem(op: .taskDelete, target_id: ref))
+                    }
+                }
+            }
+            if !deletedIDs.isEmpty {
+                pushUndoTicket(UndoTicket(
+                    id: UUID().uuidString,
+                    message: "已删除 \(deletedIDs.count) 项任务",
+                    kind: .softDeleted(taskIDs: deletedIDs, deletedStamp: sharedStamp, onlineTargets: onlineRefs),
+                    createdAt: Date()
+                ))
+                if !onlineRefs.isEmpty {
+                    Task { await flushOutboxAndPull() }
+                }
+                reloadAllFromActiveRepo()
+            }
+            return (deletedIDs.count, 0)
+        }
+    }
+
+    public func moveTaskToSomeday(_ task: TaskItem) {
+        guard !task.isSyntheticCompletionRow, task.recur == nil else { return }
+        let prevPlan = task.plan_at
+        let prevDue = task.due_at
+        let prevRem = task.reminder_at
+        let prevBucket = task.bucket
+        updateTask(task, planAt: .some(nil), dueAt: .some(nil), reminderAt: .some(nil), bucket: .someday)
+        pushUndoTicket(UndoTicket(
+            id: UUID().uuidString,
+            message: "已移到「待定」· \(task.title)",
+            kind: .rescheduled(taskID: task.realTaskID, prevPlanAt: prevPlan, prevDueAt: prevDue, prevReminderAt: prevRem, prevBucket: prevBucket),
+            createdAt: Date()
+        ))
+    }
+
+    public func scheduleSomedayTaskToToday(_ task: TaskItem) {
+        rescheduleTask(task, dayOffsetFromToday: 0)
+    }
+
+    public func restoreTrashItem(_ item: LocalTaskRepository.DeletedTrashItem) {
+        try? activeRepo.restoreSoftDeletedTask(id: item.id, deletedStamp: item.deletedAt)
+        if storageMode == .online, let session = authSession, item.id > 0 {
+            let client = apiClient
+            Task {
+                _ = try? await client.restoreTask(session: session, taskID: item.id)
+                await triggerSyncNow()
+            }
+        }
+        reloadAllFromActiveRepo()
+    }
+
+    public func permanentlyDeleteTrashItem(_ item: LocalTaskRepository.DeletedTrashItem) {
+        try? activeRepo.permanentlyDeleteTrashTask(id: item.id)
+        reloadAllFromActiveRepo()
+    }
+
+    public func emptyAllTrash() {
+        try? activeRepo.emptyTrash()
+        reloadAllFromActiveRepo()
+    }
+
     public func deleteTaskWithEraser(_ task: TaskItem) {
         // 合成循环打卡日志行不对应独立服务端任务，点擦除等价于撤销该次打卡，绝不将合成负数 ID 发往服务端 `task.delete`
         if task.isSyntheticCompletionRow {
@@ -1410,7 +2284,7 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
-            message: "已抹去「\(task.title)」",
+            message: "已删除「\(task.title)」",
             kind: .softDeleted(taskIDs: [task.realTaskID], deletedStamp: stamp, onlineTargets: [target], detachedSuccessorID: detachedSuccID),
             createdAt: Date()
         ))
@@ -1440,7 +2314,7 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
-            message: "已收纳 \(visibleDone.count) 项已完成（统计保留）",
+            message: "已收起 \(visibleDone.count) 项已完成任务",
             kind: .foldedCompleted(dayYMD: selectedDayYMD, previousKeys: prevKeys),
             createdAt: Date()
         ))
@@ -1686,7 +2560,8 @@ public final class WorkspaceCoordinator: ObservableObject {
         let dict = loadPendingOnlineNotesPatches(repo: repo)
         guard !dict.isEmpty else { return }
 
-        var remaining: [String: String] = [:]
+        // 先复制完整待发字典，仅在每条请求真实返回成功后才从 remaining 移除，绝不在单条断网 catch 分支抹杀尚未遍历的其他离线备注！
+        var remaining = dict
         for (key, notesText) in dict {
             var resolvedServerID: Int?
             if key.hasPrefix("id:"), let idVal = Int(key.dropFirst(3)), idVal > 0 {
@@ -1701,15 +2576,17 @@ public final class WorkspaceCoordinator: ObservableObject {
             if let sid = resolvedServerID {
                 do {
                     _ = try await apiClient.patchTaskNotes(session: session, taskID: sid, notes: notesText)
+                    remaining.removeValue(forKey: key)
+                    remaining.removeValue(forKey: "id:\(sid)")
                 } catch let apiErr as GuoQianAPIClient.APIError where apiErr.status == 404 {
                     // 远端任务已被删除，丢弃过期备注补丁
+                    remaining.removeValue(forKey: key)
                 } catch {
+                    remaining.removeValue(forKey: key)
                     remaining["id:\(sid)"] = notesText
                     savePendingOnlineNotesPatches(remaining, repo: repo)
                     throw error
                 }
-            } else {
-                remaining[key] = notesText
             }
         }
         savePendingOnlineNotesPatches(remaining, repo: repo)
@@ -1875,7 +2752,7 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         standaloneDBPath = targetDBFile.path
         defaults.set(newFolderURL.path, forKey: Keys.customStandaloneDir)
-        if syncErrorBanner?.contains("原自定义数据目录") == true {
+        if syncErrorBanner?.contains("自定义文件夹") == true {
             syncErrorBanner = nil
         }
         reloadAllFromActiveRepo()
@@ -1998,7 +2875,7 @@ public final class WorkspaceCoordinator: ObservableObject {
 
     public func mergeLocalDataToCloud() async throws -> CloudMergeService.MergeReport {
         guard let session = authSession else {
-            throw GuoQianAPIClient.APIError(message: "请先登录果签联机账号", status: 401)
+            throw GuoQianAPIClient.APIError(message: "请先登录云同步账号", status: 401)
         }
         isSyncing = true
         defer { isSyncing = false }
@@ -2042,15 +2919,13 @@ public final class WorkspaceCoordinator: ObservableObject {
             var curSeq = savedSeq
             var page = 0
             var baselineTruncated = false
-            while page < 5 {
+            var hasMoreRemaining = false
+            while page < 100 {
                 page += 1
                 let pull = try await apiClient.syncPull(session: session, epoch: curEpoch, sinceSeq: curSeq)
-                curEpoch = pull.epoch
-                curSeq = pull.next_seq
-                try? repo.setMeta("sync_epoch", value: String(pull.epoch))
-                try? repo.setMeta("sync_seq", value: String(pull.next_seq))
 
                 if pull.full_reset || (forceBaselineIfEmpty && savedSeq == nil) {
+                    // 严守事务原子性：必须在 fetchBaseline 完整拉取成功后，与基线数据在同一个 SQLite 事务内原子写入 sync_epoch / sync_seq！
                     let baseline = try await apiClient.fetchBaseline(session: session)
                     baselineTruncated = baseline.truncated
                     try repo.replaceRemoteBaseline(
@@ -2058,13 +2933,21 @@ public final class WorkspaceCoordinator: ObservableObject {
                         tags: baseline.tags,
                         tasks: baseline.tasks,
                         todayRecurringCompletions: baseline.todayRecurringCompletions,
-                        remoteCalendarSubscriptions: baseline.calendarSubscriptions
+                        remoteCalendarSubscriptions: baseline.calendarSubscriptions,
+                        syncEpoch: pull.epoch,
+                        syncSeq: pull.next_seq
                     )
+                    curEpoch = pull.epoch
+                    curSeq = pull.next_seq
                     reapplyUnsentNotesPatchesLocally(repo: repo)
+                    hasMoreRemaining = false
                     break
                 } else {
-                    try repo.applyIncrementalDelta(pull)
+                    try repo.applyIncrementalDelta(pull, syncEpoch: pull.epoch, syncSeq: pull.next_seq)
+                    curEpoch = pull.epoch
+                    curSeq = pull.next_seq
                     reapplyUnsentNotesPatchesLocally(repo: repo)
+                    hasMoreRemaining = pull.has_more
                     if !pull.has_more { break }
                 }
             }
@@ -2077,17 +2960,19 @@ public final class WorkspaceCoordinator: ObservableObject {
                 _ = await fetchSingleSubscriptionIcs(sub, targetRepo: repo)
             }
 
-            lastKnownRemoteTaskRev = state.revisions["tasks"]
+            if !hasMoreRemaining {
+                lastKnownRemoteTaskRev = state.revisions["tasks"]
+            }
             lastKnownRemoteCalendarRev = state.revisions["calendar"]
             let syncWP = TimeZoneHelper.wallParts(of: Date(), in: activeTimeZone)
             let timeStamp = String(format: "%02d:%02d:%02d", syncWP.hour, syncWP.minute, syncWP.second)
             lastSyncText = baselineTruncated
-                ? "已同步 \(timeStamp)（活跃待办超 500 条已截断显示）"
+                ? "已同步 \(timeStamp)（未完成超 500 条，仅显示前 500 条）"
                 : "已同步 \(timeStamp)"
 
             let permErrors = (try? repo.loadPermanentErrorOutbox()) ?? []
             if let firstPerm = permErrors.first {
-                syncErrorBanner = "有 \(permErrors.count) 项离线变更被服务端拒绝：\(firstPerm.lastError ?? "校验未通过")（可在设置页处理）"
+                syncErrorBanner = "有 \(permErrors.count) 项修改未能同步：\(firstPerm.lastError ?? "格式不符")（可在设置中处理）"
             } else {
                 syncErrorBanner = nil
             }
@@ -2095,15 +2980,15 @@ public final class WorkspaceCoordinator: ObservableObject {
             // 仅当发起请求时的令牌仍是当前活跃令牌时，才将 401 session_expired 当作会话失效（遵守 `AGENTS.md`）
             if apiErr.isSessionExpired && authSession?.token == usedToken {
                 logoutOnlineAccount()
-                syncErrorBanner = "登录会话已过期，请重新登录"
+                syncErrorBanner = "登录已过期，请重新登录"
             } else {
                 syncErrorBanner = apiErr.message
                 let pending = (try? repo.loadOutbox(includePermanentErrors: false).count) ?? 0
-                lastSyncText = "离线缓存运行中（待发 \(pending) 项）"
+                lastSyncText = "离线使用中（有 \(pending) 项待同步）"
             }
         } catch {
             syncErrorBanner = error.localizedDescription
-            lastSyncText = "离线缓存运行中"
+            lastSyncText = "离线使用中"
         }
     }
 
@@ -2205,44 +3090,46 @@ public final class WorkspaceCoordinator: ObservableObject {
         var createdIDs: [Int] = []
         let tz = activeTimeZone
 
-        for item in drafts where item.selected {
-            let cleanTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            if cleanTitle.isEmpty { continue }
+        performBatchMutations {
+            for item in drafts where item.selected {
+                let cleanTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if cleanTitle.isEmpty { continue }
 
-            var resolvedListID = item.listId
-            if resolvedListID == nil, let fk = item.fruitKind {
-                resolvedListID = lists.first(where: { $0.kind.fruit == fk })?.id
-            }
-
-            var planISO = item.planISO
-            if planISO == nil && item.dueISO == nil {
-                if let (y, m, d) = TimeZoneHelper.parseYMD(selectedDayYMD) {
-                    planISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: 0, minute: 0, in: tz))
+                var resolvedListID = item.listId
+                if resolvedListID == nil, let fk = item.fruitKind, fk != .lemon {
+                    resolvedListID = lists.first(where: { $0.kind.fruit == fk })?.id
                 }
-            }
 
-            if let parent = createTask(draft: TaskDraft(
-                title: cleanTitle,
-                list_id: resolvedListID,
-                due_at: item.dueISO,
-                plan_at: planISO,
-                reminder_at: item.reminderISO,
-                remind_offset_min: item.remindOffsetMin,
-                priority: item.priority,
-                duration_min: item.durationMin,
-                bucket: .active,
-                tag_names: item.tagNames.isEmpty ? nil : item.tagNames
-            )) {
-                createdIDs.append(parent.realTaskID)
-                for sub in item.subtasks {
-                    let st = sub.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if st.isEmpty { continue }
-                    if let child = createTask(draft: TaskDraft(
-                        title: st,
-                        list_id: resolvedListID,
-                        parent_id: parent.realTaskID
-                    )) {
-                        createdIDs.append(child.realTaskID)
+                var planISO = item.planISO
+                if planISO == nil && item.dueISO == nil {
+                    if let (y, m, d) = TimeZoneHelper.parseYMD(selectedDayYMD) {
+                        planISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: 0, minute: 0, in: tz))
+                    }
+                }
+
+                if let parent = createTask(draft: TaskDraft(
+                    title: cleanTitle,
+                    list_id: resolvedListID,
+                    due_at: item.dueISO,
+                    plan_at: planISO,
+                    reminder_at: item.reminderISO,
+                    remind_offset_min: item.remindOffsetMin,
+                    priority: item.priority,
+                    duration_min: item.durationMin,
+                    bucket: .active,
+                    tag_names: item.tagNames.isEmpty ? nil : item.tagNames
+                )) {
+                    createdIDs.append(parent.realTaskID)
+                    for sub in item.subtasks {
+                        let st = sub.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if st.isEmpty { continue }
+                        if let child = createTask(draft: TaskDraft(
+                            title: st,
+                            list_id: resolvedListID,
+                            parent_id: parent.realTaskID
+                        )) {
+                            createdIDs.append(child.realTaskID)
+                        }
                     }
                 }
             }
@@ -2253,7 +3140,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             let topCount = drafts.filter { $0.selected && !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
             pushUndoTicket(UndoTicket(
                 id: UUID().uuidString,
-                message: "灵犀已入签 \(topCount) 项任务",
+                message: "已批量添加 \(topCount) 项待办",
                 kind: .batchCreated(taskIDs: createdIDs),
                 createdAt: Date()
             ))
@@ -2668,28 +3555,30 @@ public final class WorkspaceCoordinator: ObservableObject {
         let repo = activeRepo
         var snapshots: [TaskMutationSnapshot] = []
 
-        for slot in slots where slot.selected {
-            guard let tid = slot.taskId,
-                  let task = try? repo.fetchTask(byID: tid),
-                  task.recur == nil else { continue }
+        performBatchMutations {
+            for slot in slots where slot.selected {
+                guard let tid = slot.taskId,
+                      let task = try? repo.fetchTask(byID: tid),
+                      task.recur == nil else { continue }
 
-            let sParts = slot.startHM.split(separator: ":")
-            let eParts = slot.endHM.split(separator: ":")
-            guard sParts.count >= 2, let sh = Int(sParts[0]), let sm = Int(sParts[1]) else { continue }
-            var dur = task.duration_min ?? 30
-            if eParts.count >= 2, let eh = Int(eParts[0]), let em = Int(eParts[1]) {
-                let diff = (eh * 60 + em) - (sh * 60 + sm)
-                if diff >= 15 && diff <= 360 { dur = diff }
-            }
+                let sParts = slot.startHM.split(separator: ":")
+                let eParts = slot.endHM.split(separator: ":")
+                guard sParts.count >= 2, let sh = Int(sParts[0]), let sm = Int(sParts[1]) else { continue }
+                var dur = task.duration_min ?? 30
+                if eParts.count >= 2, let eh = Int(eParts[0]), let em = Int(eParts[1]) {
+                    let diff = (eh * 60 + em) - (sh * 60 + sm)
+                    if diff >= 15 && diff <= 360 { dur = diff }
+                }
 
-            snapshots.append(makeMutationSnapshot(for: task))
+                snapshots.append(makeMutationSnapshot(for: task))
 
-            let nextISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: sh, minute: sm, in: tz))
-            let shiftedRem = computeShiftedReminderISO(for: task, nextEffectiveISO: nextISO, in: tz)
-            if task.due_at != nil {
-                updateTask(task, dueAt: .some(nextISO), reminderAt: shiftedRem, durationMin: .some(dur), bucket: .active)
-            } else {
-                updateTask(task, planAt: .some(nextISO), reminderAt: shiftedRem, durationMin: .some(dur), bucket: .active)
+                let nextISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: y, month: m, day: d, hour: sh, minute: sm, in: tz))
+                let shiftedRem = computeShiftedReminderISO(for: task, nextEffectiveISO: nextISO, in: tz)
+                if task.due_at != nil {
+                    updateTask(task, dueAt: .some(nextISO), reminderAt: shiftedRem, durationMin: .some(dur), bucket: .active)
+                } else {
+                    updateTask(task, planAt: .some(nextISO), reminderAt: shiftedRem, durationMin: .some(dur), bucket: .active)
+                }
             }
         }
 
@@ -2697,7 +3586,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             calendarDisplayMode = .daylightTimeline
             pushUndoTicket(UndoTicket(
                 id: UUID().uuidString,
-                message: "已采纳 \(snapshots.count) 项今日时间盒排程",
+                message: "已更新 \(snapshots.count) 项今日时间安排",
                 kind: .batchMutated(snapshots: snapshots),
                 createdAt: Date()
             ))
@@ -2719,26 +3608,28 @@ public final class WorkspaceCoordinator: ObservableObject {
             let candidates = selectedDayTasks.filter {
                 $0.status == .pending && $0.parent_id == nil && !$0.isSyntheticCompletionRow && $0.recur == nil
             }
-            for task in candidates {
-                snapshots.append(makeMutationSnapshot(for: task))
-                var hh = 9, mm = 0
-                if let eff = task.effectiveISO, let dt = TimeZoneHelper.parseISO(eff, defaultTimeZone: tz) {
-                    let wp = TimeZoneHelper.wallParts(of: dt, in: tz)
-                    hh = wp.hour
-                    mm = wp.minute
-                }
-                let nextISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: hh, minute: mm, in: tz))
-                let shiftedRem = computeShiftedReminderISO(for: task, nextEffectiveISO: nextISO, in: tz)
-                if task.due_at != nil {
-                    updateTask(task, dueAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
-                } else {
-                    updateTask(task, planAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
+            performBatchMutations {
+                for task in candidates {
+                    snapshots.append(makeMutationSnapshot(for: task))
+                    var hh = 9, mm = 0
+                    if let eff = task.effectiveISO, let dt = TimeZoneHelper.parseISO(eff, defaultTimeZone: tz) {
+                        let wp = TimeZoneHelper.wallParts(of: dt, in: tz)
+                        hh = wp.hour
+                        mm = wp.minute
+                    }
+                    let nextISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: hh, minute: mm, in: tz))
+                    let shiftedRem = computeShiftedReminderISO(for: task, nextEffectiveISO: nextISO, in: tz)
+                    if task.due_at != nil {
+                        updateTask(task, dueAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
+                    } else {
+                        updateTask(task, planAt: .some(nextISO), reminderAt: shiftedRem, bucket: .active)
+                    }
                 }
             }
             if !snapshots.isEmpty {
                 pushUndoTicket(UndoTicket(
                     id: UUID().uuidString,
-                    message: "夕拾已顺延 \(snapshots.count) 项未完待办至明日",
+                    message: "已将 \(snapshots.count) 项未完待办顺延到明天",
                     kind: .batchMutated(snapshots: snapshots),
                     createdAt: Date()
                 ))
@@ -2783,8 +3674,11 @@ public final class WorkspaceCoordinator: ObservableObject {
             return TimeZoneHelper.ymd(of: task.completed_at, in: tz) == selectedDayYMD
         }
         tanghuluProjectTasks = projects
-        for p in projects where subMap[p.id] == nil && (p.subtasks.total > 0 || expandedSubtaskParentIDs.contains(p.id)) {
-            subMap[p.id] = (try? repo.fetchSubtasks(parentID: p.id)) ?? []
+        let missingHawParents = projects
+            .filter { subMap[$0.id] == nil && ($0.subtasks.total > 0 || expandedSubtaskParentIDs.contains($0.id)) }
+            .map(\.id)
+        if !missingHawParents.isEmpty, let batchSubs = try? repo.fetchSubtasksMap(parentIDs: missingHawParents) {
+            for (k, v) in batchSubs { subMap[k] = v }
         }
 
         // 2. 网球 · 14 日对打回合球场与待定拍发球舱
@@ -2877,12 +3771,12 @@ public final class WorkspaceCoordinator: ObservableObject {
 
             let nextServeText: String
             if returnedToday {
-                nextServeText = Self.formatServeMomentLabel(iso: task.due_at ?? task.plan_at, todayYMD: todayYMD, in: tz, prefix: "下次发球：")
+                nextServeText = Self.formatServeMomentLabel(iso: task.due_at ?? task.plan_at, todayYMD: todayYMD, in: tz, prefix: "下次重复：")
             } else if isDueTodayOrEarlier {
                 let hm = Self.wallClockHMIfExplicit(iso: task.due_at ?? task.plan_at, in: tz)
-                nextServeText = hm.map { "今日待接 \($0)" } ?? "今日待接发球"
+                nextServeText = hm.map { "今日待完成 \($0)" } ?? "今日待完成"
             } else {
-                nextServeText = Self.formatServeMomentLabel(iso: task.due_at ?? task.plan_at, todayYMD: todayYMD, in: tz, prefix: "下次发球：")
+                nextServeText = Self.formatServeMomentLabel(iso: task.due_at ?? task.plan_at, todayYMD: todayYMD, in: tz, prefix: "下次重复：")
             }
 
             var displayTask = task
@@ -2977,16 +3871,19 @@ public final class WorkspaceCoordinator: ObservableObject {
                 oldestDays = od
                 oldestTitle = st.title
             }
-            if subMap[st.id] == nil && (st.subtasks.total > 0 || expandedSubtaskParentIDs.contains(st.id)) {
-                subMap[st.id] = (try? repo.fetchSubtasks(parentID: st.id)) ?? []
-            }
+        }
+        let missingSourParents = sortedSour
+            .filter { subMap[$0.id] == nil && ($0.subtasks.total > 0 || expandedSubtaskParentIDs.contains($0.id)) }
+            .map(\.id)
+        if !missingSourParents.isEmpty, let batchSourSubs = try? repo.fetchSubtasksMap(parentIDs: missingSourParents) {
+            for (k, v) in batchSourSubs { subMap[k] = v }
         }
         let acidLevel: String
         switch totalAcid {
-        case 0: acidLevel = "0° 清甜回甘"
-        case 1...5: acidLevel = "\(totalAcid)° 微酸待挤"
-        case 6...15: acidLevel = "\(totalAcid)° 浓酸积压"
-        default: acidLevel = "\(totalAcid)° 陈酸亟清"
+        case 0: acidLevel = "没有过期事项"
+        case 1...5: acidLevel = "少量过期"
+        case 6...15: acidLevel = "多项过期"
+        default: acidLevel = "建议优先处理"
         }
         lemonAciditySnapshot = LemonAciditySnapshot(
             totalAcidDegrees: totalAcid,
@@ -3089,6 +3986,7 @@ public final class WorkspaceCoordinator: ObservableObject {
         if expandStage && desktopStage == .compact {
             desktopStage = .expanded
         }
+        primaryTab = .lists
         taskListDisplayMode = .stream
         basketFilter = .fruit(fruit)
         isFruitAtelierActive = true
@@ -3132,7 +4030,7 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
-            message: "已接到链尾「\(tailTask.title)」之后 · \(created.title)",
+            message: "已添加下一步「\(created.title)」",
             kind: .batchCreated(taskIDs: [created.realTaskID]),
             createdAt: Date()
         ))
@@ -3161,7 +4059,7 @@ public final class WorkspaceCoordinator: ObservableObject {
         if !snapshots.isEmpty {
             pushUndoTicket(UndoTicket(
                 id: UUID().uuidString,
-                message: "已断开延续链关联 · \(task.title)",
+                message: "已解除步骤关联 · \(task.title)",
                 kind: .batchMutated(snapshots: snapshots),
                 createdAt: Date()
             ))
@@ -3246,7 +4144,7 @@ public final class WorkspaceCoordinator: ObservableObject {
         )
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
-            message: "已发球定拍「\(preset.label)」· \(task.title)",
+            message: "已设为「\(preset.label)」重复 · \(task.title)",
             kind: .batchMutated(snapshots: snapshots),
             createdAt: Date()
         ))
@@ -3270,15 +4168,13 @@ public final class WorkspaceCoordinator: ObservableObject {
         guard let created = createTask(draft: TaskDraft(
             title: preset.title,
             list_id: breadListID,
-            due_at: seedISO,
             plan_at: seedISO,
-            bucket: .active,
-            recur: RecurRule(freq: .daily, interval: 1)
+            bucket: .active
         )) else { return nil }
 
         pushUndoTicket(UndoTicket(
             id: UUID().uuidString,
-            message: "已入炉日常口粮「\(preset.title)」",
+            message: "已添加日常事项「\(preset.title)」",
             kind: .batchCreated(taskIDs: [created.realTaskID]),
             createdAt: Date()
         ))
@@ -3311,7 +4207,7 @@ public final class WorkspaceCoordinator: ObservableObject {
                 if recordUndo {
                     pushUndoTicket(UndoTicket(
                         id: UUID().uuidString,
-                        message: "已切出 5 分钟破冰首步 · \(task.title)",
+                        message: "已拆出 5 分钟第一步 · \(task.title)",
                         kind: .batchCreated(taskIDs: [created.realTaskID]),
                         createdAt: Date()
                     ))
@@ -3340,12 +4236,12 @@ public final class WorkspaceCoordinator: ObservableObject {
         if let first = decomposed.first {
             let t = first.title.trimmingCharacters(in: .whitespacesAndNewlines)
             if !t.isEmpty && t != rawTitle {
-                return t.hasPrefix("5m") ? t : "5m 破冰：\(String(t.prefix(24)))"
+                return t.hasPrefix("先做") ? t : "先做 5 分钟：\(String(t.prefix(24)))"
             }
         }
         let clean = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let short = clean.count > 12 ? "\(clean.prefix(12))…" : clean
-        return "5m 破冰：先打开并写下「\(short)」第一小段"
+        return "先做 5 分钟：打开并开始「\(short)」第一步"
     }
 
     /// 跨区物理「拖入果袋即赋性」：将待办非循环任务拖入任一磨砂果袋，归入清单并赋予该果子的招牌能力（全程单票据原子一键撤销）
@@ -3371,7 +4267,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             reloadAllFromActiveRepo()
             pushUndoTicket(UndoTicket(
                 id: UUID().uuidString,
-                message: "已入糖葫芦串签 · \(task.title)",
+                message: "已移到「项目」· \(task.title)",
                 kind: .batchMutated(snapshots: snapshots),
                 createdAt: Date()
             ))
@@ -3381,7 +4277,7 @@ public final class WorkspaceCoordinator: ObservableObject {
             pendingServeRuleTaskID = task.realTaskID
             pushUndoTicket(UndoTicket(
                 id: UUID().uuidString,
-                message: "已入网球场 · 请选择发球节奏 · \(task.title)",
+                message: "已移到「习惯」· 请选择重复周期",
                 kind: .batchMutated(snapshots: snapshots),
                 createdAt: Date()
             ))
@@ -3410,13 +4306,17 @@ public final class WorkspaceCoordinator: ObservableObject {
             }
             pushUndoTicket(UndoTicket(
                 id: UUID().uuidString,
-                message: "已入面包三炉托盘 · \(task.title)",
+                message: "已移到「日常」· \(task.title)",
                 kind: .batchMutated(snapshots: snapshots),
                 createdAt: Date()
             ))
 
         case .lemon:
-            updateTask(task, listID: .some(targetListID), bucket: .active)
+            // 无损破冰赋性：绝不覆写原任务的糖葫芦/自建清单 list_id，绝不断开延续链 prev_id，仅确保 active 并拆出 5 分钟第一步！
+            let preservedSnapshots = [makeMutationSnapshot(for: task)]
+            if task.bucket != .active {
+                updateTask(task, bucket: .active)
+            }
             var autoCreatedIDs: [Int] = []
             if task.subtasks.total == 0 {
                 let existingIds = Set(((try? activeRepo.fetchSubtasks(parentID: task.realTaskID)) ?? []).map(\.realTaskID))
@@ -3430,8 +4330,8 @@ public final class WorkspaceCoordinator: ObservableObject {
             }
             pushUndoTicket(UndoTicket(
                 id: UUID().uuidString,
-                message: "已入鲜榨破冰台 · \(task.title)",
-                kind: .batchMutated(snapshots: snapshots, createdTaskIDs: autoCreatedIDs),
+                message: "已为「\(task.title)」拆出 5 分钟第一步",
+                kind: .batchMutated(snapshots: preservedSnapshots, createdTaskIDs: autoCreatedIDs),
                 createdAt: Date()
             ))
         }
@@ -3462,5 +4362,258 @@ public final class WorkspaceCoordinator: ObservableObject {
             prevRecur: task.recur,
             prevPrevID: task.prev_id
         )
+    }
+
+    // MARK: - v2.4.0-birthday 生辰特制版礼匣编排、金粉礼花与微仪式签
+
+    public var isTodayRecipientBirthday: Bool {
+        birthdayProfile.isBirthday(ymd: todayYMD)
+    }
+
+    public var isSelectedDayRecipientBirthday: Bool {
+        birthdayProfile.isBirthday(ymd: selectedDayYMD)
+    }
+
+    public func isRecipientBirthday(ymd: String) -> Bool {
+        birthdayProfile.isBirthday(ymd: ymd)
+    }
+
+    public func isRecipientBirthdayCountdown(_ item: CountdownItem) -> Bool {
+        item.title == birthdayProfile.countdownTitle
+            || item.notes.contains("[birthday-gift]")
+    }
+
+    public func triggerBirthdaySparkleBurst(normX: Double, normY: Double, colorHex: String = "#D49B38") {
+        if ambientVisualIntensity == .subtle { return }
+        let burst = InkBloomBurst(normX: normX, normY: normY, colorHex: colorHex)
+        birthdaySparkleBursts.append(burst)
+        if birthdaySparkleBursts.count > 8 {
+            birthdaySparkleBursts.removeFirst(birthdaySparkleBursts.count - 8)
+        }
+        let bid = burst.id
+        Task {
+            try? await Task.sleep(nanoseconds: 720_000_000)
+            self.birthdaySparkleBursts.removeAll { $0.id == bid }
+        }
+    }
+
+    /// 生辰特制版首次启动与生辰当日自动礼匣引导（幂等无副作用）
+    public func bootstrapBirthdaySpecialEditionIfNeeded() {
+        // 每次启动均校准置顶倒数签至写死的 12 月 26 日（自动将旧库残留的 12-22 平滑修正为 12-26）
+        birthdayProfile = .embeddedGift
+        ensurePinnedBirthdayCountdown()
+
+        if !defaults.bool(forKey: Keys.birthdayThemeInitialized) {
+            defaults.set(true, forKey: Keys.birthdayThemeInitialized)
+            themeStyle = .festiveGilded
+            desktopStage = .expanded
+            // 默认收拢 6×7 月历为单行周历，避免月历叠加任务列表把窗口拉成冗长窄条
+            isExpandedCalendarCollapsed = true
+        }
+
+        let unsealedOnce = defaults.bool(forKey: Keys.birthdayUnsealedOnce)
+        let lastAutoYMD = defaults.string(forKey: Keys.birthdayLastAutoPlayedYMD)
+        let shouldAutoCelebrateToday = !unsealedOnce || (isTodayRecipientBirthday && lastAutoYMD != todayYMD)
+
+        if shouldAutoCelebrateToday {
+            refreshStalePendingBirthdayRitualsToToday()
+        }
+
+        if !defaults.bool(forKey: Keys.birthdayRitualsSeeded) || (isTodayRecipientBirthday && lastAutoYMD != todayYMD) {
+            defaults.set(true, forKey: Keys.birthdayRitualsSeeded)
+            _ = seedBirthdayRitualTasks(force: false)
+        }
+
+        if shouldAutoCelebrateToday {
+            defaults.set(todayYMD, forKey: Keys.birthdayLastAutoPlayedYMD)
+            stageBeforeBirthdayCeremony = nil
+            presentBirthdayOpeningCeremony()
+        }
+    }
+
+    private func refreshStalePendingBirthdayRitualsToToday() {
+        let tz = activeTimeZone
+        guard let (ty, tm, td) = TimeZoneHelper.parseYMD(todayYMD) else { return }
+        let seedMap = Dictionary(uniqueKeysWithValues: birthdayProfile.ritualSeeds.map { ($0.title, $0) })
+        let candidates = overdueTriageQueue.filter { $0.status == .pending && seedMap[$0.title] != nil }
+        guard !candidates.isEmpty else { return }
+        for item in candidates {
+            guard let seed = seedMap[item.title] else { continue }
+            let nextISO = TimeZoneHelper.formatISO(
+                TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: seed.hour, minute: seed.minute, in: tz)
+            )
+            _ = try? activeRepo.updateTask(
+                id: item.realTaskID,
+                patch: LocalTaskRepository.TaskPatch(due_at: .some(nextISO), plan_at: .some(nextISO))
+            )
+        }
+        reloadAllFromActiveRepo()
+    }
+
+    public func ensurePinnedBirthdayCountdown() {
+        let target = birthdayProfile.anchorTargetYMD(referenceTodayYMD: todayYMD)
+        if let existing = countdowns.first(where: { isRecipientBirthdayCountdown($0) }) {
+            if existing.target_ymd != target || !existing.is_pinned || existing.recurrence != .yearly {
+                _ = saveCountdown(
+                    id: existing.id,
+                    title: birthdayProfile.countdownTitle,
+                    targetYMD: target,
+                    recurrence: .yearly,
+                    fruitKind: .tanghulu,
+                    isPinned: true,
+                    notes: "[birthday-gift] \(birthdayProfile.scrollHeadline)"
+                )
+            }
+        } else {
+            _ = saveCountdown(
+                title: birthdayProfile.countdownTitle,
+                targetYMD: target,
+                recurrence: .yearly,
+                fruitKind: .tanghulu,
+                isPinned: true,
+                notes: "[birthday-gift] \(birthdayProfile.scrollHeadline)"
+            )
+        }
+    }
+
+    public func updateBirthdayMonthDay(month: Int, day: Int) {
+        let nextProfile = birthdayProfile.withMonthDay(month: month, day: day)
+        birthdayProfile = nextProfile
+        defaults.set(nextProfile.birthdayMonth, forKey: Keys.birthdayCustomMonth)
+        defaults.set(nextProfile.birthdayDay, forKey: Keys.birthdayCustomDay)
+        ensurePinnedBirthdayCountdown()
+        reloadAllFromActiveRepo()
+    }
+
+    public func presentBirthdayOpeningCeremony() {
+        if desktopStage != .expanded {
+            if stageBeforeBirthdayCeremony == nil && (desktopStage == .compact || desktopStage == .edgeRibbon) {
+                stageBeforeBirthdayCeremony = desktopStage
+            }
+            desktopStage = .expanded
+        }
+        isBirthdayCeremonyPresented = true
+    }
+
+    public func replayBirthdayOpeningCeremony() {
+        presentBirthdayOpeningCeremony()
+    }
+
+    public func dismissBirthdayOpeningCeremony(markUnsealed: Bool = true) {
+        if markUnsealed {
+            defaults.set(true, forKey: Keys.birthdayUnsealedOnce)
+            defaults.set(todayYMD, forKey: Keys.birthdayLastAutoPlayedYMD)
+        }
+        isBirthdayCeremonyPresented = false
+        if let prevStage = stageBeforeBirthdayCeremony {
+            stageBeforeBirthdayCeremony = nil
+            desktopStage = prevStage
+        }
+        triggerBirthdaySparkleBurst(normX: 0.50, normY: 0.34, colorHex: "#F3CF7A")
+    }
+
+    /// 供送礼前自检：一键重封生辰礼匣（恢复默认「庆生洒金」主题、精巧展卷尺寸，并将礼匣重置为下次打开即自动拆封态）
+    public func resealBirthdayGiftForFirstOpen(presentImmediately: Bool = false) {
+        defaults.set(false, forKey: Keys.birthdayUnsealedOnce)
+        defaults.set(false, forKey: Keys.birthdayRitualsSeeded)
+        defaults.removeObject(forKey: Keys.birthdayLastAutoPlayedYMD)
+        defaults.set(true, forKey: Keys.birthdayThemeInitialized)
+        stageBeforeBirthdayCeremony = nil
+        themeStyle = .festiveGilded
+        desktopStage = .expanded
+        popoverStage = .compact
+        isExpandedCalendarCollapsed = true
+        ensurePinnedBirthdayCountdown()
+        if presentImmediately {
+            isBirthdayCeremonyPresented = true
+        }
+    }
+
+    /// 幂等铺入 4 条「生辰一日微仪式签」（按今日待办 ∪ 已完成去重，不强行撑开子任务树以免拉长列表）
+    @discardableResult
+    public func seedBirthdayRitualTasks(force: Bool = true) -> Int {
+        let tz = activeTimeZone
+        let todayAllTitles = Set(todayTasks.map(\.title))
+        let pendingTitles = Set((todayTasks + selectedDayTasks).filter { $0.status == .pending }.map(\.title))
+        let blockedTitles = force ? pendingTitles.union(todayTasks.filter { $0.status == .done }.map(\.title)) : todayAllTitles.union(pendingTitles)
+        var createdCount = 0
+
+        guard let (ty, tm, td) = TimeZoneHelper.parseYMD(todayYMD) else { return 0 }
+
+        performBatchMutations {
+            for seed in birthdayProfile.ritualSeeds {
+                if blockedTitles.contains(seed.title) { continue }
+
+                let listID = lists.first(where: { $0.kind.fruit == seed.fruit })?.id
+                let dueISO = TimeZoneHelper.formatISO(
+                    TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: seed.hour, minute: seed.minute, in: tz)
+                )
+                if let parent = createTask(draft: TaskDraft(
+                    title: seed.title,
+                    notes: seed.notes,
+                    list_id: listID,
+                    due_at: dueISO,
+                    plan_at: dueISO,
+                    priority: seed.fruit == .tanghulu ? 2 : 0,
+                    duration_min: 30,
+                    bucket: .active
+                )) {
+                    createdCount += 1
+                    if !seed.subtasks.isEmpty {
+                        for subTitle in seed.subtasks {
+                            _ = createTask(draft: TaskDraft(
+                                title: subTitle,
+                                list_id: listID,
+                                parent_id: parent.realTaskID
+                            ))
+                        }
+                    }
+                }
+            }
+        }
+
+        if createdCount > 0 {
+            triggerBirthdaySparkleBurst(normX: 0.48, normY: 0.52, colorHex: "#F3CF7A")
+        }
+        return createdCount
+    }
+
+    /// 一键收纳未完成的「生辰一日微仪式签」（合并为单张原子撤销票据，绝不挤爆 undoStack）
+    @discardableResult
+    public func archivePendingBirthdayRitualTasks() -> Int {
+        let seedTitles = Set(birthdayProfile.ritualSeeds.map(\.title))
+        let targets = (todayTasks + selectedDayTasks)
+            .filter { $0.status == .pending && $0.parent_id == nil && seedTitles.contains($0.title) }
+        var seen = Set<Int>()
+        var deletedIDs: [Int] = []
+        var onlineRefs: [TargetRef] = []
+        let sharedStamp = TimeZoneHelper.formatISO(Date())
+        let repo = activeRepo
+
+        for item in targets where !seen.contains(item.realTaskID) {
+            seen.insert(item.realTaskID)
+            if (try? repo.softDeleteTask(id: item.realTaskID, sharedStamp: sharedStamp)) != nil {
+                deletedIDs.append(item.realTaskID)
+                if storageMode == .online && authSession != nil && !item.isSyntheticCompletionRow {
+                    let ref = targetRef(for: item)
+                    onlineRefs.append(ref)
+                    try? repo.enqueueMutation(MutationItem(op: .taskDelete, target_id: ref))
+                }
+            }
+        }
+
+        if !deletedIDs.isEmpty {
+            pushUndoTicket(UndoTicket(
+                id: UUID().uuidString,
+                message: "已收起 \(deletedIDs.count) 项生日小事",
+                kind: .softDeleted(taskIDs: deletedIDs, deletedStamp: sharedStamp, onlineTargets: onlineRefs),
+                createdAt: Date()
+            ))
+            if !onlineRefs.isEmpty {
+                Task { await flushOutboxAndPull() }
+            }
+            reloadAllFromActiveRepo()
+        }
+        return deletedIDs.count
     }
 }
