@@ -96,7 +96,7 @@ public struct OverdueTriageDeckView: View {
                 HStack(spacing: 6) {
                     FruitEmblemCanvas(kind: .lemon, size: 17, mode: .flat, solo: true, palette: palette)
                     Text("逾期任务快速整理")
-                        .font(.system(size: 12.5, weight: .bold, design: .serif))
+                        .font(.system(size: 12.5, weight: .bold))
                         .foregroundStyle(palette.ink)
                     Text("待处理 \(queue.count)")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
@@ -377,7 +377,7 @@ public struct OverdueTriageDeckView: View {
             if isTop, let intent = activeGestureIntent(for: offset) {
                 let dist = max(abs(offset.width), abs(offset.height))
                 Text(intent.label)
-                    .font(.system(size: 12.5, weight: .bold, design: .serif))
+                    .font(.system(size: 12.5, weight: .bold))
                     .foregroundStyle(intent.color)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4.5)

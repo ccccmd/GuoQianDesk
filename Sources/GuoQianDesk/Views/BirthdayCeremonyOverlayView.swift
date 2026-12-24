@@ -96,7 +96,7 @@ public struct BirthdayCeremonyOverlayView: View {
             VStack {
                 HStack(spacing: 6) {
                     Text(act.chapterBadge)
-                        .font(.system(size: 9.5, weight: .bold, design: .serif))
+                        .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(Color(hex: "#FCE7A8"))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3.5)
@@ -112,7 +112,7 @@ public struct BirthdayCeremonyOverlayView: View {
                                 Image(systemName: "flame.fill")
                                     .font(.system(size: 9, weight: .bold))
                                 Text("再许个愿")
-                                    .font(.system(size: 10, weight: .semibold, design: .serif))
+                                    .font(.system(size: 10, weight: .semibold))
                             }
                             .foregroundStyle(Color(hex: "#FCE5A6"))
                             .padding(.horizontal, 8)
@@ -228,7 +228,7 @@ public struct BirthdayCeremonyOverlayView: View {
                 Spacer().frame(height: 34)
 
                 Text("✦  \(profile.coverEyebrow)  ✦")
-                    .font(.system(size: 11, weight: .bold, design: .serif))
+                    .font(.system(size: 11, weight: .bold))
                     .tracking(2.0)
                     .foregroundStyle(Color(hex: "#FCE7A8"))
                     .padding(.horizontal, 14)
@@ -239,7 +239,7 @@ public struct BirthdayCeremonyOverlayView: View {
                 // 泥金象牙题签牌
                 VStack(spacing: 8) {
                     Text(profile.coverTitle)
-                        .font(.system(size: 26, weight: .bold, design: .serif))
+                        .font(.system(size: 26, weight: .bold))
                         .foregroundStyle(Color(hex: "#7C1813"))
 
                     Rectangle()
@@ -247,7 +247,7 @@ public struct BirthdayCeremonyOverlayView: View {
                         .frame(width: 136, height: 1)
 
                     Text(profile.coverSubtitle)
-                        .font(.system(size: 11.5, weight: .medium, design: .serif))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(Color(hex: "#5D3B2E"))
 
                     HStack(spacing: 10) {
@@ -327,11 +327,11 @@ public struct BirthdayCeremonyOverlayView: View {
 
                 VStack(spacing: 4) {
                     Text("点一下中间的印章 · 或左右滑动丝带拆开贺卡")
-                        .font(.system(size: 11.5, weight: .semibold, design: .serif))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(Color(hex: "#FCE7A8"))
 
                     Text("果签 · 专为\(profile.recipientName)准备的生日礼物")
-                        .font(.system(size: 10, weight: .medium, design: .serif))
+                        .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(Color(hex: "#F7DC94").opacity(0.88))
                 }
                 .padding(.horizontal, 16)
@@ -409,17 +409,17 @@ public struct BirthdayCeremonyOverlayView: View {
                 Spacer().frame(height: 34)
 
                 Text(isCandleLit ? "✦  点亮烛光 · 许下生日心愿  ✦" : "✦  心愿已许 · 岁岁皆如愿  ✦")
-                    .font(.system(size: 11, weight: .bold, design: .serif))
+                    .font(.system(size: 11, weight: .bold))
                     .tracking(1.8)
                     .foregroundStyle(Color(hex: "#F6D483"))
 
                 Text(isCandleLit ? "最爱的\(profile.recipientName)，许个生日心愿吧" : "\(profile.recipientName)，生日快乐！")
-                    .font(.system(size: 20, weight: .bold, design: .serif))
+                    .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(Color(hex: "#FFF8EB"))
                     .multilineTextAlignment(.center)
 
                 Text(isCandleLit ? "将鼠标轻轻划过火苗吹灭蜡烛，或点击下方按钮许愿" : "心愿已悄悄收好，生日祝福信即将展开…")
-                    .font(.system(size: 11, weight: .medium, design: .serif))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color(hex: "#E8C9A9").opacity(0.86))
                     .multilineTextAlignment(.center)
                     .lineLimit(1)
@@ -463,7 +463,7 @@ public struct BirthdayCeremonyOverlayView: View {
                                 Image(systemName: "wind")
                                     .font(.system(size: 12, weight: .bold))
                                 Text("吹灭蜡烛 · 许下生日心愿")
-                                    .font(.system(size: 12.5, weight: .bold, design: .serif))
+                                    .font(.system(size: 12.5, weight: .bold))
                             }
                             .foregroundStyle(Color(hex: "#4D130E"))
                             .padding(.horizontal, 22)
@@ -496,7 +496,7 @@ public struct BirthdayCeremonyOverlayView: View {
                                 Image(systemName: "scroll.fill")
                                     .font(.system(size: 11.5, weight: .bold))
                                 Text("展开生日祝福信")
-                                    .font(.system(size: 12.5, weight: .bold, design: .serif))
+                                    .font(.system(size: 12.5, weight: .bold))
                             }
                             .foregroundStyle(Color(hex: "#FFF6E3"))
                             .padding(.horizontal, 20)
@@ -613,7 +613,7 @@ public struct BirthdayCeremonyOverlayView: View {
                 Spacer().frame(height: 36)
 
                 Text("✦  岁 岁 常 欢 · 生 日 祝 福  ✦")
-                    .font(.system(size: 11, weight: .bold, design: .serif))
+                    .font(.system(size: 11, weight: .bold))
                     .tracking(2.0)
                     .foregroundStyle(Color(hex: "#FCE39D"))
 
@@ -631,13 +631,13 @@ public struct BirthdayCeremonyOverlayView: View {
                             }
                             Spacer()
                             Text(profile.formattedBirthdayLabel + " · 生日快乐")
-                                .font(.system(size: 10.5, weight: .semibold, design: .serif))
+                                .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(Color(hex: "#9E5E24"))
                         }
 
                         // 主标题
                         Text(profile.scrollHeadline)
-                            .font(.system(size: 21.5, weight: .bold, design: .serif))
+                            .font(.system(size: 21.5, weight: .bold))
                             .foregroundStyle(Color(hex: "#A8201A"))
                             .fixedSize(horizontal: false, vertical: true)
 
@@ -656,7 +656,7 @@ public struct BirthdayCeremonyOverlayView: View {
                             ForEach(Array(profile.blessingLines.enumerated()), id: \.offset) { idx, line in
                                 let shown = staticSnapshotMode || reduceMotion || idx < revealedLines
                                 Text(line)
-                                    .font(.system(size: 13.5, weight: .medium, design: .serif))
+                                    .font(.system(size: 13.5, weight: .medium))
                                     .foregroundStyle(Color(hex: "#281C17"))
                                     .fixedSize(horizontal: false, vertical: true)
                                     .opacity(shown ? 1.0 : 0.0)
@@ -669,11 +669,11 @@ public struct BirthdayCeremonyOverlayView: View {
                         HStack(alignment: .bottom) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("—— \(profile.senderSignature)")
-                                    .font(.system(size: 12, weight: .semibold, design: .serif))
+                                    .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(Color(hex: "#4E3A31"))
 
                                 Text("愿四时清甜，岁岁相依")
-                                    .font(.system(size: 10, weight: .regular, design: .serif))
+                                    .font(.system(size: 10, weight: .regular))
                                     .foregroundStyle(Color(hex: "#8A7162"))
                             }
 
@@ -747,7 +747,7 @@ public struct BirthdayCeremonyOverlayView: View {
                             Image(systemName: "sparkles")
                                 .font(.system(size: 12, weight: .bold))
                             Text("收下祝福 · 开始使用果签")
-                                .font(.system(size: 13, weight: .bold, design: .serif))
+                                .font(.system(size: 13, weight: .bold))
                         }
                         .foregroundStyle(Color(hex: "#4D130E"))
                         .padding(.horizontal, 22)
@@ -782,7 +782,7 @@ public struct BirthdayCeremonyOverlayView: View {
                             Image(systemName: "photo.artframe")
                                 .font(.system(size: 10.5, weight: .semibold))
                             Text("保存生日纪念卡")
-                                .font(.system(size: 11, weight: .semibold, design: .serif))
+                                .font(.system(size: 11, weight: .semibold))
                         }
                         .foregroundStyle(Color(hex: "#FCE3A1"))
                         .padding(.horizontal, 12)
@@ -1295,9 +1295,9 @@ private struct WaxSealMedallionView: View {
 
             VStack(spacing: 1) {
                 Text("生日")
-                    .font(.system(size: 13.5, weight: .bold, design: .serif))
+                    .font(.system(size: 13.5, weight: .bold))
                 Text(sealCharacters)
-                    .font(.system(size: 15.5, weight: .bold, design: .serif))
+                    .font(.system(size: 15.5, weight: .bold))
             }
             .foregroundStyle(
                 LinearGradient(
@@ -1391,7 +1391,7 @@ public struct BirthdaySquareSealView: View {
                 Text(c[3])
             }
         }
-        .font(.system(size: 14.5, weight: .bold, design: .serif))
+        .font(.system(size: 14.5, weight: .bold))
         .foregroundStyle(Color(hex: "#FFF7E6"))
         .frame(width: 50, height: 50)
         .background(

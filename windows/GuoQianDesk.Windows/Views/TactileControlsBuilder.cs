@@ -25,11 +25,775 @@ namespace GuoQianDesk.Windows.Views
     {
         public static string ThemeTitle(this WorkspaceCoordinator.ThemeStyle style) => style switch
         {
-            WorkspaceCoordinator.ThemeStyle.SolarPaper => "宣纸昼光",
-            WorkspaceCoordinator.ThemeStyle.EmberNight => "炉火夜读",
-            WorkspaceCoordinator.ThemeStyle.MorningGlass => "晴窗琉璃",
-            _ => "宣纸昼光"
+            WorkspaceCoordinator.ThemeStyle.SolarPaper => "纯净浅白",
+            WorkspaceCoordinator.ThemeStyle.EmberNight => "曜石暗夜",
+            WorkspaceCoordinator.ThemeStyle.MorningGlass => "雾透冰灰",
+            _ => "纯净浅白"
         };
+
+        // =====================================================================
+        // 00. 现代极简顶栏中央「灵动岛」流光胶囊 & 黑曜石四段进度下拉悬浮卡
+        // =====================================================================
+        public static FrameworkElement CreateDynamicIslandStatusPill(
+            IReadOnlyList<TaskItem> todayTasks,
+            int overdueCount,
+            bool isFocusLocked,
+            int remainingSeconds,
+            int activeFocusMinutes,
+            string? boundTaskTitle,
+            bool isPopoverOpen,
+            OrchardPalette palette,
+            Action onTogglePopover)
+        {
+            return new DynamicIslandPillControl(
+                todayTasks,
+                overdueCount,
+                isFocusLocked,
+                remainingSeconds,
+                activeFocusMinutes,
+                boundTaskTitle,
+                isPopoverOpen,
+                palette,
+                onTogglePopover);
+        }
+
+        private sealed class DynamicIslandPillControl : Grid, IFocusTickUpdatable
+        {
+            private readonly bool _isFocusLocked;
+            private readonly TextBlock _centerTb;
+            private readonly TextBlock _metricTb;
+            private readonly Border _glowLayer;
+            private readonly GradientStop _stopMid;
+            private readonly GradientStop _stopEdge;
+            private readonly GradientStop _stopFade;
+
+            public DynamicIslandPillControl(
+                IReadOnlyList<TaskItem> todayTasks,
+                int overdueCount,
+                bool isFocusLocked,
+                int remainingSeconds,
+                int activeFocusMinutes,
+                string? boundTaskTitle,
+                bool isPopoverOpen,
+                OrchardPalette palette,
+                Action onTogglePopover)
+            {
+                _isFocusLocked = isFocusLocked;
+                Height = 27;
+                MinWidth = 148;
+                MaxWidth = 178;
+                Cursor = Cursors.Hand;
+                Tag = "GQ_Interactive";
+
+                int total = todayTasks.Count;
+                int done = todayTasks.Count(t => t.Status == GuoQianDesk.Core.Models.TaskStatus.Done);
+                bool allCleared = total > 0 && done == total;
+
+                double ratio;
+                if (isFocusLocked)
+                {
+                    double totalSecs = Math.Max(60.0, activeFocusMinutes * 60.0);
+                    ratio = Math.Clamp((totalSecs - Math.Max(0, remainingSeconds)) / totalSecs, 0.06, 1.0);
+                }
+                else
+                {
+                    ratio = total > 0 ? Math.Clamp((double)done / total, 0.0, 1.0) : 0.0;
+                }
+
+                string centerLabel = isFocusLocked
+                    ? (!string.IsNullOrWhiteSpace(boundTaskTitle) ? boundTaskTitle! : "专注中")
+                    : (total == 0
+                        ? (overdueCount > 0 ? $"逾期 {overdueCount}" : "今日空闲")
+                        : (allCleared ? "全部完成" : $"今日 {done}/{total}"));
+
+                string metricText = isFocusLocked
+                    ? $"{Math.Max(0, remainingSeconds) / 60:D2}:{Math.Max(0, remainingSeconds) % 60:D2}"
+                    : (total == 0 ? "专注" : $"{(int)Math.Round(ratio * 100.0)}%");
+
+                var pillShell = new Border
+                {
+                    CornerRadius = new CornerRadius(13.5),
+                    Background = OrchardTheme.Brush(palette.IslandBg),
+                    BorderBrush = isPopoverOpen
+                        ? OrchardTheme.Brush(palette.IslandGlowEnd, 0.65)
+                        : OrchardTheme.Brush(palette.IslandRim),
+                    BorderThickness = new Thickness(1),
+                    ClipToBounds = true
+                };
+
+                var layers = new Grid();
+
+                double clampedR = Math.Clamp(ratio, 0.04, 1.0);
+                bool fullGlow = ratio >= 0.995;
+                _stopMid = new GradientStop(
+                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, fullGlow ? 0.54 : 0.44),
+                    fullGlow ? 0.55 : Math.Max(0.01, clampedR * 0.82));
+                _stopEdge = new GradientStop(
+                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, fullGlow ? 0.58 : 0.20),
+                    fullGlow ? 1.0 : clampedR);
+                _stopFade = new GradientStop(
+                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, fullGlow ? 0.58 : 0.0),
+                    fullGlow ? 1.0 : Math.Min(1.0, clampedR + 0.18));
+
+                var glowStops = new GradientStopCollection
+                {
+                    new GradientStop(OrchardTheme.WithAlpha(palette.IslandGlowStart, fullGlow ? 0.48 : 0.38), 0.0),
+                    _stopMid,
+                    _stopEdge,
+                    _stopFade
+                };
+                _glowLayer = new Border
+                {
+                    CornerRadius = new CornerRadius(13.5),
+                    Opacity = (ratio > 0.005 || isFocusLocked) ? 1.0 : 0.0,
+                    Background = new LinearGradientBrush(glowStops, new Point(0, 0.5), new Point(1, 0.5))
+                };
+                layers.Children.Add(_glowLayer);
+
+                var row = new Grid { Margin = new Thickness(9, 0, 9, 0) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                FrameworkElement leadBadge;
+                if (allCleared && !isFocusLocked)
+                {
+                    leadBadge = new Border
+                    {
+                        Width = 14,
+                        Height = 14,
+                        CornerRadius = new CornerRadius(7),
+                        Background = OrchardTheme.Brush(palette.IslandGlowEnd),
+                        Margin = new Thickness(0, 0, 6, 0),
+                        Child = OrchardTheme.CreateVectorIcon(VectorIconKind.Checkmark, 8.5, OrchardTheme.Hex("#052014"), 2.0)
+                    };
+                }
+                else
+                {
+                    leadBadge = new Ellipse
+                    {
+                        Width = 6.5,
+                        Height = 6.5,
+                        Fill = OrchardTheme.Brush(
+                            isFocusLocked ? palette.IslandGlowEnd : (overdueCount > 0 && total == 0 ? OrchardTheme.Hex("#FACC15") : palette.IslandGlowEnd)),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(2, 0, 6.5, 0)
+                    };
+                }
+                Grid.SetColumn(leadBadge, 0);
+                row.Children.Add(leadBadge);
+
+                _centerTb = new TextBlock
+                {
+                    Text = centerLabel,
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(palette.IslandInk),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    MaxWidth = 102
+                };
+                Grid.SetColumn(_centerTb, 1);
+                row.Children.Add(_centerTb);
+
+                _metricTb = new TextBlock
+                {
+                    Text = metricText,
+                    FontFamily = OrchardTheme.MonoFont,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(allCleared && !isFocusLocked ? palette.IslandGlowEnd : palette.IslandInk, 0.92),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(6, 0, 0, 0)
+                };
+                Grid.SetColumn(_metricTb, 2);
+                row.Children.Add(_metricTb);
+
+                layers.Children.Add(row);
+                pillShell.Child = layers;
+
+                var btn = OrchardTheme.CreateBareButton(
+                    pillShell,
+                    "点击展开今日四段分类进度与番茄专注控制卡",
+                    onClick: onTogglePopover);
+                Children.Add(btn);
+            }
+
+            public void UpdateFocusTick(int remainingSeconds, int durationMinutes, string? boundTaskTitle)
+            {
+                if (!_isFocusLocked) return;
+                double totalSecs = Math.Max(60.0, durationMinutes * 60.0);
+                double ratio = Math.Clamp((totalSecs - Math.Max(0, remainingSeconds)) / totalSecs, 0.06, 1.0);
+                _centerTb.Text = !string.IsNullOrWhiteSpace(boundTaskTitle) ? boundTaskTitle! : "专注中";
+                _metricTb.Text = $"{Math.Max(0, remainingSeconds) / 60:D2}:{Math.Max(0, remainingSeconds) % 60:D2}";
+                _glowLayer.Opacity = 1.0;
+                double clampedR = Math.Clamp(ratio, 0.04, 0.98);
+                _stopMid.Offset = Math.Max(0.01, clampedR * 0.82);
+                _stopEdge.Offset = clampedR;
+                _stopFade.Offset = Math.Min(1.0, clampedR + 0.18);
+            }
+        }
+
+        public static FrameworkElement CreateDynamicIslandPopoverCard(
+            IReadOnlyList<TaskItem> todayTasks,
+            int overdueCount,
+            bool isFocusLocked,
+            int remainingSeconds,
+            int focusDurationMinutes,
+            int activeFocusMinutes,
+            string? boundTaskTitle,
+            int? boundTaskId,
+            TimeZoneInfo timeZone,
+            OrchardPalette palette,
+            Action<FruitKind> onSelectCategory,
+            Action<TaskItem?> onStartFocus,
+            Action onStopFocus,
+            Action<int> onChangeFocusMinutes,
+            Action<TaskItem> onCompleteBoundTask,
+            Action onShrinkToMiniPill,
+            Action onOpenDailySummary,
+            Action onClose)
+        {
+            return new DynamicIslandPopoverControl(
+                todayTasks,
+                overdueCount,
+                isFocusLocked,
+                remainingSeconds,
+                focusDurationMinutes,
+                activeFocusMinutes,
+                boundTaskTitle,
+                boundTaskId,
+                timeZone,
+                palette,
+                onSelectCategory,
+                onStartFocus,
+                onStopFocus,
+                onChangeFocusMinutes,
+                onCompleteBoundTask,
+                onShrinkToMiniPill,
+                onOpenDailySummary,
+                onClose);
+        }
+
+        private sealed class DynamicIslandPopoverControl : Border, IFocusTickUpdatable
+        {
+            private readonly bool _isFocusLocked;
+            private readonly TextBlock? _clockTb;
+            private readonly TextBlock? _minsLeftTb;
+            private readonly TextBlock? _pctTb;
+            private readonly ColumnDefinition? _focusFillCol;
+            private readonly ColumnDefinition? _focusRestCol;
+
+            public DynamicIslandPopoverControl(
+                IReadOnlyList<TaskItem> todayTasks,
+                int overdueCount,
+                bool isFocusLocked,
+                int remainingSeconds,
+                int focusDurationMinutes,
+                int activeFocusMinutes,
+                string? boundTaskTitle,
+                int? boundTaskId,
+                TimeZoneInfo timeZone,
+                OrchardPalette palette,
+                Action<FruitKind> onSelectCategory,
+                Action<TaskItem?> onStartFocus,
+                Action onStopFocus,
+                Action<int> onChangeFocusMinutes,
+                Action<TaskItem> onCompleteBoundTask,
+                Action onShrinkToMiniPill,
+                Action onOpenDailySummary,
+                Action onClose)
+            {
+                _isFocusLocked = isFocusLocked;
+                Width = 324;
+                HorizontalAlignment = HorizontalAlignment.Center;
+                VerticalAlignment = VerticalAlignment.Top;
+                CornerRadius = new CornerRadius(16);
+                Background = OrchardTheme.Brush(palette.IslandCardBg);
+                BorderBrush = OrchardTheme.Brush(palette.IslandRim);
+                BorderThickness = new Thickness(1);
+                Padding = new Thickness(12);
+                Tag = "GQ_Interactive";
+                Effect = new DropShadowEffect
+                {
+                    Color = Colors.Black,
+                    Opacity = 0.36,
+                    BlurRadius = 18,
+                    ShadowDepth = 6
+                };
+
+                int total = todayTasks.Count;
+                int done = todayTasks.Count(t => t.Status == GuoQianDesk.Core.Models.TaskStatus.Done);
+                var nextPending = todayTasks.FirstOrDefault(t => t.Status == GuoQianDesk.Core.Models.TaskStatus.Pending);
+                var activeBound = boundTaskId.HasValue
+                    ? todayTasks.FirstOrDefault(t => t.RealTaskId == boundTaskId.Value && t.Status == GuoQianDesk.Core.Models.TaskStatus.Pending)
+                    : null;
+
+                var col = new StackPanel { Orientation = Orientation.Vertical };
+
+                // 1. 顶部标题与小窗按钮
+                var topRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+                topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                topRow.Children.Add(new Ellipse
+                {
+                    Width = 7,
+                    Height = 7,
+                    Fill = OrchardTheme.Brush(isFocusLocked || (total > 0 && done == total) ? palette.IslandGlowEnd : palette.IslandMuted),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 6, 0)
+                });
+
+                var headTitle = new TextBlock
+                {
+                    Text = isFocusLocked ? "专注计时中" : (total > 0 && done == total ? "今日待办已全部完成" : "今日完成进度"),
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(palette.IslandInk),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(headTitle, 1);
+                topRow.Children.Add(headTitle);
+
+                if (isFocusLocked)
+                {
+                    var miniChip = new Border
+                    {
+                        CornerRadius = new CornerRadius(10),
+                        Background = OrchardTheme.Brush(Colors.White, 0.10),
+                        Padding = new Thickness(7, 2.5, 7, 2.5),
+                        Child = new TextBlock
+                        {
+                            Text = "小窗",
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 9.5,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = OrchardTheme.Brush(palette.IslandInk)
+                        }
+                    };
+                    var miniBtn = OrchardTheme.CreateBareButton(miniChip, "缩小为桌面迷你灵动胶囊", onClick: () =>
+                    {
+                        onClose();
+                        onShrinkToMiniPill();
+                    });
+                    Grid.SetColumn(miniBtn, 2);
+                    topRow.Children.Add(miniBtn);
+                }
+                else
+                {
+                    var countTb = new TextBlock
+                    {
+                        Text = $"{done} / {total}",
+                        FontFamily = OrchardTheme.MonoFont,
+                        FontSize = 11,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = OrchardTheme.Brush(palette.IslandMuted),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Grid.SetColumn(countTb, 2);
+                    topRow.Children.Add(countTb);
+                }
+                col.Children.Add(topRow);
+
+                // 2. 四段分类进度轨（项目 · 习惯 · 日常 · 逾期）
+                var segGrid = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 10) };
+                foreach (var fk in FruitKindExtensions.All)
+                {
+                    var capturedFk = fk;
+                    int segDone;
+                    int segTotal;
+                    double segRatio;
+                    bool isWarn = false;
+
+                    if (capturedFk == FruitKind.Lemon)
+                    {
+                        var lemons = todayTasks.Where(t => t.FruitKind == FruitKind.Lemon).ToList();
+                        int pendingOv = Math.Max(overdueCount, lemons.Count(t => t.Status == GuoQianDesk.Core.Models.TaskStatus.Pending));
+                        segDone = lemons.Count(t => t.Status == GuoQianDesk.Core.Models.TaskStatus.Done);
+                        segTotal = pendingOv + segDone;
+                        isWarn = pendingOv > 0;
+                        segRatio = !isWarn ? 1.0 : Math.Max(0.20, segTotal > 0 ? (double)segDone / segTotal : 0.0);
+                    }
+                    else
+                    {
+                        var matching = todayTasks.Where(t => t.FruitKind == capturedFk).ToList();
+                        segDone = matching.Count(t => t.Status == GuoQianDesk.Core.Models.TaskStatus.Done);
+                        segTotal = matching.Count;
+                        segRatio = segTotal > 0 ? (double)segDone / segTotal : 0.0;
+                    }
+
+                    var segStack = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(2, 0, 2, 0) };
+                    var track = new Grid { Height = 3, Margin = new Thickness(0, 0, 0, 5) };
+                    track.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(1.5),
+                        Background = OrchardTheme.Brush(Colors.White, 0.12)
+                    });
+                    if (segRatio > 0.01)
+                    {
+                        var barSplit = new Grid();
+                        barSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(segRatio, GridUnitType.Star) });
+                        barSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001, 1.0 - segRatio), GridUnitType.Star) });
+                        var fillBar = new Border
+                        {
+                            CornerRadius = new CornerRadius(1.5),
+                            Background = OrchardTheme.Brush(isWarn ? OrchardTheme.Hex("#FACC15") : palette.IslandGlowEnd)
+                        };
+                        Grid.SetColumn(fillBar, 0);
+                        barSplit.Children.Add(fillBar);
+                        track.Children.Add(barSplit);
+                    }
+                    segStack.Children.Add(track);
+
+                    var metaRow = new Grid();
+                    metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var em = FruitVectorRenderer.CreateFruitEmblem(capturedFk, 10, FruitVisualMode.Flat, palette, solo: true, tiny: true);
+                    em.Margin = new Thickness(0, 0, 3, 0);
+                    Grid.SetColumn(em, 0);
+                    metaRow.Children.Add(em);
+
+                    var roleTb = new TextBlock
+                    {
+                        Text = capturedFk.RoleTag(),
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = OrchardTheme.Brush(palette.IslandMuted),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Grid.SetColumn(roleTb, 1);
+                    metaRow.Children.Add(roleTb);
+
+                    string statusStr = capturedFk == FruitKind.Lemon
+                        ? (isWarn ? overdueCount.ToString(CultureInfo.InvariantCulture) : "✓")
+                        : (segTotal > 0 && segDone == segTotal ? "✓" : $"{segDone}/{segTotal}");
+                    var statTb = new TextBlock
+                    {
+                        Text = statusStr,
+                        FontFamily = OrchardTheme.MonoFont,
+                        FontSize = 9,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = OrchardTheme.Brush(
+                            statusStr == "✓" ? palette.IslandGlowEnd : (isWarn ? OrchardTheme.Hex("#FACC15") : palette.IslandMuted)),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Grid.SetColumn(statTb, 2);
+                    metaRow.Children.Add(statTb);
+
+                    segStack.Children.Add(metaRow);
+                    segGrid.Children.Add(OrchardTheme.CreateBareButton(
+                        new Border { Padding = new Thickness(3, 2, 3, 2), Background = Brushes.Transparent, Child = segStack },
+                        $"查看「{capturedFk.RoleTag()}」分类",
+                        onClick: () =>
+                        {
+                            onClose();
+                            onSelectCategory(capturedFk);
+                        }));
+                }
+                col.Children.Add(segGrid);
+
+                // 3. 中部黑曜石状态槽
+                var wellCol = new StackPanel { Orientation = Orientation.Vertical };
+                if (isFocusLocked)
+                {
+                    double totalSecs = Math.Max(60.0, activeFocusMinutes * 60.0);
+                    double elapsedRatio = Math.Clamp((totalSecs - Math.Max(0, remainingSeconds)) / totalSecs, 0.04, 1.0);
+
+                    var r1 = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+                    r1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    r1.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    r1.Children.Add(new TextBlock
+                    {
+                        Text = !string.IsNullOrWhiteSpace(boundTaskTitle) ? boundTaskTitle! : "专注计时",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 11,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = OrchardTheme.Brush(palette.IslandInk),
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+
+                    _clockTb = new TextBlock
+                    {
+                        Text = $"{Math.Max(0, remainingSeconds) / 60:D2}:{Math.Max(0, remainingSeconds) % 60:D2}",
+                        FontFamily = OrchardTheme.MonoFont,
+                        FontSize = 12,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = OrchardTheme.Brush(palette.IslandGlowEnd),
+                        Margin = new Thickness(6, 0, 0, 0)
+                    };
+                    Grid.SetColumn(_clockTb, 1);
+                    r1.Children.Add(_clockTb);
+                    wellCol.Children.Add(r1);
+
+                    var progTrack = new Grid { Height = 3, Margin = new Thickness(0, 0, 0, 6) };
+                    progTrack.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(1.5),
+                        Background = OrchardTheme.Brush(Colors.White, 0.10)
+                    });
+                    var progSplit = new Grid();
+                    _focusFillCol = new ColumnDefinition { Width = new GridLength(elapsedRatio, GridUnitType.Star) };
+                    _focusRestCol = new ColumnDefinition { Width = new GridLength(Math.Max(0.001, 1.0 - elapsedRatio), GridUnitType.Star) };
+                    progSplit.ColumnDefinitions.Add(_focusFillCol);
+                    progSplit.ColumnDefinitions.Add(_focusRestCol);
+                    var progBar = new Border
+                    {
+                        CornerRadius = new CornerRadius(1.5),
+                        Background = new LinearGradientBrush(palette.IslandGlowStart, palette.IslandGlowEnd, new Point(0, 0.5), new Point(1, 0.5))
+                    };
+                    Grid.SetColumn(progBar, 0);
+                    progSplit.Children.Add(progBar);
+                    progTrack.Children.Add(progSplit);
+                    wellCol.Children.Add(progTrack);
+
+                    var r2 = new Grid();
+                    r2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    r2.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    int minsLeft = Math.Max(1, (Math.Max(0, remainingSeconds) + 59) / 60);
+                    _minsLeftTb = new TextBlock
+                    {
+                        Text = $"剩余约 {minsLeft} 分钟",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 9.8,
+                        Foreground = OrchardTheme.Brush(palette.IslandMuted)
+                    };
+                    r2.Children.Add(_minsLeftTb);
+
+                    _pctTb = new TextBlock
+                    {
+                        Text = $"{(int)Math.Round(elapsedRatio * 100.0)}%",
+                        FontFamily = OrchardTheme.MonoFont,
+                        FontSize = 9.8,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = OrchardTheme.Brush(palette.IslandMuted)
+                    };
+                    Grid.SetColumn(_pctTb, 1);
+                    r2.Children.Add(_pctTb);
+                    wellCol.Children.Add(r2);
+                }
+                else
+                {
+                    var nextRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 7) };
+                    nextRow.Children.Add(new TextBlock
+                    {
+                        Text = "›",
+                        FontFamily = OrchardTheme.MonoFont,
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = OrchardTheme.Brush(palette.IslandGlowEnd),
+                        Margin = new Thickness(0, 0, 5, 0)
+                    });
+                    string nextSummary = nextPending != null
+                        ? (TimeZoneHelper.Hm(nextPending.EffectiveIso, timeZone) is string hm ? $"{hm} {nextPending.Title}" : nextPending.Title)
+                        : (total > 0 ? $"今日 {total} 项待办已全部清空" : "暂无今日待办，底部回车即可快速添加");
+                    nextRow.Children.Add(new TextBlock
+                    {
+                        Text = nextSummary,
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.Medium,
+                        Foreground = OrchardTheme.Brush(nextPending != null || total > 0 ? palette.IslandInk : palette.IslandMuted),
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        MaxWidth = 268
+                    });
+                    wellCol.Children.Add(nextRow);
+
+                    var durRow = new Grid();
+                    durRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    durRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    durRow.Children.Add(new TextBlock
+                    {
+                        Text = "番茄时长",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 9.8,
+                        Foreground = OrchardTheme.Brush(palette.IslandMuted),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+
+                    var chips = new StackPanel { Orientation = Orientation.Horizontal };
+                    foreach (int mins in new[] { 15, 25, 45 })
+                    {
+                        int capturedM = mins;
+                        bool active = focusDurationMinutes == capturedM;
+                        var chip = new Border
+                        {
+                            CornerRadius = new CornerRadius(9),
+                            Background = active ? OrchardTheme.Brush(palette.IslandGlowEnd) : OrchardTheme.Brush(Colors.White, 0.08),
+                            Padding = new Thickness(7, 2.5, 7, 2.5),
+                            Margin = new Thickness(4, 0, 0, 0),
+                            Child = new TextBlock
+                            {
+                                Text = $"{capturedM}分",
+                                FontFamily = OrchardTheme.MonoFont,
+                                FontSize = 9.5,
+                                FontWeight = active ? FontWeights.Bold : FontWeights.Medium,
+                                Foreground = OrchardTheme.Brush(active ? OrchardTheme.Hex("#081C13") : palette.IslandMuted)
+                            }
+                        };
+                        chips.Children.Add(OrchardTheme.CreateBareButton(chip, $"设定番茄时长为 {capturedM} 分钟", onClick: () => onChangeFocusMinutes(capturedM)));
+                    }
+                    Grid.SetColumn(chips, 1);
+                    durRow.Children.Add(chips);
+                    wellCol.Children.Add(durRow);
+                }
+
+                col.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    Background = OrchardTheme.Brush(palette.IslandWellBg),
+                    BorderBrush = OrchardTheme.Brush(Colors.White, 0.08),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(10, 8.5, 10, 8.5),
+                    Margin = new Thickness(0, 0, 0, 10),
+                    Child = wellCol
+                });
+
+                // 4. 底部等宽双操作按钮
+                var btnGrid = new Grid();
+                btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+                btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                if (isFocusLocked)
+                {
+                    var leftBox = new Border
+                    {
+                        Height = 30,
+                        CornerRadius = new CornerRadius(8),
+                        Background = OrchardTheme.Brush(activeBound != null ? palette.IslandGlowEnd : palette.IslandInk),
+                        Child = new TextBlock
+                        {
+                            Text = activeBound != null ? "✓ 完成任务" : "今日小结",
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 11,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = OrchardTheme.HexBrush("#081A12"),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center
+                        }
+                    };
+                    var leftBtn = OrchardTheme.CreateBareButton(leftBox, onClick: () =>
+                    {
+                        if (activeBound != null)
+                        {
+                            onCompleteBoundTask(activeBound);
+                            onClose();
+                        }
+                        else
+                        {
+                            onClose();
+                            onOpenDailySummary();
+                        }
+                    });
+                    Grid.SetColumn(leftBtn, 0);
+                    btnGrid.Children.Add(leftBtn);
+
+                    var rightBox = new Border
+                    {
+                        Height = 30,
+                        CornerRadius = new CornerRadius(8),
+                        Background = OrchardTheme.Brush(Colors.White, 0.10),
+                        BorderBrush = OrchardTheme.Brush(Colors.White, 0.10),
+                        BorderThickness = new Thickness(1),
+                        Child = new TextBlock
+                        {
+                            Text = "结束专注",
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 11,
+                            FontWeight = FontWeights.Medium,
+                            Foreground = OrchardTheme.Brush(palette.IslandInk),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center
+                        }
+                    };
+                    var rightBtn = OrchardTheme.CreateBareButton(rightBox, onClick: () =>
+                    {
+                        onStopFocus();
+                        onClose();
+                    });
+                    Grid.SetColumn(rightBtn, 2);
+                    btnGrid.Children.Add(rightBtn);
+                }
+                else
+                {
+                    var leftBox = new Border
+                    {
+                        Height = 30,
+                        CornerRadius = new CornerRadius(8),
+                        Background = OrchardTheme.Brush(palette.IslandInk),
+                        Child = new TextBlock
+                        {
+                            Text = $"开始 {focusDurationMinutes}分 专注",
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 11,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = OrchardTheme.HexBrush("#111312"),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center
+                        }
+                    };
+                    var leftBtn = OrchardTheme.CreateBareButton(leftBox, onClick: () => onStartFocus(nextPending));
+                    Grid.SetColumn(leftBtn, 0);
+                    btnGrid.Children.Add(leftBtn);
+
+                    var rightBox = new Border
+                    {
+                        Height = 30,
+                        CornerRadius = new CornerRadius(8),
+                        Background = OrchardTheme.Brush(Colors.White, 0.10),
+                        BorderBrush = OrchardTheme.Brush(Colors.White, 0.10),
+                        BorderThickness = new Thickness(1),
+                        Child = new TextBlock
+                        {
+                            Text = "今日小结",
+                            FontFamily = OrchardTheme.PrimaryFont,
+                            FontSize = 11,
+                            FontWeight = FontWeights.Medium,
+                            Foreground = OrchardTheme.Brush(palette.IslandInk),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center
+                        }
+                    };
+                    var rightBtn = OrchardTheme.CreateBareButton(rightBox, onClick: () =>
+                    {
+                        onClose();
+                        onOpenDailySummary();
+                    });
+                    Grid.SetColumn(rightBtn, 2);
+                    btnGrid.Children.Add(rightBtn);
+                }
+
+                col.Children.Add(btnGrid);
+                Child = col;
+            }
+
+            public void UpdateFocusTick(int remainingSeconds, int durationMinutes, string? boundTaskTitle)
+            {
+                if (!_isFocusLocked) return;
+                double totalSecs = Math.Max(60.0, durationMinutes * 60.0);
+                double ratio = Math.Clamp((totalSecs - Math.Max(0, remainingSeconds)) / totalSecs, 0.04, 1.0);
+                if (_clockTb != null)
+                    _clockTb.Text = $"{Math.Max(0, remainingSeconds) / 60:D2}:{Math.Max(0, remainingSeconds) % 60:D2}";
+                if (_minsLeftTb != null)
+                    _minsLeftTb.Text = $"剩余约 {Math.Max(1, (Math.Max(0, remainingSeconds) + 59) / 60)} 分钟";
+                if (_pctTb != null)
+                    _pctTb.Text = $"{(int)Math.Round(ratio * 100.0)}%";
+                if (_focusFillCol != null && _focusRestCol != null)
+                {
+                    _focusFillCol.Width = new GridLength(ratio, GridUnitType.Star);
+                    _focusRestCol.Width = new GridLength(Math.Max(0.001, 1.0 - ratio), GridUnitType.Star);
+                }
+            }
+        }
 
         // =====================================================================
         // 01. 「抹去」朱砂软胶橡皮擦掉屑擦除胶囊
@@ -1371,71 +2135,20 @@ namespace GuoQianDesk.Windows.Views
                 double approxOriginX = 0.18 + sIdx * 0.22;
                 bool active = current == captured;
 
-                Color bgCol = !active
-                    ? palette.TrayBg
-                    : captured switch
-                    {
-                        WorkspaceCoordinator.ThemeStyle.SolarPaper => OrchardTheme.Hex("#FBF1D8"),
-                        WorkspaceCoordinator.ThemeStyle.EmberNight => OrchardTheme.Hex("#331D17"),
-                        _ => OrchardTheme.Hex("#E9F3EE")
-                    };
-
-                Color iconCol = !active
-                    ? palette.InkFaint
-                    : captured switch
-                    {
-                        WorkspaceCoordinator.ThemeStyle.SolarPaper => OrchardTheme.Hex("#C9851E"),
-                        WorkspaceCoordinator.ThemeStyle.EmberNight => OrchardTheme.Hex("#FF7D54"),
-                        _ => OrchardTheme.Hex("#3E7B67")
-                    };
-
-                Color textCol = !active
-                    ? palette.InkSoft
-                    : captured switch
-                    {
-                        WorkspaceCoordinator.ThemeStyle.SolarPaper => OrchardTheme.Hex("#3E2D14"),
-                        WorkspaceCoordinator.ThemeStyle.EmberNight => OrchardTheme.Hex("#FFE9DC"),
-                        _ => OrchardTheme.Hex("#1E3B31")
-                    };
-
-                Color borderCol = !active
-                    ? palette.Line
-                    : captured switch
-                    {
-                        WorkspaceCoordinator.ThemeStyle.SolarPaper => OrchardTheme.Hex("#DFB86C"),
-                        WorkspaceCoordinator.ThemeStyle.EmberNight => OrchardTheme.Hex("#EF7A63"),
-                        _ => OrchardTheme.Hex("#84B9A6")
-                    };
+                var tp = OrchardPalette.Resolve(captured);
+                Color bgCol = !active ? palette.TrayBg : tp.Bg;
+                Color iconCol = !active ? palette.InkFaint : tp.Brand;
+                Color textCol = !active ? palette.InkSoft : tp.Ink;
+                Color borderCol = !active ? palette.Line : tp.Brand;
 
                 VectorIconKind iconKind = captured switch
                 {
                     WorkspaceCoordinator.ThemeStyle.SolarPaper => VectorIconKind.SunDay,
-                    WorkspaceCoordinator.ThemeStyle.EmberNight => VectorIconKind.FlameEmber,
+                    WorkspaceCoordinator.ThemeStyle.EmberNight => VectorIconKind.MoonStars,
                     _ => VectorIconKind.SparkleGlass
                 };
 
                 var pillGrid = new Grid();
-                if (active && captured == WorkspaceCoordinator.ThemeStyle.EmberNight)
-                {
-                    var emberGlow = new RadialGradientBrush
-                    {
-                        Center = new Point(0.5, 1.0),
-                        GradientOrigin = new Point(0.5, 1.0),
-                        RadiusX = 0.7,
-                        RadiusY = 0.9,
-                        GradientStops = new GradientStopCollection
-                        {
-                            new GradientStop(OrchardTheme.Hex("#FF7D54", 0.36), 0.0),
-                            new GradientStop(Colors.Transparent, 1.0)
-                        }
-                    };
-                    pillGrid.Children.Add(new Border
-                    {
-                        CornerRadius = new CornerRadius(12),
-                        Background = emberGlow,
-                        IsHitTestVisible = false
-                    });
-                }
 
                 var labelStack = new StackPanel
                 {

@@ -32,7 +32,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
         // 挂载标准隐藏式主菜单，确保 `.accessory` 模式下全局输入框 `⌘C / ⌘V / ⌘X / ⌘A / ⌘Z` 沿 Responder Chain 正常派发
         installStandardMainMenu()
 
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.4.0"
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.0.0"
         let args = CommandLine.arguments
 
         // 六色东方文房主题画廊与定制设置工坊 2x Retina 验收快照导出：`--render-design-showcase <out_dir>`
@@ -768,7 +768,6 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
             LazyVGrid(columns: gridCols, spacing: 18) {
                 ForEach(styles, id: \.rawValue) { style in
                     if let st = storesByStyle[style] {
-                        let tp = OrchardPalette.resolve(style)
                         VStack(spacing: 7) {
                             StickerRootView(store: st)
                                 .frame(width: compactSize.width, height: compactSize.height)
@@ -776,15 +775,15 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
 
                             HStack(spacing: 5) {
                                 Image(systemName: style.iconName)
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(tp.brand)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Color(hex: "#111315"))
                                 Text("\(style.title) · \(style.materialSubtitle)")
-                                    .font(.system(size: 12.5, weight: .bold, design: .serif))
-                                    .foregroundStyle(Color(hex: "#26201B"))
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(Color(hex: "#111315"))
                             }
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.88), in: Capsule())
+                            .padding(.vertical, 4.5)
+                            .background(Color.white.opacity(0.92), in: Capsule())
                         }
                     }
                 }
@@ -793,7 +792,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
         .padding(22)
         .background(
             LinearGradient(
-                colors: [Color(hex: "#EAE4D8"), Color(hex: "#DDD6C8")],
+                colors: [Color(hex: "#F1F3F6"), Color(hex: "#E6E9EF")],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
@@ -804,13 +803,13 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
         )
         saveViewPNG(galleryView, size: gallerySize, isDark: false, to: outRoot.appendingPathComponent("six-themes-showcase.png").path)
 
-        // 2. 五分栏定制设置工坊（外观画廊页 + 桌面操控页 + 存储云端页）
-        if let festiveStore = storesByStyle[.festiveGilded] {
-            let fp = OrchardPalette.resolve(.festiveGilded)
+        // 2. 五分栏定制设置工坊（默认纯净浅白 Atlas 主题：外观画廊页 + 桌面操控页 + 存储云端页）
+        if let defaultStore = storesByStyle[.solarPaper] {
+            let fp = OrchardPalette.resolve(.solarPaper)
             let settingsSize = NSSize(width: 388, height: 528)
 
             saveViewPNG(
-                StorageSettingsSheet(store: festiveStore, palette: fp, initialTab: .appearance, onOpenBirthdayPoster: {}, onClose: {})
+                StorageSettingsSheet(store: defaultStore, palette: fp, initialTab: .appearance, onOpenBirthdayPoster: nil, onClose: {})
                     .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous).strokeBorder(fp.lineStrong, lineWidth: 1)),
                 size: settingsSize,
@@ -819,7 +818,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
             )
 
             saveViewPNG(
-                StorageSettingsSheet(store: festiveStore, palette: fp, initialTab: .desktop, onOpenBirthdayPoster: {}, onClose: {})
+                StorageSettingsSheet(store: defaultStore, palette: fp, initialTab: .desktop, onOpenBirthdayPoster: nil, onClose: {})
                     .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous).strokeBorder(fp.lineStrong, lineWidth: 1)),
                 size: settingsSize,
@@ -828,7 +827,7 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
             )
 
             saveViewPNG(
-                StorageSettingsSheet(store: festiveStore, palette: fp, initialTab: .storage, onOpenBirthdayPoster: {}, onClose: {})
+                StorageSettingsSheet(store: defaultStore, palette: fp, initialTab: .storage, onOpenBirthdayPoster: nil, onClose: {})
                     .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous).strokeBorder(fp.lineStrong, lineWidth: 1)),
                 size: settingsSize,
@@ -836,11 +835,11 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
                 to: outRoot.appendingPathComponent("settings-studio-storage.png").path
             )
 
-            // 3. 顶栏定制宣纸快捷控制匣（取代原生系统灰底 Menu）
+            // 3. 顶栏定制快捷菜单弹层
             let controlSize = NSSize(width: 294, height: 428)
             saveViewPNG(
                 OrchardControlCenterPopover(
-                    store: festiveStore,
+                    store: defaultStore,
                     palette: fp,
                     isMenuBarPopover: false,
                     shouldShowBirthdayFeatures: false,
@@ -861,15 +860,15 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
                 to: outRoot.appendingPathComponent("control-center-popover.png").path
             )
 
-            // 4. 全站零系统默认控件矩阵（宋韵节气历法选日匣 + 十二时辰日晷选时器 + 右键任务快捷卡 + 顶栏状态栏快控匣）
-            let sampleDate = TimeZoneHelper.instant(year: 2026, month: 12, day: 26, hour: 14, minute: 30, in: festiveStore.activeTimeZone)
-            let sampleTask = festiveStore.todayTasks.first(where: { $0.status == .pending }) ?? TaskItem(id: 1, title: "准备下午项目进度汇报", priority: 2)
+            // 4. 全站现代定制控件矩阵（选日器 + 24h 选时器 + 右键任务菜单 + 菜单栏快捷卡）
+            let sampleDate = TimeZoneHelper.instant(year: 2026, month: 12, day: 26, hour: 14, minute: 30, in: defaultStore.activeTimeZone)
+            let sampleTask = defaultStore.todayTasks.first(where: { $0.status == .pending }) ?? TaskItem(id: 1, title: "准备下午项目进度汇报", priority: 2)
             let instrumentsBoard = HStack(alignment: .top, spacing: 16) {
                 VStack(spacing: 14) {
                     OrchardAlmanacDatePopover(
                         selection: .constant(sampleDate),
-                        timeZone: festiveStore.activeTimeZone,
-                        todayYMD: festiveStore.todayYMD,
+                        timeZone: defaultStore.activeTimeZone,
+                        todayYMD: defaultStore.todayYMD,
                         isDueAccent: false,
                         palette: fp,
                         onPicked: {}
@@ -877,24 +876,24 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
                     .orchardPopoverChrome(palette: fp)
                     .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous).strokeBorder(fp.lineStrong, lineWidth: 1))
-                    .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
+                    .shadow(color: Color.black.opacity(0.10), radius: 10, y: 4)
 
                     OrchardShichenTimePopover(
                         selection: .constant(sampleDate),
-                        timeZone: festiveStore.activeTimeZone,
+                        timeZone: defaultStore.activeTimeZone,
                         palette: fp,
                         onDone: {}
                     )
                     .orchardPopoverChrome(palette: fp)
                     .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous).strokeBorder(fp.lineStrong, lineWidth: 1))
-                    .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
+                    .shadow(color: Color.black.opacity(0.10), radius: 10, y: 4)
                 }
 
                 OrchardTaskActionPopover(
                     task: sampleTask,
-                    lists: festiveStore.lists,
-                    todayYMD: festiveStore.todayYMD,
+                    lists: defaultStore.lists,
+                    todayYMD: defaultStore.todayYMD,
                     overdueDays: 0,
                     isSubtasksExpanded: false,
                     activeQuadrant: nil,
@@ -913,10 +912,10 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
                 .orchardPopoverChrome(palette: fp)
                 .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous).strokeBorder(fp.lineStrong, lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
+                .shadow(color: Color.black.opacity(0.10), radius: 10, y: 4)
 
                 OrchardMenuBarQuickPopoverView(
-                    store: festiveStore,
+                    store: defaultStore,
                     onDismiss: {},
                     onToggleSticker: {},
                     onOpenQuickCapture: {},
@@ -927,12 +926,12 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
                 .orchardPopoverChrome(palette: fp)
                 .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous).strokeBorder(fp.lineStrong, lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
+                .shadow(color: Color.black.opacity(0.10), radius: 10, y: 4)
             }
             .padding(22)
             .background(
                 LinearGradient(
-                    colors: [Color(hex: "#EFE7D9"), Color(hex: "#E1D7C6")],
+                    colors: [Color(hex: "#F1F3F6"), Color(hex: "#E6E9EF")],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
@@ -945,13 +944,13 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
                 to: outRoot.appendingPathComponent("bespoke-pickers-and-menus.png").path
             )
 
-            // 5. 「清单签板（Signboard · solo 山楂）」主工作台展卷态
-            festiveStore.desktopStage = .expanded
-            festiveStore.primaryTab = .lists
-            festiveStore.basketFilter = .fruit(.tanghulu)
+            // 5. 清单单行分类过滤 + 扁平列表展示
+            defaultStore.desktopStage = .expanded
+            defaultStore.primaryTab = .lists
+            defaultStore.basketFilter = .fruit(.tanghulu)
             let expandedSize = FloatingStickerPanel.size(for: .expanded)
             saveViewPNG(
-                StickerRootView(store: festiveStore)
+                StickerRootView(store: defaultStore)
                     .frame(width: expandedSize.width, height: expandedSize.height),
                 size: expandedSize,
                 isDark: false,

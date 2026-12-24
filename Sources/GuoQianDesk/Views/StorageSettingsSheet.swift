@@ -100,7 +100,7 @@ public struct StorageSettingsSheet: View {
                 HStack(spacing: 7) {
                     FruitEmblemCanvas(kind: .tanghulu, size: 19, mode: .flat, solo: true, palette: palette)
                     Text("果签 · 设置")
-                        .font(.system(size: 13.5, weight: .bold, design: .serif))
+                        .font(.system(size: 13.5, weight: .bold))
                         .foregroundStyle(palette.ink)
 
                     HStack(spacing: 4) {
@@ -184,7 +184,7 @@ public struct StorageSettingsSheet: View {
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(palette.brand)
                             Text("文件夹里已有果签数据")
-                                .font(.system(size: 12.5, weight: .bold, design: .serif))
+                                .font(.system(size: 12.5, weight: .bold))
                                 .foregroundStyle(palette.ink)
                             Spacer()
                             OrchardCloseButton(palette: palette) {
@@ -274,23 +274,7 @@ public struct StorageSettingsSheet: View {
 
     @ViewBuilder
     private var themeBackdropMotif: some View {
-        switch store.themeStyle {
-        case .morningGlass:
-            RuKilnIceCrackleOverlay()
-        case .bambooGrove:
-            BambooLaidScreenOverlay()
-        case .festiveGilded:
-            ZStack {
-                MulberryFiberOverlay(tint: palette.inkFaint)
-                GoldLeafFleckOverlay()
-            }
-        case .emberNight:
-            BrushedWalnutLacquerOverlay()
-        case .indigoStarlight:
-            SilverStarlightFleckOverlay()
-        case .solarPaper:
-            MulberryFiberOverlay(tint: palette.inkFaint)
-        }
+        EmptyView()
     }
 
     // MARK: - Tab 1: 外观与主题（2×3 画廊级东方文房实景主题卡 + 瓷珠滑轨 + 专注拨轮）
@@ -1036,11 +1020,11 @@ public struct StorageSettingsSheet: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
                     Text("✦ \(store.birthdayProfile.scrollHeadline)")
-                        .font(.system(size: 14, weight: .bold, design: .serif))
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(palette.brand)
                     Spacer()
                     Text("专属印章「\(store.birthdayProfile.sealText)」")
-                        .font(.system(size: 9.5, weight: .bold, design: .serif))
+                        .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(palette.goldInk)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
@@ -1051,7 +1035,7 @@ public struct StorageSettingsSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(store.birthdayProfile.blessingLines, id: \.self) { line in
                         Text(line)
-                            .font(.system(size: 11, weight: .medium, design: .serif))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(palette.inkSoft)
                     }
                 }
@@ -1065,11 +1049,11 @@ public struct StorageSettingsSheet: View {
 
                 HStack {
                     Text("—— \(store.birthdayProfile.senderSignature)")
-                        .font(.system(size: 10, weight: .semibold, design: .serif))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(palette.inkSoft)
                     Spacer()
                     Text("✦ 12 月 26 日 · 生日特别定制")
-                        .font(.system(size: 9.5, weight: .bold, design: .serif))
+                        .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(palette.goldInk)
                 }
 
@@ -1201,7 +1185,7 @@ public struct StorageSettingsSheet: View {
                 Spacer()
                 if let badge = trailingBadge {
                     Text(badge)
-                        .font(.system(size: 9.2, weight: .semibold, design: .serif))
+                        .font(.system(size: 9.2, weight: .semibold))
                         .foregroundStyle(palette.brand)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
@@ -1480,61 +1464,52 @@ private struct ThemeGalleryPreviewCard: View {
     var body: some View {
         let tp = OrchardPalette.resolve(style)
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 5.5) {
-                // 顶部主题名称与选中朱印
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 4) {
                     Image(systemName: style.iconName)
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(tp.brand)
                     Text(style.title)
-                        .font(.system(size: 11, weight: .bold, design: .serif))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(tp.ink)
                         .lineLimit(1)
                     Spacer(minLength: 2)
                     if isSelected {
                         Text("使用中")
-                            .font(.system(size: 8.2, weight: .bold))
-                            .foregroundStyle(tp.onSeal)
-                            .padding(.horizontal, 5)
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(tp.onBrand)
+                            .padding(.horizontal, 5.5)
                             .padding(.vertical, 1.5)
-                            .background(tp.sealVermilion, in: Capsule())
+                            .background(tp.brand, in: Capsule())
                     }
                 }
 
-                // 内部微缩实景任务卡 + 四果实色/线稿对比度预演
-                VStack(alignment: .leading, spacing: 4) {
+                // 微缩现代界面 + 灵动岛胶囊预演
+                VStack(alignment: .leading, spacing: 4.5) {
                     HStack(spacing: 4) {
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(tp.brand)
-                            .frame(width: 10, height: 10)
-                            .overlay(
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 6, weight: .bold))
-                                    .foregroundStyle(tp.onBrand)
-                            )
-                        Text(style.materialSubtitle)
-                            .font(.system(size: 9.2, weight: .semibold))
-                            .foregroundStyle(tp.ink)
-                            .lineLimit(1)
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(tp.islandBg)
+                                .frame(width: 44, height: 9)
+                            Capsule()
+                                .fill(tp.islandGlowEnd.opacity(0.65))
+                                .frame(width: 24, height: 9)
+                        }
+                        .clipShape(Capsule())
+
                         Spacer(minLength: 0)
+
+                        ForEach(FruitKind.allCases) { fk in
+                            Circle()
+                                .fill(tp.fruitFill(fk))
+                                .frame(width: 5, height: 5)
+                        }
                     }
 
-                    HStack(spacing: 5) {
-                        ForEach(FruitKind.allCases) { fk in
-                            FruitEmblemCanvas(
-                                kind: fk,
-                                size: 12,
-                                mode: fk == .lemon ? .line : .flat,
-                                solo: true,
-                                tiny: true,
-                                palette: tp
-                            )
-                        }
-                        Spacer(minLength: 0)
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(tp.stickCore)
-                            .frame(width: 18, height: 2.5)
-                    }
+                    Text(style.materialSubtitle)
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(tp.inkSoft)
+                        .lineLimit(1)
                 }
                 .padding(.horizontal, 7.5)
                 .padding(.vertical, 6)
@@ -1550,35 +1525,15 @@ private struct ThemeGalleryPreviewCard: View {
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                        .fill(tp.bg)
-                    if style == .morningGlass {
-                        RuKilnIceCrackleOverlay()
-                            .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
-                    } else if style == .bambooGrove {
-                        BambooLaidScreenOverlay()
-                            .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
-                    } else if style == .festiveGilded {
-                        GoldLeafFleckOverlay()
-                            .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
-                    } else if style == .indigoStarlight {
-                        SilverStarlightFleckOverlay()
-                            .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
-                    }
-                }
+                RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                    .fill(tp.bg)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
                     .strokeBorder(
                         isSelected ? hostPalette.brand : (isHovered ? tp.lineStrong : tp.line),
-                        lineWidth: isSelected ? 1.55 : 0.95
+                        lineWidth: isSelected ? 1.5 : 0.95
                     )
-            )
-            .shadow(
-                color: isSelected ? hostPalette.brand.opacity(0.22) : Color.black.opacity(hostPalette.isDark ? 0.16 : 0.04),
-                radius: isSelected ? 5 : 2,
-                y: 1.5
             )
         }
         .buttonStyle(OrchardPressScaleStyle())

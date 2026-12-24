@@ -687,7 +687,7 @@ public struct DaylightTimelineView: View {
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(palette.brand)
                     Text(isToday ? "今日时间轴" : "日程时间轴")
-                        .font(.system(size: 10.5, weight: .bold, design: .serif))
+                        .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -798,7 +798,7 @@ public struct DaylightTimelineView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
                         Text("全天")
-                            .font(.system(size: 8.8, weight: .bold, design: .serif))
+                            .font(.system(size: 8.8, weight: .bold))
                             .foregroundStyle(palette.inkSoft)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)

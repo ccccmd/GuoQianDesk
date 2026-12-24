@@ -314,7 +314,7 @@ public struct ProgressSkewerView: View {
     private func skewerOrbMenu(for item: TaskItem, dismiss: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(item.title)
-                .font(.system(size: 10.5, weight: .bold, design: .serif))
+                .font(.system(size: 10.5, weight: .bold))
                 .foregroundStyle(palette.ink)
                 .lineLimit(1)
                 .padding(.horizontal, 8)

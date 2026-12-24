@@ -178,7 +178,7 @@ private struct FloatingReminderBannerView: View {
                     }
 
                     Text("果签提醒 · \(hm)")
-                        .font(.system(size: 10.5, weight: .bold, design: .serif))
+                        .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(palette.brand)
 
                     if store.activeReminderAlerts.count > 1 {

@@ -37,10 +37,10 @@ public struct QuickCaptureBarView: View {
     @FocusState private var isFocused: Bool
 
     private let inspirationPrompts = [
-        "添加待办，回车创建（点＋选日期清单）",
-        "支持直接写时间：明早 9 点开会",
-        "支持写重复周期：每周一三五慢跑",
-        "多条安排？点右侧「AI」自动拆分"
+        "添加待办，回车创建…",
+        "支持自然语言：明早 9 点开会",
+        "支持重复：每周一三五慢跑",
+        "多条事项点右侧 AI 自动拆分"
     ]
 
     public init(
@@ -335,11 +335,12 @@ public struct QuickCaptureBarView: View {
                     showCreatePopover = true
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(showCreatePopover ? palette.brand : palette.inkSoft)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(showCreatePopover ? palette.ink : palette.inkFaint)
+                        .frame(width: 22, height: 22)
                 }
-                .buttonStyle(StationeryIconButtonStyle(palette: palette, isHighlighted: showCreatePopover, size: 22))
-                .help("打开完整表单新建待办（支持选择日期、截止日、时刻、重复与标签）")
+                .buttonStyle(OrchardPressScaleStyle())
+                .help("打开完整表单新建待办")
                 .popover(isPresented: $showCreatePopover, arrowEdge: .top) {
                     let effToday = effectiveBaseTodayYMD
                     let seedYMD = quickDate.map(resolvePresetYMD) ?? effToday
@@ -496,8 +497,15 @@ public struct QuickCaptureBarView: View {
                         HapticsEngine.tick()
                         openPalette()
                     } label: {
-                        OrchardKeycapBadge(["⌘", "K"], palette: palette)
-                            .opacity(isPaletteHovered ? 1.0 : 0.90)
+                        Text("⌘K")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(isPaletteHovered ? palette.ink : palette.inkFaint)
+                            .padding(.horizontal, 5.5)
+                            .frame(height: 20)
+                            .background(
+                                isPaletteHovered ? palette.cardRaised : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                            )
                     }
                     .buttonStyle(OrchardPressScaleStyle())
                     .onHover { isPaletteHovered = $0 }
@@ -505,12 +513,15 @@ public struct QuickCaptureBarView: View {
                 }
             }
         }
-        .padding(.horizontal, 8.5)
-        .frame(height: 32)
-        .background(palette.cardRaised.opacity(0.94), in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
+        .padding(.horizontal, 8)
+        .frame(height: 34)
+        .background(
+            isFocused ? palette.cardRaised : palette.trayBg,
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                .strokeBorder(isFocused ? palette.brand.opacity(0.78) : palette.lineStrong.opacity(0.78), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(isFocused ? palette.lineStrong : palette.line.opacity(0.65), lineWidth: 1)
         )
         .overlay(alignment: .top) {
             if shouldShowFloatingAssistBubble {
@@ -650,46 +661,28 @@ private struct HighlighterTokenChip: View {
     }
 
     var body: some View {
-        let shape = SlantedHighlighterShape(slant: 3.2)
         HStack(spacing: 3.5) {
             if let fk = chip.fruitKind {
-                FruitEmblemCanvas(kind: fk, size: 11.5, mode: .flat, solo: true, tiny: true, palette: palette)
+                FruitEmblemCanvas(kind: fk, size: 10.5, mode: .flat, solo: true, tiny: true, palette: palette)
             } else if chip.kind == .list {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .strokeBorder(strokeTint, lineWidth: 1.1)
-                    .frame(width: 8.5, height: 8.5)
+                    .frame(width: 8, height: 8)
             } else if let ic = microIconName {
                 Image(systemName: ic)
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(strokeTint)
             }
             Text(chip.text)
-                .font(.system(size: 10.2, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(strokeTint)
                 .lineLimit(1)
         }
-        .padding(.leading, 8.5)
-        .padding(.trailing, 7.5)
+        .padding(.horizontal, 7)
         .padding(.vertical, 2.5)
-        .background(
-            ZStack(alignment: .leading) {
-                shape.fill(washTint)
-                // 起笔浓彩水痕边
-                Canvas { (ctx: inout GraphicsContext, size: CGSize) in
-                    var nib = Path()
-                    nib.move(to: CGPoint(x: 4.0, y: 1.5))
-                    nib.addLine(to: CGPoint(x: 1.2, y: size.height - 1.5))
-                    ctx.stroke(
-                        nib,
-                        with: .color(strokeTint.opacity(0.75)),
-                        style: StrokeStyle(lineWidth: 2.2, lineCap: .round)
-                    )
-                }
-                .frame(width: 6)
-            }
-        )
+        .background(washTint, in: Capsule())
         .overlay(
-            shape.stroke(strokeTint.opacity(0.42), lineWidth: 0.85)
+            Capsule().strokeBorder(strokeTint.opacity(0.32), lineWidth: 0.8)
         )
     }
 }

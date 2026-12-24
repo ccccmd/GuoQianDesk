@@ -26,99 +26,33 @@ public struct CountdownPinnedRibbonView: View {
             HStack(spacing: 6) {
                 ForEach(pinnedItems.prefix(2)) { item in
                     let delta = item.daysDelta(from: todayYMD)
-                    let isBirthdayGift = item.notes.contains("[birthday-gift]") || item.title.contains("生辰") || item.title.contains("生日")
                     Button {
                         HapticsEngine.tick()
                         onOpenCabinet()
                     } label: {
                         HStack(spacing: 5) {
-                            FruitEmblemCanvas(kind: item.fruit_kind, size: 13, mode: .flat, solo: true, tiny: true, palette: palette)
-                            if isBirthdayGift {
-                                Text("✦")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                    .foregroundStyle(palette.goldAccent)
-                            }
+                            FruitEmblemCanvas(kind: item.fruit_kind, size: 11, mode: .flat, solo: true, tiny: true, palette: palette)
                             Text(item.title)
-                                .font(.system(size: 10.5, weight: .bold, design: isBirthdayGift ? .serif : .default))
-                                .foregroundStyle(isBirthdayGift ? palette.goldInk : palette.ink)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(palette.ink)
                                 .lineLimit(1)
 
                             Spacer(minLength: 2)
 
-                            let badgeText: String = {
-                                if isBirthdayGift {
-                                    if delta == 0 {
-                                        return pinnedItems.count >= 2 ? "就在今天" : "生日快乐 · 就在今天"
-                                    } else if delta > 0 {
-                                        let md = BirthdayEditionProfile.embeddedGift.formattedBirthdayLabel
-                                        return pinnedItems.count >= 2 ? "\(delta)天后" : "\(md) · \(delta)天后"
-                                    }
-                                }
-                                return deltaLabel(delta)
-                            }()
-                            Text(badgeText)
-                                .font(.system(size: 10, weight: .bold, design: isBirthdayGift ? .serif : .monospaced))
+                            Text(deltaLabel(delta))
+                                .font(.system(size: 9.8, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
-                                .foregroundStyle(
-                                    (isBirthdayGift && delta == 0)
-                                        ? Color(hex: "#FFF8E6")
-                                        : (isBirthdayGift && delta > 0
-                                            ? palette.goldInk
-                                            : (delta == 0 ? palette.onBrand : (delta > 0 ? palette.brand : palette.fruitCat(.bread))))
-                                )
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(
-                                    (isBirthdayGift && delta == 0)
-                                        ? AnyShapeStyle(
-                                            LinearGradient(
-                                                colors: [Color(hex: "#BA261E"), Color(hex: "#C98D26")],
-                                                startPoint: .leading,
-                                                endPoint: .trailing
-                                            )
-                                        )
-                                        : (isBirthdayGift && delta > 0
-                                            ? AnyShapeStyle(palette.goldSoft)
-                                            : AnyShapeStyle(delta == 0 ? palette.brand : (delta > 0 ? palette.brandSoft : palette.fruitTone(.lemon)))),
-                                    in: RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .strokeBorder(
-                                            (isBirthdayGift && delta > 0) ? palette.goldAccent.opacity(0.58) : Color.clear,
-                                            lineWidth: 0.8
-                                        )
-                                )
+                                .foregroundStyle(delta == 0 ? palette.statusJade : palette.inkSoft)
                         }
                         .padding(.horizontal, 8)
-                        .frame(height: 25)
+                        .frame(height: 24)
                         .frame(maxWidth: .infinity)
-                        .background(
-                            isBirthdayGift
-                                ? AnyShapeStyle(
-                                    LinearGradient(
-                                        colors: [palette.goldSoft, palette.card],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                : AnyShapeStyle(palette.card.opacity(0.90)),
-                            in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                                .strokeBorder(
-                                    isBirthdayGift
-                                        ? palette.goldAccent.opacity(0.82)
-                                        : (delta == 0 ? palette.brand.opacity(0.65) : palette.line),
-                                    lineWidth: isBirthdayGift ? 1.15 : 1
-                                )
-                        )
+                        .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .holoTiltShimmer(maxDegrees: 4, shimmerOpacity: 0.16, cornerRadius: OrchardRadius.s, shimmerTint: palette.rimSheen)
-                    .help("\(item.badgeSummary(from: todayYMD))（目标日：\(item.resolvedTargetYMD(from: todayYMD))，点击管理倒数日与纪念日）")
+                    .help("\(item.badgeSummary(from: todayYMD))（点击管理倒数日）")
                 }
             }
         }
@@ -279,7 +213,7 @@ public struct CountdownCabinetSheetView: View {
                 VStack(spacing: 6) {
                     FruitEmblemCanvas(kind: .tanghulu, size: 22, mode: .flat, solo: true, palette: palette)
                     Text("还没有添加倒数日或纪念日")
-                        .font(.system(size: 11, weight: .bold, design: .serif))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(palette.inkSoft)
                     Text("添加考试、截止日或生日纪念日，重要日子一眼就能看到")
                         .font(.system(size: 10, weight: .medium))
@@ -309,7 +243,7 @@ public struct CountdownCabinetSheetView: View {
                                             .lineLimit(1)
                                         if isBirthdayGift {
                                             Text("12月26日 生日")
-                                                .font(.system(size: 9, weight: .bold, design: .serif))
+                                                .font(.system(size: 9, weight: .bold))
                                                 .foregroundStyle(palette.goldInk)
                                                 .lineLimit(1)
                                                 .fixedSize(horizontal: true, vertical: false)

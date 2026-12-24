@@ -206,7 +206,7 @@ private struct QuadrantCellCard: View {
                 )
 
                 Text(quadrant.title)
-                    .font(.system(size: 10.8, weight: .bold, design: .serif))
+                    .font(.system(size: 10.8, weight: .bold))
                     .foregroundStyle(palette.ink)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)

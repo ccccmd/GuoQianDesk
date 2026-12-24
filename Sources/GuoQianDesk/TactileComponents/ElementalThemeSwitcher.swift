@@ -287,7 +287,7 @@ public struct TearOffDayBadge: View {
                     }
 
                     Text(dayNumText)
-                        .font(.system(size: 18, weight: .bold, design: .serif))
+                        .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(isBirthdaySpecialDay ? palette.brand : palette.ink)
                         .contentTransition(reduceMotion ? .identity : .numericText())
                         .frame(width: 40, height: 26)
@@ -439,7 +439,7 @@ public struct TearOffDayBadge: View {
                 Image(systemName: onReplayBirthdayGift != nil ? "gift.fill" : "sparkles")
                     .font(.system(size: 8, weight: .bold))
                 Text(label)
-                    .font(.system(size: 9.5, weight: .bold, design: .serif))
+                    .font(.system(size: 9.5, weight: .bold))
                     .lineLimit(1)
             }
             .foregroundStyle(palette.goldInk)
@@ -474,7 +474,7 @@ public struct TearOffDayBadge: View {
                     .font(.system(size: 8, weight: .bold))
                 if !compactIconOnly {
                     Text(isBirthdaySpecialDay ? "生日" : "贺卡")
-                        .font(.system(size: 9.5, weight: .bold, design: .serif))
+                        .font(.system(size: 9.5, weight: .bold))
                 }
             }
             .foregroundStyle(palette.goldInk)

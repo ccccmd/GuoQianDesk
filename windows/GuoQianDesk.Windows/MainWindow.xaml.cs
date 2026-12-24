@@ -59,6 +59,7 @@ namespace GuoQianDesk.Windows
         private EveningReviewWindow? _activeEveningReviewWindow;
         private int? _highlightedTaskId;
         private bool _isCommandPaletteOpen;
+        private bool _isDynamicIslandPopoverOpen;
         private bool _playMonthDominoFlipOnce;
         private WorkspaceCoordinator.WindowPinMode _lastAppliedPinMode;
         private WorkspaceCoordinator.CardStage _lastAppliedStage;
@@ -67,8 +68,8 @@ namespace GuoQianDesk.Windows
         private bool _pendingRebuildAfterEdit;
         private Point? _pendingWindowDragStart;
 
-        private IFocusTickUpdatable? _activeZipperVisual;
-        private IFocusTickUpdatable? _activeCurtainVisual;
+        private IFocusTickUpdatable? _activeIslandPillVisual;
+        private IFocusTickUpdatable? _activeIslandPopoverVisual;
         private IFocusTickUpdatable? _activePillVisual;
 
         public MainWindow(WorkspaceCoordinator store, bool headlessMode = false)
@@ -220,8 +221,8 @@ namespace GuoQianDesk.Windows
             }
 
             int activeFocusMins = _store.IsFocusLocked ? _store.ActiveFocusSessionMinutes : _store.FocusDurationMinutes;
-            _activeZipperVisual?.UpdateFocusTick(_store.FocusRemainingSeconds, activeFocusMins, _store.FocusBoundTaskTitle);
-            _activeCurtainVisual?.UpdateFocusTick(_store.FocusRemainingSeconds, activeFocusMins, _store.FocusBoundTaskTitle);
+            _activeIslandPillVisual?.UpdateFocusTick(_store.FocusRemainingSeconds, activeFocusMins, _store.FocusBoundTaskTitle);
+            _activeIslandPopoverVisual?.UpdateFocusTick(_store.FocusRemainingSeconds, activeFocusMins, _store.FocusBoundTaskTitle);
             _activePillVisual?.UpdateFocusTick(_store.FocusRemainingSeconds, activeFocusMins, _store.FocusBoundTaskTitle);
             _trayController?.RefreshTrayState();
         }
@@ -895,9 +896,10 @@ namespace GuoQianDesk.Windows
                 else if (e.Key == Key.W)
                 {
                     e.Handled = true;
-                    if (_isCommandPaletteOpen || _store.IsOverdueTriageOpen || _store.IsIncenseCurtainOpen || !string.IsNullOrEmpty(_store.ActiveSealCeremonyTitle))
+                    if (_isCommandPaletteOpen || _isDynamicIslandPopoverOpen || _store.IsOverdueTriageOpen || _store.IsIncenseCurtainOpen || !string.IsNullOrEmpty(_store.ActiveSealCeremonyTitle))
                     {
                         _isCommandPaletteOpen = false;
+                        _isDynamicIslandPopoverOpen = false;
                         _store.SetOverdueTriageOpen(false);
                         _store.SetIncenseCurtainOpen(false);
                         _store.DismissSealCeremony();
@@ -909,7 +911,7 @@ namespace GuoQianDesk.Windows
                     }
                 }
             }
-            else if (e.Key == Key.Escape && (_isCommandPaletteOpen || _store.IsOverdueTriageOpen || _store.IsIncenseCurtainOpen || !string.IsNullOrEmpty(_store.ActiveSealCeremonyTitle)))
+            else if (e.Key == Key.Escape && (_isCommandPaletteOpen || _isDynamicIslandPopoverOpen || _store.IsOverdueTriageOpen || _store.IsIncenseCurtainOpen || !string.IsNullOrEmpty(_store.ActiveSealCeremonyTitle)))
             {
                 e.Handled = true;
                 if (!string.IsNullOrEmpty(_store.ActiveSealCeremonyTitle))
@@ -918,8 +920,11 @@ namespace GuoQianDesk.Windows
                     _isCommandPaletteOpen = false;
                 else if (_store.IsOverdueTriageOpen)
                     _store.SetOverdueTriageOpen(false);
-                else if (_store.IsIncenseCurtainOpen)
+                else if (_isDynamicIslandPopoverOpen || _store.IsIncenseCurtainOpen)
+                {
+                    _isDynamicIslandPopoverOpen = false;
                     _store.SetIncenseCurtainOpen(false);
+                }
                 RebuildCardSurface(includeDropShadow: !_headlessMode);
             }
         }
@@ -1019,8 +1024,8 @@ namespace GuoQianDesk.Windows
 
         public FrameworkElement BuildCardRootVisual(bool includeDropShadow)
         {
-            _activeZipperVisual = null;
-            _activeCurtainVisual = null;
+            _activeIslandPillVisual = null;
+            _activeIslandPopoverVisual = null;
             _activePillVisual = null;
 
             var palette = OrchardPalette.Resolve(_store.CurrentTheme);
@@ -1067,9 +1072,9 @@ namespace GuoQianDesk.Windows
 
             col.Children.Add(new Ellipse
             {
-                Width = 6,
-                Height = 6,
-                Fill = _store.IsFocusLocked ? OrchardTheme.HexBrush("#CFDC5A") : OrchardTheme.Brush(palette.Brand),
+                Width = 5.5,
+                Height = 5.5,
+                Fill = OrchardTheme.Brush(_store.IsFocusLocked ? palette.StatusJade : palette.InkSoft),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(0, 0, 0, 6)
             });
@@ -1082,7 +1087,7 @@ namespace GuoQianDesk.Windows
                 var scale = new ScaleTransform(1.0, 1.0);
                 fruitScales.Add(scale);
 
-                var em = FruitVectorRenderer.CreateFruitEmblem(fk, 14, FruitVisualMode.Flat, palette, solo: true, tiny: true);
+                var em = FruitVectorRenderer.CreateFruitEmblem(fk, 13, FruitVisualMode.Flat, palette, solo: true, tiny: true);
                 em.RenderTransformOrigin = new Point(0.5, 0.5);
                 em.RenderTransform = scale;
 
@@ -1094,10 +1099,11 @@ namespace GuoQianDesk.Windows
                         Background = Brushes.Transparent,
                         Child = em
                     },
-                    $"直达「{fk.Label()}」专属微工坊",
+                    $"查看「{fk.RoleTag()}」清单",
                     onClick: () =>
                     {
-                        _store.EnterFruitAtelier(fk, expandStage: false);
+                        _store.SetBasketFilter(WorkspaceCoordinator.BasketFilter.FromFruit(fk));
+                        _store.SetFruitAtelierActive(false);
                         SwitchStage(WorkspaceCoordinator.CardStage.Expanded);
                     });
                 slotButtons.Add(slotBtn);
@@ -1106,12 +1112,11 @@ namespace GuoQianDesk.Windows
 
             col.Children.Add(new Border
             {
-                Width = 2,
-                Height = 20,
-                CornerRadius = new CornerRadius(1),
-                Background = OrchardTheme.Brush(palette.StickCore),
+                Width = 12,
+                Height = 1,
+                Background = OrchardTheme.Brush(palette.Line),
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 2, 0, 5)
+                Margin = new Thickness(0, 5, 0, 6)
             });
 
             col.Children.Add(new TextBlock
@@ -1197,92 +1202,55 @@ namespace GuoQianDesk.Windows
             var ghostDragCanvas = new Canvas { IsHitTestVisible = false };
             _dragSession.AttachOverlayCanvas(ghostDragCanvas);
 
-            var bodyGrid = new Grid { Margin = new Thickness(12, 10, 12, 10) };
-            for (int r = 0; r < 8; r++)
+            var bodyGrid = new Grid { Margin = new Thickness(13, 10, 13, 10) };
+            for (int r = 0; r < 6; r++)
             {
                 bodyGrid.RowDefinitions.Add(new RowDefinition
                 {
-                    Height = r == 5 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
+                    Height = r == 4 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
                 });
             }
 
-            // Row 0: 顶栏（手撕台历日牌 + 单机/联机灵动豆 + 桌面图钉/贴边/展卷/设置钮）
+            // Row 0: 三段式极简顶栏（左日期锚点 · 中央灵动岛流光胶囊 · 右侧展开与菜单）
             var header = BuildHeaderToolbar(isExpanded, palette);
             header.Margin = new Thickness(0, 0, 0, gap);
             Grid.SetRow(header, 0);
             bodyGrid.Children.Add(header);
 
-            // Row 1: 今日立体竹签进度串 + 到点内联提醒条 + 「吉日倒数签」置顶折角签牌带
-            var topStatusCol = new StackPanel { Orientation = Orientation.Vertical };
-            var skewer = FruitVectorRenderer.CreateProgressSkewer(
-                _store.TodayTasks,
-                _store.ArrivingKeys,
-                palette,
-                maxVisible: isExpanded ? 9 : 7,
-                orbSize: isExpanded ? 23 : 21,
-                onSelectTask: FocusAndHighlightTask,
-                onTapSummaryCounter: OpenDaySummaryPosterDialog,
-                cardRootForCoord: overlayRoot,
-                onReportNextTailSlotNorm: (nx, ny) => _store.UpdateNextSkewerTailSlotNorm(nx, ny),
-                onOpenFruitAtelier: fk =>
+            // Row 1: 准点提醒 / 置顶倒数日轻量条（仅存在时展示）
+            if (_store.ActiveReminderAlerts.Count > 0 || _store.PinnedCountdowns.Count > 0)
+            {
+                var topStatusCol = new StackPanel { Orientation = Orientation.Vertical };
+                if (_store.ActiveReminderAlerts.Count > 0)
                 {
-                    _store.EnterFruitAtelier(fk, expandStage: false);
-                    if (!isExpanded)
-                        SwitchStage(WorkspaceCoordinator.CardStage.Expanded);
-                });
-            topStatusCol.Children.Add(skewer);
+                    var dueAlert = _store.ActiveReminderAlerts[0];
+                    var alertStrip = SmartFolioModulesBuilder.CreateReminderInlineStrip(
+                        dueAlert,
+                        palette,
+                        onComplete: () => _store.CompleteFromReminder(dueAlert),
+                        onSnooze10Min: () => _store.SnoozeReminder(dueAlert, 10),
+                        onDismiss: () => _store.DismissReminderAlert(dueAlert.RealTaskId));
+                    topStatusCol.Children.Add(alertStrip);
+                }
 
-            if (_store.ActiveReminderAlerts.Count > 0)
-            {
-                var dueAlert = _store.ActiveReminderAlerts[0];
-                var alertStrip = SmartFolioModulesBuilder.CreateReminderInlineStrip(
-                    dueAlert,
-                    palette,
-                    onComplete: () => _store.CompleteFromReminder(dueAlert),
-                    onSnooze10Min: () => _store.SnoozeReminder(dueAlert, 10),
-                    onDismiss: () => _store.DismissReminderAlert(dueAlert.RealTaskId));
-                alertStrip.Margin = new Thickness(0, 5, 0, 0);
-                topStatusCol.Children.Add(alertStrip);
+                if (_store.PinnedCountdowns.Count > 0)
+                {
+                    var cdRibbon = SmartFolioModulesBuilder.CreateCountdownPinnedRibbon(
+                        _store.PinnedCountdowns,
+                        _store.TodayYmd,
+                        palette,
+                        OpenCountdownCabinetDialog);
+                    if (_store.ActiveReminderAlerts.Count > 0)
+                        cdRibbon.Margin = new Thickness(0, 5, 0, 0);
+                    topStatusCol.Children.Add(cdRibbon);
+                }
+
+                topStatusCol.Margin = new Thickness(0, 0, 0, gap);
+                Grid.SetRow(topStatusCol, 1);
+                bodyGrid.Children.Add(topStatusCol);
             }
 
-            if (_store.PinnedCountdowns.Count > 0)
-            {
-                var cdRibbon = SmartFolioModulesBuilder.CreateCountdownPinnedRibbon(
-                    _store.PinnedCountdowns,
-                    _store.TodayYmd,
-                    palette,
-                    OpenCountdownCabinetDialog);
-                cdRibbon.Margin = new Thickness(0, 5, 0, 0);
-                topStatusCol.Children.Add(cdRibbon);
-            }
-
-            topStatusCol.Margin = new Thickness(0, 0, 0, gap);
-            Grid.SetRow(topStatusCol, 1);
-            bodyGrid.Children.Add(topStatusCol);
-
-            // Row 2: 黄铜细齿拉链番茄专注舱（静息默认折入智能工具带「专注」胶囊以释放展卷纵向空间；封签中或显式展开时展示）
-            if (_store.IsFocusLocked || (isExpanded && _store.IsFocusZipperExpanded))
-            {
-                var zipper = TactileControlsBuilder.CreateZipperFocusCapsule(
-                    _store.IsFocusLocked,
-                    _store.FocusRemainingSeconds,
-                    _store.IsFocusLocked ? _store.ActiveFocusSessionMinutes : _store.FocusDurationMinutes,
-                    palette,
-                    locked => _store.ToggleFocusZipper(locked),
-                    onOpenIncenseCurtain: () => _store.SetIncenseCurtainOpen(true),
-                    onShrinkToPill: () =>
-                    {
-                        _store.EnterFocusPill();
-                        SwitchStage(WorkspaceCoordinator.CardStage.FocusPill);
-                    },
-                    onCollapseIdleBar: !_store.IsFocusLocked ? () => _store.SetFocusZipperExpanded(false) : null);
-                _activeZipperVisual = zipper as IFocusTickUpdatable;
-                zipper.Margin = new Thickness(0, 0, 0, gap);
-                Grid.SetRow(zipper, 2);
-                bodyGrid.Children.Add(zipper);
-            }
-
-            // Row 3: 日历 / 十二时辰光轴切换区
+            // Row 2: 无外框极简周历 / 月历 / 时间轴
             bool playFlip = _playMonthDominoFlipOnce;
             _playMonthDominoFlipOnce = false;
 
@@ -1345,61 +1313,19 @@ namespace GuoQianDesk.Windows
                     isFoldedMonthBanner: isExpanded);
             }
             calendarSection.Margin = new Thickness(0, 0, 0, gap);
-            Grid.SetRow(calendarSection, 3);
+            Grid.SetRow(calendarSection, 2);
             bodyGrid.Children.Add(calendarSection);
 
-            // Row 4: 展卷态专属磨砂果袋「悬停扇形 3D 鎏金探卡」分类栏 + 四象限/吉日/朝夕理签工具带
+            // Row 3: 展开态单行极简分类胶囊条 + 视图切换带
             if (isExpanded)
             {
-                var filterStack = new StackPanel { Orientation = Orientation.Vertical };
-                var pockets = TactileControlsBuilder.CreateFrostedBasketPocketBar(
-                    _store.SelectedDayPendingByFruit,
-                    _store.SelectedDayTotalPendingCount,
-                    _store.ActiveFilter,
-                    palette,
-                    fk => _store.PreviewTasks(fk, 3),
-                    filter => _store.SetBasketFilter(filter),
-                    cardRootForCoord: overlayRoot,
-                    onSelectFilterWithOrigin: (filter, nx, ny) =>
-                    {
-                        _store.SetBasketFilter(filter);
-                        string hex = filter.Fruit?.DefaultColorHex() ?? "#C23A2E";
-                        _store.TriggerInkBloom(nx, ny, hex);
-                    },
-                    dragSession: _dragSession);
-                filterStack.Children.Add(pockets);
-
-                var smartToolbar = SmartFolioModulesBuilder.CreateExpandedSmartToolbarRow(
-                    _store.ActiveTaskListMode,
-                    _store.Countdowns.Count,
-                    palette,
-                    nextMode =>
-                    {
-                        _store.SetTaskListDisplayMode(nextMode);
-                        if (nextMode == WorkspaceCoordinator.TaskListDisplayMode.Stream && _store.ActiveFilter.Fruit.HasValue)
-                            _store.SetFruitAtelierActive(false);
-                    },
-                    onOpenCountdowns: OpenCountdownCabinetDialog,
-                    onOpenDailyPlan: OpenDailySmartPlanDialog,
-                    onOpenEveningReview: OpenEveningReviewDialog,
-                    showDailyPlanButton: _store.ActiveCalendarMode != WorkspaceCoordinator.CalendarDisplayMode.DaylightTimeline,
-                    showFocusTrigger: !_store.IsFocusLocked && !_store.IsFocusZipperExpanded,
-                    onExpandFocusZipper: () => _store.SetFocusZipperExpanded(true),
-                    currentTheme: _store.CurrentTheme,
-                    onCycleTheme: () => _store.CycleThemeWithCurtain(0.93, 0.44),
-                    dragSession: _dragSession,
-                    activeBasketFruit: _store.ActiveFilter.Fruit,
-                    isFruitAtelierActive: _store.IsFruitAtelierActive,
-                    onSelectFruitAtelier: () => _store.SetFruitAtelierActive(true));
-                smartToolbar.Margin = new Thickness(0, 5.5, 0, 0);
-                filterStack.Children.Add(smartToolbar);
-
-                filterStack.Margin = new Thickness(0, 0, 0, gap);
-                Grid.SetRow(filterStack, 4);
-                bodyGrid.Children.Add(filterStack);
+                var filterBar = BuildMinimalExpandedFilterBar(palette);
+                filterBar.Margin = new Thickness(0, 0, 0, gap);
+                Grid.SetRow(filterBar, 3);
+                bodyGrid.Children.Add(filterBar);
             }
 
-            // Row 5 (*): 四果待办任务串滚动区 ↔ 四果专属微工坊舞台 ↔ 科学四象限（重要 × 紧急）2×2 宣纸宫格
+            // Row 4 (*): 扁平任务列表 ↔ 四象限 ↔ 四果分类专题
             FrameworkElement taskArea;
             if (isExpanded && _store.ActiveTaskListMode == WorkspaceCoordinator.TaskListDisplayMode.QuadrantMatrix)
             {
@@ -1415,11 +1341,7 @@ namespace GuoQianDesk.Windows
                     onToggleComplete: (t, nx, ny) => _store.ToggleComplete(t, nx, ny),
                     onMoveToQuadrant: (t, q) => _store.MoveTaskToQuadrant(t, q),
                     onPinAsCountdown: t => _store.PinTaskAsCountdown(t),
-                    onFocusTask: t =>
-                    {
-                        _store.ToggleFocusZipper(locked: true, taskTitle: t.Title, taskId: t.RealTaskId);
-                        _store.SetIncenseCurtainOpen(true);
-                    },
+                    onFocusTask: t => _store.ToggleFocusZipper(locked: true, taskTitle: t.Title, taskId: t.RealTaskId),
                     onOpenEditor: t => OpenTaskEditorDialog(t),
                     onReschedule: (t, offset) => _store.RescheduleTask(t, offset),
                     onEraseDelete: t => _store.DeleteTaskWithEraser(t));
@@ -1438,94 +1360,108 @@ namespace GuoQianDesk.Windows
             }
             else
             {
-                taskArea = BuildTaskListArea(displayedItems, palette, overlayRoot);
+                taskArea = BuildTaskListArea(displayedItems, visibleDoneCount, palette, overlayRoot);
             }
             taskArea.Margin = new Thickness(0, 0, 0, gap);
-            Grid.SetRow(taskArea, 5);
+            Grid.SetRow(taskArea, 4);
             bodyGrid.Children.Add(taskArea);
 
-            // Row 6: 展卷态底部朱砂软胶橡皮擦一键无损收纳滑轨（保留统计与月历 ✓N）
-            if (isExpanded && visibleDoneCount > 0)
-            {
-                var eraser = TactileControlsBuilder.CreateEraserDeletePill(
-                    $"滑动橡皮擦 · 收纳本页 {visibleDoneCount} 项已完成",
-                    "已收纳折叠",
-                    palette,
-                    26,
-                    () => _store.SweepCompletedTodayWithEraser());
-                eraser.Margin = new Thickness(0, 0, 0, gap);
-                Grid.SetRow(eraser, 6);
-                bodyGrid.Children.Add(eraser);
-            }
-
-            // Row 7: 底部水彩荧光笔实时分词一句话速记框（含灵犀拟签与 Ctrl+K 寻签令入口）
+            // Row 5: 底部单层极简快记框
             var captureBar = CalendarAndCaptureBuilder.CreateQuickCaptureBar(
                 _store.Lists,
                 _store.Tags,
                 _store.ActiveTimeZone,
                 palette,
-                raw =>
-                {
-                    _store.QuickAdd(raw);
-                    _store.TriggerInkBloom(0.45, 0.92, "#C23A2E");
-                },
+                raw => _store.QuickAdd(raw),
                 onOpenPalette: () =>
                 {
                     _isCommandPaletteOpen = true;
                     RebuildCardSurface(includeDropShadow: !_headlessMode);
                 },
                 onOpenAiComposer: seed => OpenAiDraftComposerDialog(seed));
-            Grid.SetRow(captureBar, 7);
+            Grid.SetRow(captureBar, 5);
             bodyGrid.Children.Add(captureBar);
-
-            // 5 层动态视觉合成：水墨洇染层 + 交互舞台 + 钟摆浮卡 + 宋式焚香幕 + 3D 清酸台 + 寻签令 + 昼夜圆幕
-            if (_store.InkBlooms.Count > 0)
-            {
-                overlayRoot.Children.Add(new InkBloomCanvasControl(_store.InkBlooms));
-            }
 
             overlayRoot.Children.Add(bodyGrid);
             overlayRoot.Children.Add(ghostDragCanvas);
 
-            if (_store.ActiveFlight != null)
+            // 灵动岛黑曜石四段分类进度与专注悬浮控制卡
+            if (_isDynamicIslandPopoverOpen || _store.IsIncenseCurtainOpen)
             {
-                overlayRoot.Children.Add(FruitVectorRenderer.CreateFlyingFruitOverlay(
-                    _store.ActiveFlight,
-                    palette,
-                    key => _store.SettleArrivingKey(key)));
-            }
+                var islandBackdrop = new Grid
+                {
+                    Background = OrchardTheme.Brush(Colors.Black, palette.IsDark ? 0.34 : 0.08)
+                };
+                islandBackdrop.MouseLeftButtonDown += (_, e) =>
+                {
+                    if (ReferenceEquals(e.OriginalSource, islandBackdrop))
+                    {
+                        e.Handled = true;
+                        _isDynamicIslandPopoverOpen = false;
+                        _store.SetIncenseCurtainOpen(false);
+                        RebuildCardSurface(includeDropShadow: !_headlessMode);
+                    }
+                };
 
-            if (_store.CelebrationSealVisible)
-            {
-                overlayRoot.Children.Add(FruitVectorRenderer.CreateTodayClearedSeal(palette));
-            }
-
-            if (!string.IsNullOrEmpty(_store.ActiveSealCeremonyTitle))
-            {
-                overlayRoot.Children.Add(FourFruitAteliersBuilder.CreateTanghuluSealCeremonyOverlay(
-                    _store.ActiveSealCeremonyTitle!,
-                    palette,
-                    () => _store.DismissSealCeremony()));
-            }
-
-            if (_store.IsFocusLocked && _store.IsIncenseCurtainOpen)
-            {
-                var curtain = VisualSpectaclesBuilder.CreateIncenseZenCurtain(
+                int activeFocusMins = _store.IsFocusLocked ? _store.ActiveFocusSessionMinutes : _store.FocusDurationMinutes;
+                var islandPopover = TactileControlsBuilder.CreateDynamicIslandPopoverCard(
+                    _store.TodayTasks,
+                    _store.OverdueTriageQueue.Count,
+                    _store.IsFocusLocked,
                     _store.FocusRemainingSeconds,
-                    _store.IsFocusLocked ? _store.ActiveFocusSessionMinutes : _store.FocusDurationMinutes,
+                    _store.FocusDurationMinutes,
+                    activeFocusMins,
                     _store.FocusBoundTaskTitle,
+                    _store.FocusBoundTaskId,
+                    _store.ActiveTimeZone,
                     palette,
-                    onCollapseCurtain: () => _store.SetIncenseCurtainOpen(false),
-                    onShrinkToPill: () =>
+                    onSelectCategory: fk =>
+                    {
+                        if (!isExpanded)
+                            SwitchStage(WorkspaceCoordinator.CardStage.Expanded);
+                        _store.SetBasketFilter(WorkspaceCoordinator.BasketFilter.FromFruit(fk));
+                        _store.SetFruitAtelierActive(fk == FruitKind.Lemon && _store.OverdueTriageQueue.Count > 0);
+                    },
+                    onStartFocus: suggested =>
+                    {
+                        _store.ToggleFocusZipper(
+                            locked: true,
+                            taskTitle: suggested?.Title,
+                            taskId: suggested?.RealTaskId);
+                    },
+                    onStopFocus: () =>
+                    {
+                        _store.ToggleFocusZipper(false);
+                        _store.SetIncenseCurtainOpen(false);
+                    },
+                    onChangeFocusMinutes: mins =>
+                    {
+                        _store.SetFocusDurationMinutes(mins);
+                        RebuildCardSurface(includeDropShadow: !_headlessMode);
+                    },
+                    onCompleteBoundTask: bound =>
+                    {
+                        _store.ToggleComplete(bound);
+                        _store.ToggleFocusZipper(false);
+                        _store.SetIncenseCurtainOpen(false);
+                    },
+                    onShrinkToMiniPill: () =>
                     {
                         _store.SetIncenseCurtainOpen(false);
                         _store.EnterFocusPill();
                         SwitchStage(WorkspaceCoordinator.CardStage.FocusPill);
                     },
-                    onUnlockStop: () => _store.ToggleFocusZipper(false),
-                    animateLoop: !_headlessMode);
-                _activeCurtainVisual = curtain as IFocusTickUpdatable;
-                overlayRoot.Children.Add(curtain);
+                    onOpenDailySummary: OpenDaySummaryPosterDialog,
+                    onClose: () =>
+                    {
+                        _isDynamicIslandPopoverOpen = false;
+                        _store.SetIncenseCurtainOpen(false);
+                        RebuildCardSurface(includeDropShadow: !_headlessMode);
+                    });
+                _activeIslandPopoverVisual = islandPopover as IFocusTickUpdatable;
+                islandPopover.Margin = new Thickness(0, 42, 0, 0);
+                islandBackdrop.Children.Add(islandPopover);
+                overlayRoot.Children.Add(islandBackdrop);
             }
 
             if (_store.IsOverdueTriageOpen && _store.OverdueTriageQueue.Count > 0)
@@ -1535,11 +1471,7 @@ namespace GuoQianDesk.Windows
                     _store.TodayYmd,
                     _store.ActiveTimeZone,
                     palette,
-                    onDecide: (task, decision) =>
-                    {
-                        _store.ApplyTriageDecision(task, decision);
-                        _store.TriggerInkBloom(0.5, 0.52, FruitKind.Lemon.DefaultColorHex());
-                    },
+                    onDecide: (task, decision) => _store.ApplyTriageDecision(task, decision),
                     onClose: () => _store.SetOverdueTriageOpen(false),
                     isCompactStage: !isExpanded));
             }
@@ -1597,12 +1529,143 @@ namespace GuoQianDesk.Windows
                 _store.PaperOpacity,
                 OrchardRadius.L,
                 overlayRoot,
-                trackHoverRim: !_headlessMode,
+                trackHoverRim: false,
                 includeDropShadow: includeDropShadow,
-                visualIntensity: _store.VisualIntensity,
+                visualIntensity: WorkspaceCoordinator.AmbientVisualIntensity.Subtle,
                 particleKind: _store.CurrentAtmosphericParticle,
                 timeZone: _store.ActiveTimeZone,
-                animateAtmosphere: !_headlessMode);
+                animateAtmosphere: false);
+        }
+
+        private FrameworkElement BuildMinimalExpandedFilterBar(OrchardPalette palette)
+        {
+            var bar = new Grid();
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var pillsRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            bool allSel = _store.ActiveFilter.IsAll;
+            var allPill = new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                Background = allSel ? OrchardTheme.Brush(palette.Brand) : OrchardTheme.Brush(palette.TrayBg),
+                Padding = new Thickness(8.5, 3.5, 8.5, 3.5),
+                Margin = new Thickness(0, 0, 4, 0),
+                Child = new TextBlock
+                {
+                    Text = _store.SelectedDayTotalPendingCount > 0 ? $"全部 {_store.SelectedDayTotalPendingCount}" : "全部",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    FontWeight = allSel ? FontWeights.SemiBold : FontWeights.Medium,
+                    Foreground = OrchardTheme.Brush(allSel ? palette.OnBrand : palette.InkSoft)
+                }
+            };
+            pillsRow.Children.Add(OrchardTheme.CreateBareButton(allPill, "查看今日全部待办", onClick: () =>
+            {
+                _store.SetBasketFilter(WorkspaceCoordinator.BasketFilter.All);
+                _store.SetFruitAtelierActive(false);
+            }));
+
+            foreach (var fk in FruitKindExtensions.All)
+            {
+                var capturedFk = fk;
+                bool sel = _store.ActiveFilter.Fruit == capturedFk;
+                _store.SelectedDayPendingByFruit.TryGetValue(capturedFk, out int cnt);
+                if (capturedFk == FruitKind.Lemon)
+                    cnt = Math.Max(cnt, _store.OverdueTriageQueue.Count);
+
+                var inner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var em = FruitVectorRenderer.CreateFruitEmblem(capturedFk, 10.5, FruitVisualMode.Flat, palette, solo: true, tiny: true);
+                em.Margin = new Thickness(0, 0, 3.5, 0);
+                inner.Children.Add(em);
+                inner.Children.Add(new TextBlock
+                {
+                    Text = cnt > 0 ? $"{capturedFk.RoleTag()} {cnt}" : capturedFk.RoleTag(),
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10,
+                    FontWeight = sel ? FontWeights.SemiBold : FontWeights.Medium,
+                    Foreground = OrchardTheme.Brush(sel ? palette.Ink : palette.InkSoft)
+                });
+
+                var fkPill = new Border
+                {
+                    CornerRadius = new CornerRadius(11),
+                    Background = sel ? OrchardTheme.Brush(palette.CardRaised) : OrchardTheme.Brush(palette.TrayBg),
+                    BorderBrush = sel ? OrchardTheme.Brush(palette.FruitCat(capturedFk), 0.75) : Brushes.Transparent,
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(7.5, 3.5, 7.5, 3.5),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    Child = inner
+                };
+                _dragSession.RegisterBasketPocket(capturedFk, fkPill, palette.FruitCat(capturedFk));
+                pillsRow.Children.Add(OrchardTheme.CreateBareButton(fkPill, $"筛选「{capturedFk.RoleTag()}」", onClick: () =>
+                {
+                    _store.SetBasketFilter(WorkspaceCoordinator.BasketFilter.FromFruit(capturedFk));
+                    _store.SetFruitAtelierActive(false);
+                }));
+            }
+
+            var scroller = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = pillsRow
+            };
+            Grid.SetColumn(scroller, 0);
+            bar.Children.Add(scroller);
+
+            // 右侧简洁视图切换胶囊（列表 / 四象限，选中四果时附加「专题」切换）
+            var rightTools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            if (_store.ActiveFilter.Fruit.HasValue)
+            {
+                bool atelierOn = _store.IsFruitAtelierActive;
+                var atChip = new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    Background = atelierOn ? OrchardTheme.Brush(palette.Brand) : OrchardTheme.Brush(palette.TrayBg),
+                    Padding = new Thickness(7, 3, 7, 3),
+                    Margin = new Thickness(0, 0, 4, 0),
+                    Child = new TextBlock
+                    {
+                        Text = atelierOn ? "列表" : "专题",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 9.8,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = OrchardTheme.Brush(atelierOn ? palette.OnBrand : palette.InkSoft)
+                    }
+                };
+                rightTools.Children.Add(OrchardTheme.CreateBareButton(atChip, "切换常规列表与分类专题视图", onClick: () =>
+                {
+                    _store.SetFruitAtelierActive(!atelierOn);
+                }));
+            }
+
+            bool isQuad = _store.ActiveTaskListMode == WorkspaceCoordinator.TaskListDisplayMode.QuadrantMatrix;
+            var viewToggleBox = new Border
+            {
+                Width = 23,
+                Height = 23,
+                CornerRadius = new CornerRadius(6),
+                Background = isQuad ? OrchardTheme.Brush(palette.BrandSoft) : OrchardTheme.Brush(palette.TrayBg),
+                Child = OrchardTheme.CreateVectorIcon(
+                    isQuad ? VectorIconKind.ListBullet : VectorIconKind.Grid2x2,
+                    11,
+                    isQuad ? palette.Brand : palette.InkSoft)
+            };
+            rightTools.Children.Add(OrchardTheme.CreateBareButton(
+                viewToggleBox,
+                isQuad ? "切回常规列表视图" : "切换至重要×紧急四象限视图",
+                onClick: () =>
+                {
+                    _store.SetTaskListDisplayMode(isQuad
+                        ? WorkspaceCoordinator.TaskListDisplayMode.Stream
+                        : WorkspaceCoordinator.TaskListDisplayMode.QuadrantMatrix);
+                }));
+
+            Grid.SetColumn(rightTools, 1);
+            bar.Children.Add(rightTools);
+            return bar;
         }
 
         private void FocusAndHighlightTask(TaskItem tapped)
@@ -1627,176 +1690,232 @@ namespace GuoQianDesk.Windows
 
         private FrameworkElement BuildHeaderToolbar(bool isExpanded, OrchardPalette palette)
         {
-            var bar = new Grid();
+            var parsed = TimeZoneHelper.ParseYmd(_store.SelectedDayYmd) ?? (2026, 12, 24);
+            int dow = TimeZoneHelper.Weekday0Sun(_store.SelectedDayYmd);
+            string[] cnWeeks = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
+            string weekdayText = cnWeeks[Math.Clamp(dow, 0, 6)];
+            bool isToday = _store.SelectedDayYmd == _store.TodayYmd;
+            bool hasSyncDot = _store.StorageMode == StorageMode.Online ||
+                              !string.IsNullOrEmpty(_store.SyncErrorBanner) ||
+                              _store.FailedOutboxCount > 0;
+
+            var bar = new Grid { Height = 30 };
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var dayBadge = TactileControlsBuilder.CreateTearOffDayBadge(
-                _store.SelectedDayYmd,
-                _store.SelectedDayYmd == _store.TodayYmd,
-                _store.Almanac,
-                palette,
-                () => _store.JumpToToday(),
-                unlockedSealCount: _store.UnlockedSealCount,
-                onTapSolarTerm: OpenSealCabinetDialog,
-                showPhenology: isExpanded);
-            Grid.SetColumn(dayBadge, 0);
-            bar.Children.Add(dayBadge);
-
-            var tools = new StackPanel
+            // 1. 左侧极简日期锚点
+            var dateRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            dateRow.Children.Add(new Border
             {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center
-            };
+                Width = 22,
+                Height = 22,
+                CornerRadius = new CornerRadius(6),
+                Background = isToday ? OrchardTheme.Brush(palette.Ink) : OrchardTheme.Brush(palette.TrayBg),
+                Margin = new Thickness(0, 0, 6, 0),
+                Child = new TextBlock
+                {
+                    Text = parsed.Day.ToString(CultureInfo.InvariantCulture),
+                    FontFamily = OrchardTheme.MonoFont,
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = isToday ? OrchardTheme.Brush(palette.Bg) : OrchardTheme.Brush(palette.Ink),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            });
 
-            // 存在非循环积压逾期任务时浮现「清酸·N」柠檬徽标（点击掀开 3D 扑克叠卡清酸台）
+            var dateTextCol = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center };
+            dateTextCol.Children.Add(new TextBlock
+            {
+                Text = weekdayText,
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = OrchardTheme.Brush(palette.Ink)
+            });
+            if (!isToday)
+            {
+                dateTextCol.Children.Add(new TextBlock
+                {
+                    Text = $"{parsed.Month}月 · 回今天",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 8.8,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(palette.StatusJade)
+                });
+            }
+            dateRow.Children.Add(dateTextCol);
+
+            var dateBtn = OrchardTheme.CreateBareButton(
+                dateRow,
+                isToday ? $"{_store.SelectedDayYmd} {weekdayText}" : $"点击回到今天（{_store.TodayYmd}）",
+                onClick: () => _store.JumpToToday());
+            Grid.SetColumn(dateBtn, 0);
+            bar.Children.Add(dateBtn);
+
+            // 2. 中央「灵动岛」流光状态胶囊
+            int activeFocusMins = _store.IsFocusLocked ? _store.ActiveFocusSessionMinutes : _store.FocusDurationMinutes;
+            var islandPill = TactileControlsBuilder.CreateDynamicIslandStatusPill(
+                _store.TodayTasks,
+                _store.OverdueTriageQueue.Count,
+                _store.IsFocusLocked,
+                _store.FocusRemainingSeconds,
+                activeFocusMins,
+                _store.FocusBoundTaskTitle,
+                _isDynamicIslandPopoverOpen || _store.IsIncenseCurtainOpen,
+                palette,
+                () =>
+                {
+                    if (_isDynamicIslandPopoverOpen || _store.IsIncenseCurtainOpen)
+                    {
+                        _isDynamicIslandPopoverOpen = false;
+                        _store.SetIncenseCurtainOpen(false);
+                    }
+                    else
+                    {
+                        _isDynamicIslandPopoverOpen = true;
+                    }
+                    RebuildCardSurface(includeDropShadow: !_headlessMode);
+                });
+            _activeIslandPillVisual = islandPill as IFocusTickUpdatable;
+            islandPill.HorizontalAlignment = HorizontalAlignment.Center;
+            islandPill.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(islandPill, 1);
+            bar.Children.Add(islandPill);
+
+            // 3. 右侧两个安静的无框极简图标钮（展开/收起 + 更多菜单）
+            var rightTools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            var stageBox = new Border
+            {
+                Width = 24,
+                Height = 24,
+                CornerRadius = new CornerRadius(6),
+                Background = OrchardTheme.Brush(palette.TrayBg),
+                Margin = new Thickness(0, 0, 3.5, 0),
+                Child = OrchardTheme.CreateVectorIcon(
+                    isExpanded ? VectorIconKind.CollapseDiagonal : VectorIconKind.ExpandDiagonal,
+                    10.5,
+                    palette.InkSoft)
+            };
+            rightTools.Children.Add(OrchardTheme.CreateBareButton(
+                stageBox,
+                isExpanded ? "收起为简洁视图（Ctrl+E）" : "展开完整视图（Ctrl+E）",
+                onClick: ToggleCompactExpandedStage));
+
+            var menuLayers = new Grid { Width = 24, Height = 24 };
+            menuLayers.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Background = OrchardTheme.Brush(palette.TrayBg),
+                Child = OrchardTheme.CreateVectorIcon(VectorIconKind.Ellipsis, 11, palette.InkSoft)
+            });
+            if (hasSyncDot)
+            {
+                menuLayers.Children.Add(new Ellipse
+                {
+                    Width = 5,
+                    Height = 5,
+                    Fill = OrchardTheme.Brush(
+                        !string.IsNullOrEmpty(_store.SyncErrorBanner) || _store.FailedOutboxCount > 0
+                            ? palette.FruitFill(FruitKind.Lemon)
+                            : palette.StatusJade),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 2, 2, 0)
+                });
+            }
+
+            var quickMenu = BuildMinimalQuickContextMenu();
+            var menuBtn = OrchardTheme.CreateBareButton(
+                menuLayers,
+                "菜单：外观主题、窗口置顶、日历工具与同步设置（Ctrl+,）",
+                onClick: () =>
+                {
+                    quickMenu.PlacementTarget = menuLayers;
+                    quickMenu.Placement = PlacementMode.Bottom;
+                    quickMenu.IsOpen = true;
+                });
+            rightTools.Children.Add(menuBtn);
+
+            Grid.SetColumn(rightTools, 2);
+            bar.Children.Add(rightTools);
+            return bar;
+        }
+
+        private ContextMenu BuildMinimalQuickContextMenu()
+        {
+            var menu = new ContextMenu();
+
+            var themeHeader = new MenuItem { Header = $"切换主题（当前：{_store.CurrentTheme.ThemeTitle()}）" };
+            foreach (WorkspaceCoordinator.ThemeStyle st in Enum.GetValues(typeof(WorkspaceCoordinator.ThemeStyle)))
+            {
+                var captured = st;
+                var mi = new MenuItem
+                {
+                    Header = captured.ThemeTitle(),
+                    IsChecked = _store.CurrentTheme == captured
+                };
+                mi.Click += (_, _) => _store.SetTheme(captured);
+                themeHeader.Items.Add(mi);
+            }
+            menu.Items.Add(themeHeader);
+
+            bool isTop = _store.PinMode == WorkspaceCoordinator.WindowPinMode.FloatingTop;
+            var pinMi = new MenuItem
+            {
+                Header = isTop ? "切换为固定在桌面（不挡窗口）" : "切换为始终置顶"
+            };
+            pinMi.Click += (_, _) => _store.SetPinMode(isTop
+                ? WorkspaceCoordinator.WindowPinMode.DesktopWallpaper
+                : WorkspaceCoordinator.WindowPinMode.FloatingTop);
+            menu.Items.Add(pinMi);
+
+            var dockMi = new MenuItem { Header = "收起为屏幕边缘侧边栏" };
+            dockMi.Click += (_, _) => DockToNearestEdgeRibbon();
+            menu.Items.Add(dockMi);
+
+            var hideMi = new MenuItem { Header = "隐藏到系统托盘（Ctrl+H）" };
+            hideMi.Click += (_, _) => HideStickerToTray();
+            menu.Items.Add(hideMi);
+
+            menu.Items.Add(new Separator());
+
+            var reviewMi = new MenuItem { Header = "今日小结…" };
+            reviewMi.Click += (_, _) => OpenEveningReviewDialog();
+            menu.Items.Add(reviewMi);
+
+            var posterMi = new MenuItem { Header = "今日完成分享卡…" };
+            posterMi.Click += (_, _) => OpenDaySummaryPosterDialog();
+            menu.Items.Add(posterMi);
+
+            var cdMi = new MenuItem { Header = $"倒数日与纪念日（{_store.Countdowns.Count}）…" };
+            cdMi.Click += (_, _) => OpenCountdownCabinetDialog();
+            menu.Items.Add(cdMi);
+
+            var planMi = new MenuItem { Header = "自动安排今日时间…" };
+            planMi.Click += (_, _) => OpenDailySmartPlanDialog();
+            menu.Items.Add(planMi);
+
+            var sealMi = new MenuItem { Header = $"节气纪念徽章（{_store.UnlockedSealCount}/24）…" };
+            sealMi.Click += (_, _) => OpenSealCabinetDialog();
+            menu.Items.Add(sealMi);
+
             if (_store.OverdueTriageQueue.Count > 0)
             {
-                var lemonRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                var lemIcon = FruitVectorRenderer.CreateFruitEmblem(FruitKind.Lemon, 12, FruitVisualMode.Flat, palette, solo: true, tiny: true);
-                lemIcon.Margin = new Thickness(0, 0, 3, 0);
-                lemonRow.Children.Add(lemIcon);
-                lemonRow.Children.Add(new TextBlock
-                {
-                    Text = $"逾期·{_store.OverdueTriageQueue.Count}",
-                    FontFamily = OrchardTheme.MonoFont,
-                    FontSize = 9.5,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = OrchardTheme.Brush(palette.FruitCat(FruitKind.Lemon)),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-                var triagePill = new Border
-                {
-                    Height = isExpanded ? 22 : 21,
-                    CornerRadius = new CornerRadius(11),
-                    Background = OrchardTheme.Brush(palette.FruitTone(FruitKind.Lemon)),
-                    BorderBrush = OrchardTheme.Brush(palette.FruitCat(FruitKind.Lemon), 0.55),
-                    BorderThickness = new Thickness(0.9),
-                    Padding = new Thickness(isExpanded ? 6 : 4.8, 0, isExpanded ? 6 : 4.8, 0),
-                    Margin = new Thickness(0, 0, isExpanded ? 4 : 2.5, 0),
-                    Child = lemonRow
-                };
-                tools.Children.Add(OrchardTheme.CreateBareButton(
-                    triagePill,
-                    $"快速整理 {_store.OverdueTriageQueue.Count} 项逾期任务",
-                    onClick: () => _store.SetOverdueTriageOpen(!_store.IsOverdueTriageOpen)));
+                var ovMi = new MenuItem { Header = $"整理逾期任务（{_store.OverdueTriageQueue.Count}）…" };
+                ovMi.Click += (_, _) => _store.SetOverdueTriageOpen(true);
+                menu.Items.Add(ovMi);
             }
 
-            // 单机 / 联机同步状态与设置合一胶囊（合并原重复齿轮方钮，释放顶栏呼吸空间并扩大方钮触控热区）
-            Color dotCol = (!string.IsNullOrEmpty(_store.SyncErrorBanner) || _store.FailedOutboxCount > 0)
-                ? palette.FruitFill(FruitKind.Lemon)
-                : (_store.StorageMode == StorageMode.Online ? OrchardTheme.Hex("#36B37E") : palette.StickCore);
+            menu.Items.Add(new Separator());
 
-            var modeInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            modeInner.Children.Add(new Ellipse
-            {
-                Width = 5.5,
-                Height = 5.5,
-                Fill = OrchardTheme.Brush(dotCol),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, isExpanded ? 3.8 : 3.0, 0)
-            });
-            modeInner.Children.Add(new TextBlock
-            {
-                Text = _store.StorageMode == StorageMode.Online ? (_store.IsSyncing ? "同步…" : "联机") : "单机",
-                FontFamily = OrchardTheme.PrimaryFont,
-                FontSize = isExpanded ? 10 : 9.6,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = OrchardTheme.Brush(palette.InkSoft),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            if (_store.FailedOutboxCount > 0)
-            {
-                modeInner.Children.Add(new TextBlock
-                {
-                    Text = $"!{_store.FailedOutboxCount}",
-                    FontFamily = OrchardTheme.MonoFont,
-                    FontSize = 9,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = OrchardTheme.Brush(palette.Brand),
-                    Margin = new Thickness(2.5, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-            }
-            else if (_store.PendingOutboxCount > 0)
-            {
-                modeInner.Children.Add(new TextBlock
-                {
-                    Text = $"↑{_store.PendingOutboxCount}",
-                    FontFamily = OrchardTheme.MonoFont,
-                    FontSize = 9,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = OrchardTheme.Brush(palette.Brand),
-                    Margin = new Thickness(2.5, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-            }
-            var gearIc = OrchardTheme.CreateVectorIcon(VectorIconKind.Gear, 9.2, palette.InkFaint, 1.5);
-            gearIc.Margin = new Thickness(3.2, 0, 0, 0);
-            modeInner.Children.Add(gearIc);
+            var settingsMi = new MenuItem { Header = "设置与云同步…（Ctrl+,）" };
+            settingsMi.Click += (_, _) => OpenSettingsDialog();
+            menu.Items.Add(settingsMi);
 
-            var modePill = new Border
-            {
-                Height = isExpanded ? 23.5 : 22.0,
-                CornerRadius = new CornerRadius(11.5),
-                Background = OrchardTheme.Brush(palette.Card, 0.86),
-                BorderBrush = OrchardTheme.Brush(palette.Line),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(isExpanded ? 6.5 : 5.5, 0, isExpanded ? 6.5 : 5.5, 0),
-                Margin = new Thickness(0, 0, isExpanded ? 4 : 3.0, 0),
-                Child = modeInner
-            };
-            modePill.MouseEnter += (_, _) => modePill.BorderBrush = OrchardTheme.Brush(palette.LineStrong);
-            modePill.MouseLeave += (_, _) => modePill.BorderBrush = OrchardTheme.Brush(palette.Line);
-            string modeTip = _store.SyncErrorBanner
-                ?? (_store.StorageMode == StorageMode.Online
-                    ? $"{_store.LastSyncText}（点击打开存储与外观设置 Ctrl+,）"
-                    : "单机本地存储 · 点击打开存储、AI与外观设置（Ctrl+,）");
-            tools.Children.Add(OrchardTheme.CreateBareButton(modePill, modeTip, onClick: OpenSettingsDialog));
-
-            // 置顶图钉钮
-            bool isTop = _store.PinMode == WorkspaceCoordinator.WindowPinMode.FloatingTop;
-            tools.Children.Add(CreateToolbarSquareButton(
-                isTop ? VectorIconKind.PinFilled : VectorIconKind.PinSlashed,
-                isTop ? palette.Brand : palette.InkSoft,
-                isTop ? "当前：全局悬浮置顶（点击切为钉在桌面壁纸层不挡窗口）" : "当前：钉在桌面壁纸层（点击切为全局悬浮置顶）",
-                palette,
-                () => _store.SetPinMode(isTop
-                    ? WorkspaceCoordinator.WindowPinMode.DesktopWallpaper
-                    : WorkspaceCoordinator.WindowPinMode.FloatingTop),
-                compact: !isExpanded));
-
-            // 磁吸贴边收合钮
-            tools.Children.Add(CreateToolbarSquareButton(
-                VectorIconKind.DockSidebar,
-                palette.InkSoft,
-                "磁吸贴边收合为 26pt 竹签呼吸条",
-                palette,
-                DockToNearestEdgeRibbon,
-                compact: !isExpanded));
-
-            // 隐藏桌面贴纸至系统托盘钮（保留原驻留层级，与 macOS 按钮顺序一致）
-            tools.Children.Add(CreateToolbarSquareButton(
-                VectorIconKind.EyeSlash,
-                palette.InkSoft,
-                "隐藏桌面贴纸至系统托盘（Ctrl+H / Ctrl+Alt+G 随时唤回）",
-                palette,
-                HideStickerToTray,
-                compact: !isExpanded));
-
-            // 展卷 / 折回月历钮
-            tools.Children.Add(CreateToolbarSquareButton(
-                isExpanded ? VectorIconKind.CollapseDiagonal : VectorIconKind.ExpandDiagonal,
-                palette.InkSoft,
-                isExpanded ? "折回紧凑日签贴纸（Ctrl+E）" : "展卷完整节气月历与四果果袋（Ctrl+E）",
-                palette,
-                ToggleCompactExpandedStage,
-                isLast: true,
-                compact: !isExpanded));
-
-            Grid.SetColumn(tools, 1);
-            bar.Children.Add(tools);
-            return bar;
+            return menu;
         }
 
         private static FrameworkElement CreateToolbarSquareButton(
@@ -1834,7 +1953,7 @@ namespace GuoQianDesk.Windows
             return OrchardTheme.CreateBareButton(box, tooltip, onClick: onClick);
         }
 
-        private FrameworkElement BuildTaskListArea(List<TaskItem> items, OrchardPalette palette, FrameworkElement dragCardRoot)
+        private FrameworkElement BuildTaskListArea(List<TaskItem> items, int visibleDoneCount, OrchardPalette palette, FrameworkElement dragCardRoot)
         {
             if (items.Count == 0 && _store.FoldedCompletedCountForSelectedDay == 0)
             {
@@ -1848,12 +1967,12 @@ namespace GuoQianDesk.Windows
                 {
                     Orientation = Orientation.Horizontal,
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    Opacity = 0.86,
+                    Opacity = 0.88,
                     Margin = new Thickness(0, 0, 0, 6)
                 };
                 foreach (var fk in FruitKindExtensions.All)
                 {
-                    var em = FruitVectorRenderer.CreateFruitEmblem(fk, 18, FruitVisualMode.Flat, palette, solo: true);
+                    var em = FruitVectorRenderer.CreateFruitEmblem(fk, 16, FruitVisualMode.Flat, palette, solo: true);
                     em.Margin = new Thickness(4, 0, 4, 0);
                     fruitsRow.Children.Add(em);
                 }
@@ -1861,25 +1980,23 @@ namespace GuoQianDesk.Windows
                 emptyStack.Children.Add(new TextBlock
                 {
                     Text = _store.SelectedDayYmd == _store.TodayYmd
-                        ? "今日诸事清朗 · 在下方串入新果子"
-                        : "该日暂无安排 · 直接在下方记签即落此日",
+                        ? "今天暂无待办 · 在下方输入即可创建"
+                        : "这一天暂无安排 · 在下方输入即可添加",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 11,
-                    FontWeight = FontWeights.Medium,
+                    FontWeight = FontWeights.Normal,
                     Foreground = OrchardTheme.Brush(palette.InkFaint),
                     HorizontalAlignment = HorizontalAlignment.Center
                 });
 
                 return new Border
                 {
-                    CornerRadius = new CornerRadius(OrchardRadius.M),
-                    Background = OrchardTheme.Brush(palette.Card, 0.45),
                     Padding = new Thickness(12),
                     Child = emptyStack
                 };
             }
 
-            var listStack = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 0, 5, 0) };
+            var listStack = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 0, 4, 0) };
             foreach (var item in items)
             {
                 var captured = item;
@@ -1913,11 +2030,7 @@ namespace GuoQianDesk.Windows
                     offset => _store.RescheduleTask(captured, offset),
                     lid => _store.UpdateTask(captured, updateListId: true, listId: lid),
                     () => OpenTaskEditorDialog(captured),
-                    () =>
-                    {
-                        _store.ToggleFocusZipper(locked: true, taskTitle: captured.Title, taskId: captured.RealTaskId);
-                        _store.SetIncenseCurtainOpen(true);
-                    },
+                    () => _store.ToggleFocusZipper(locked: true, taskTitle: captured.Title, taskId: captured.RealTaskId),
                     () => _store.DeleteTaskWithEraser(captured),
                     isSubtasksRecentlyCleared: _store.RecentlyClearedSubtaskParentId == captured.Id,
                     dragSession: _dragSession,
@@ -1943,6 +2056,42 @@ namespace GuoQianDesk.Windows
                     palette,
                     () => _store.ToggleShowFoldedCompleted(),
                     () => _store.RestoreFoldedCompletedForSelectedDay()));
+            }
+            else if (visibleDoneCount > 0)
+            {
+                var foldRow = new Grid();
+                foldRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                foldRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                foldRow.Children.Add(new TextBlock
+                {
+                    Text = $"▾ 已完成 {visibleDoneCount} 项",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = OrchardTheme.Brush(palette.InkFaint),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+
+                var sweepBtn = OrchardTheme.CreateBareButton(
+                    new TextBlock
+                    {
+                        Text = "收起",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = OrchardTheme.Brush(palette.InkSoft)
+                    },
+                    "收起已完成事项",
+                    onClick: () => _store.SweepCompletedTodayWithEraser());
+                Grid.SetColumn(sweepBtn, 1);
+                foldRow.Children.Add(sweepBtn);
+
+                listStack.Children.Add(new Border
+                {
+                    Padding = new Thickness(6, 7, 6, 7),
+                    Child = foldRow
+                });
             }
 
             var sv = new ScrollViewer

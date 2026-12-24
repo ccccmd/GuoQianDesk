@@ -20,6 +20,7 @@ public struct StickerRootView: View {
     @Namespace private var rightLensNS
     @ViewState private var showSettings: Bool = false
     @ViewState private var showControlCenterPopover: Bool = false
+    @ViewState private var isDynamicIslandPopoverOpen: Bool = false
     @ViewState private var showSealCabinet: Bool = false
     @ViewState private var showDayPoster: Bool = false
     @ViewState private var posterForceBirthdayStyle: Bool = false
@@ -310,34 +311,36 @@ public struct StickerRootView: View {
 
             VStack(spacing: 6) {
                 Circle()
-                    .fill(store.isFocusLocked ? palette.fruitFill(.tennis) : palette.brand)
-                    .frame(width: 6, height: 6)
+                    .fill(store.isFocusLocked ? palette.statusJade : palette.inkSoft.opacity(0.65))
+                    .frame(width: 5.5, height: 5.5)
 
                 ForEach(Array(fruits.enumerated()), id: \.element.id) { idx, fk in
                     let approxSlotY: CGFloat = 34 + CGFloat(idx) * 25
-                    let magSize = reduceMotion ? 14.0 : Self.gaussianDockFruitSize(hoverY: ribbonHoverY, slotCenterY: approxSlotY)
+                    let magSize = reduceMotion ? 13.0 : min(20.0, Self.gaussianDockFruitSize(hoverY: ribbonHoverY, slotCenterY: approxSlotY))
                     Button {
                         HapticsEngine.snap()
                         store.primaryTab = .lists
                         store.basketFilter = .fruit(fk)
                         switchStage(to: .expanded)
                     } label: {
-                        FruitEmblemCanvas(kind: fk, size: magSize, mode: .flat, solo: true, tiny: magSize < 19, palette: palette)
+                        FruitEmblemCanvas(kind: fk, size: magSize, mode: .flat, solo: true, tiny: true, palette: palette)
                             .frame(width: 24, height: 23)
                     }
                     .buttonStyle(.plain)
-                    .help("查看「\(fk.label)」清单（待办 \(store.selectedDayPendingByFruit[fk] ?? 0) 项）")
+                    .help("查看「\(fk.roleTag)」清单（待办 \(store.selectedDayPendingByFruit[fk] ?? 0) 项）")
                 }
 
                 Rectangle()
-                    .fill(palette.stickCore)
-                    .frame(width: 2, height: 20)
+                    .fill(palette.line)
+                    .frame(width: 12, height: 1)
+                    .padding(.vertical, 4)
 
                 Text("\(pendingCount)")
-                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(palette.ink)
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, 10)
         }
         .frame(width: 26, height: 192)
         .contentShape(Rectangle())
@@ -360,7 +363,7 @@ public struct StickerRootView: View {
         .orchardContextPopover(palette: palette) { dismiss in
             VStack(alignment: .leading, spacing: 3) {
                 Text("果签贴边栏")
-                    .font(.system(size: 10.5, weight: .bold, design: .serif))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(palette.inkSoft)
                     .padding(.horizontal, 8)
                     .padding(.top, 2)
@@ -397,53 +400,19 @@ public struct StickerRootView: View {
                     themeStyle: store.themeStyle,
                     paperOpacity: store.paperOpacity,
                     cornerRadius: OrchardRadius.l,
-                    trackHoverRim: true,
-                    visualIntensity: store.ambientVisualIntensity,
+                    trackHoverRim: false,
+                    visualIntensity: .subtle,
                     particleKind: store.currentAtmosphericParticle,
                     timeZone: store.activeTimeZone,
                     isSurfaceVisible: visibilityBox.canRunContinuousAnimation
                 )
 
-                InkBloomCanvasOverlay(bursts: store.inkBlooms)
-
-                VStack(spacing: isExpanded ? 6.5 : 6) {
-                    // 1. 精炼顶栏
+                VStack(spacing: isExpanded ? 8 : 7) {
+                    // 1. 三段式极简顶栏（左日期锚点 · 中央灵动岛流光胶囊 · 右侧展开与菜单）
                     headerToolbar(isExpanded: isExpanded)
 
-                    // 2. 今日立体竹签进度串
-                    ProgressSkewerView(
-                        tasks: store.todayTasks,
-                        arrivingKeys: store.arrivingKeys,
-                        palette: palette,
-                        maxVisible: isExpanded ? 9 : 7,
-                        orbSize: isExpanded ? 21.5 : 20.5,
-                        cardSize: cardSize,
-                        showWishCandleFlames: shouldShowBirthdayFeatures,
-                        allowContinuousAnimation: canAnimateAtmosphere,
-                        onSelectTask: { tapped in
-                            focusAndHighlightTask(tapped, scrollProxy: scrollProxy)
-                        },
-                        onOpenFruitAtelier: { fk in
-                            store.enterFruitAtelier(fk, expandStage: false)
-                            if !isExpanded {
-                                switchStage(to: .expanded)
-                            }
-                        },
-                        onTapSummaryCounter: {
-                            ensureExpandedForTallModal()
-                            posterForceBirthdayStyle = false
-                            showDayPoster = true
-                        },
-                        onReportNextTailSlotNorm: { nx, ny in
-                            store.updateNextSkewerTailSlotNorm(x: nx, y: ny)
-                        },
-                        onInteractiveHoverChanged: { h in
-                            visibilityBox.updateInteractiveHover(h)
-                        }
-                    )
-
-                    // 2a. 置顶倒数日横幅
-                    if store.pinnedCountdowns.count >= 2 || (!shouldShowBirthdayFeatures && !store.pinnedCountdowns.isEmpty) {
+                    // 1a. 置顶倒数日轻量单行条（仅在存在置顶倒数日时安静展示）
+                    if !store.pinnedCountdowns.isEmpty && !shouldShowBirthdayFeatures {
                         CountdownPinnedRibbonView(
                             pinnedItems: store.pinnedCountdowns,
                             todayYMD: store.todayYMD,
@@ -454,43 +423,12 @@ public struct StickerRootView: View {
                         }
                     }
 
-                    // 2b. 准点提醒内联条
+                    // 1b. 准点提醒内联条
                     if let dueAlert = store.activeReminderAlerts.first {
                         inlineReminderAlertBar(dueAlert)
                     }
 
-                    // 2c. 专注拉链舱
-                    if store.isFocusLocked || store.isFocusZipperExpanded {
-                        ZipperFocusCapsule(
-                            isLocked: store.isFocusLocked,
-                            focusSession: store.focusSession,
-                            durationMinutes: store.isFocusLocked ? store.activeFocusSessionMinutes : store.focusDurationMinutes,
-                            palette: palette,
-                            onToggleLock: { locked in
-                                store.toggleFocusZipper(locked: locked)
-                                if !locked {
-                                    store.isFocusZipperExpanded = false
-                                }
-                            },
-                            onOpenIncenseCurtain: {
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
-                                    store.isIncenseCurtainOpen = true
-                                }
-                            },
-                            onShrinkToPill: isMenuBarPopover ? nil : {
-                                store.enterFocusPill()
-                                onRequestStageResize?(.focusPill)
-                            },
-                            onCollapseIdleBar: {
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)) {
-                                    store.isFocusZipperExpanded = false
-                                }
-                            }
-                        )
-                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                    }
-
-                    // 3. 核心内容主舞台
+                    // 2. 核心内容主舞台
                     if isExpanded {
                         expandedPrimaryNavRow
                         expandedSinglePrimaryStage(scrollProxy: scrollProxy)
@@ -500,7 +438,7 @@ public struct StickerRootView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
 
-                    // 4. 锁高 32pt 结构化速记框（修复邮箱 `@` / `!` 丢属性 bug）
+                    // 3. 底部单层极简快记栏
                     QuickCaptureBarView(
                         lists: store.lists,
                         tags: store.tags,
@@ -509,7 +447,7 @@ public struct StickerRootView: View {
                         timeZone: store.activeTimeZone,
                         palette: palette,
                         onOpenPalette: {
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.78)) {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                                 store.isCommandPaletteOpen = true
                             }
                         },
@@ -536,73 +474,94 @@ public struct StickerRootView: View {
                                 tagNames: sub.tagNames ?? [],
                                 subtaskTitles: sub.subtaskTitles
                             )
-                            store.triggerInkBloom(normX: 0.16, normY: 0.90, colorHex: palette.brandHex)
                         },
                         onSubmitStructured: { raw, overrides in
                             store.quickAdd(rawInput: raw, overrides: overrides)
-                            store.triggerInkBloom(normX: 0.45, normY: 0.92, colorHex: palette.brandHex)
                         },
                         onSubmitText: { raw in
                             store.quickAdd(rawInput: raw)
-                            store.triggerInkBloom(normX: 0.45, normY: 0.92, colorHex: palette.brandHex)
                         }
                     )
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 13)
                 .padding(.vertical, 10)
                 .frame(width: isExpanded ? 404 : 368)
 
-                // Layer 5：前景动效、专注焚香幕、逾期叠卡、搜索面板与三幕生日贺卡
-                BirthdayGoldConfettiOverlay(bursts: store.birthdaySparkleBursts)
-
-                if let flight = store.activeFlight {
-                    FlyingFruitArcOverlay(event: flight, palette: palette)
-                }
-
-                if store.celebrationSealVisible {
-                    TodayClearedSealOverlay(
-                        isFestiveBirthday: shouldShowBirthdayFeatures,
-                        palette: palette
-                    )
-                    .allowsHitTesting(false)
-                }
-
-                if let ceremonyTitle = store.activeSealCeremonyTitle {
-                    TanghuluSealCeremonyOverlay(projectTitle: ceremonyTitle, palette: palette) {
-                        store.dismissSealCeremony()
-                    }
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                    .zIndex(58)
-                }
-
+                // 前景交互层：灵动岛黑曜石下拉悬浮卡、拖拽幽灵卡、逾期整理卡与命令面板
                 PendulumDraggingTaskOverlay(dragSession: dragSession, palette: palette)
 
-                if store.isFocusLocked && store.isIncenseCurtainOpen {
-                    IncenseZenCurtainView(
-                        focusSession: store.focusSession,
-                        durationMinutes: store.isFocusLocked ? store.activeFocusSessionMinutes : store.focusDurationMinutes,
-                        boundTaskTitle: store.focusBoundTaskTitle,
-                        palette: palette,
-                        allowContinuousAnimation: visibilityBox.canRunContinuousAnimation,
-                        onCollapseCurtain: {
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
-                                store.isIncenseCurtainOpen = false
+                if isDynamicIslandPopoverOpen || store.isIncenseCurtainOpen {
+                    ZStack(alignment: .top) {
+                        Color.black.opacity(palette.isDark ? 0.34 : 0.08)
+                            .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous))
+                            .onTapGesture {
+                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                    isDynamicIslandPopoverOpen = false
+                                    store.isIncenseCurtainOpen = false
+                                }
                             }
-                        },
-                        onShrinkToPill: {
-                            store.isIncenseCurtainOpen = false
-                            if !isMenuBarPopover {
+
+                        DynamicIslandPopoverCardView(
+                            todayTasks: store.todayTasks,
+                            overdueCount: store.overdueTriageQueue.count,
+                            focusSession: store.focusSession,
+                            isFocusLocked: store.isFocusLocked,
+                            focusDurationMinutes: store.focusDurationMinutes,
+                            activeFocusMinutes: store.isFocusLocked ? store.activeFocusSessionMinutes : store.focusDurationMinutes,
+                            boundTaskTitle: store.focusBoundTaskTitle,
+                            boundTaskID: store.focusBoundTaskID,
+                            timeZone: store.activeTimeZone,
+                            palette: palette,
+                            onSelectCategory: { fk in
+                                if !isExpanded {
+                                    switchStage(to: .expanded)
+                                }
+                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                                    store.primaryTab = .lists
+                                    store.basketFilter = .fruit(fk)
+                                    store.isFruitAtelierActive = (fk == .lemon && !store.overdueTriageQueue.isEmpty)
+                                }
+                            },
+                            onStartFocus: { suggested in
+                                store.toggleFocusZipper(
+                                    locked: true,
+                                    taskTitle: suggested?.title,
+                                    taskID: suggested?.realTaskID
+                                )
+                            },
+                            onStopFocus: {
+                                store.toggleFocusZipper(locked: false)
+                                store.isIncenseCurtainOpen = false
+                            },
+                            onChangeFocusMinutes: { mins in
+                                store.focusDurationMinutes = mins
+                            },
+                            onCompleteBoundTask: { bound in
+                                store.toggleComplete(bound)
+                                store.toggleFocusZipper(locked: false)
+                                store.isIncenseCurtainOpen = false
+                            },
+                            onShrinkToMiniPill: isMenuBarPopover ? nil : {
+                                store.isIncenseCurtainOpen = false
                                 store.enterFocusPill()
                                 onRequestStageResize?(.focusPill)
+                            },
+                            onOpenDailySummary: {
+                                ensureExpandedForTallModal()
+                                posterForceBirthdayStyle = false
+                                showDayPoster = true
+                            },
+                            onClose: {
+                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                    isDynamicIslandPopoverOpen = false
+                                    store.isIncenseCurtainOpen = false
+                                }
                             }
-                        },
-                        onUnlockStop: {
-                            store.toggleFocusZipper(locked: false)
-                        }
-                    )
-                    .padding(6)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                    .zIndex(50)
+                        )
+                        .padding(.top, 42)
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                    .zIndex(52)
                 }
 
                 if store.isOverdueTriageOpen && !store.overdueTriageQueue.isEmpty {
@@ -796,8 +755,11 @@ public struct StickerRootView: View {
                 }
             }
             .padding(2)
-            .background(palette.card.opacity(0.90), in: Capsule())
-            .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.9))
+            .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(palette.line, lineWidth: 0.85)
+            )
 
             Spacer(minLength: 2)
 
@@ -876,8 +838,11 @@ public struct StickerRootView: View {
                     }
                 }
                 .padding(2)
-                .background(palette.trayBg, in: Capsule())
-                .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.9))
+                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(palette.line, lineWidth: 0.85)
+                )
 
             case .schedule:
                 HStack(spacing: 2) {
@@ -910,8 +875,11 @@ public struct StickerRootView: View {
                     }
                 }
                 .padding(2)
-                .background(palette.trayBg, in: Capsule())
-                .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.9))
+                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(palette.line, lineWidth: 0.85)
+                )
 
             case .lists:
                 if case .fruit(let activeFruit) = store.basketFilter {
@@ -1121,7 +1089,6 @@ public struct StickerRootView: View {
                     },
                     onFocusTask: { item in
                         store.toggleFocusZipper(locked: true, taskTitle: item.title, taskID: item.realTaskID)
-                        store.isIncenseCurtainOpen = true
                     },
                     onRescheduleTask: { item, offset in
                         store.rescheduleTask(item, dayOffsetFromToday: offset)
@@ -1315,69 +1282,43 @@ public struct StickerRootView: View {
         let doneCount = items.filter { $0.status == .done }.count
         let totalCount = items.count
 
-        HStack(spacing: 9) {
-            // 签板左侧纹章与下方任务行勾选钮同轴对齐
+        HStack(spacing: 8) {
             ZStack {
                 switch store.basketFilter {
                 case .all:
-                    HStack(spacing: -3) {
+                    HStack(spacing: -2) {
                         ForEach([FruitKind.tanghulu, .tennis, .bread]) { fk in
-                            FruitEmblemCanvas(kind: fk, size: 15, mode: .flat, solo: true, tiny: true, palette: palette)
+                            FruitEmblemCanvas(kind: fk, size: 12, mode: .flat, solo: true, tiny: true, palette: palette)
                         }
                     }
                 case .inbox:
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .strokeBorder(palette.inkSoft, lineWidth: 1.5)
-                        .frame(width: 20, height: 20)
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .strokeBorder(palette.inkSoft, lineWidth: 1.4)
+                        .frame(width: 14, height: 14)
                 case .someday:
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .fill(palette.trayBg)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                .strokeBorder(palette.lineStrong, style: StrokeStyle(lineWidth: 1.2, dash: [3, 2]))
-                        )
-                        .frame(width: 20, height: 20)
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .strokeBorder(palette.lineStrong, style: StrokeStyle(lineWidth: 1.2, dash: [2.5, 2]))
+                        .frame(width: 14, height: 14)
                 case .fruit(let fk):
-                    // 糖葫芦在签板上只画一颗山楂（`solo: true`，严守 `AGENTS.md`）
-                    FruitEmblemCanvas(kind: fk, size: 24, mode: .flat, solo: true, palette: palette)
+                    FruitEmblemCanvas(kind: fk, size: 15, mode: .flat, solo: true, tiny: true, palette: palette)
                 case .customList(let lid):
-                    let colHex = store.lists.first(where: { $0.id == lid })?.color ?? "#8E6F3E"
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    let colHex = store.lists.first(where: { $0.id == lid })?.color ?? "#64748B"
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                         .fill(Color(hex: colHex))
-                        .frame(width: 20, height: 20)
+                        .frame(width: 13, height: 13)
                 }
             }
-            .frame(width: 26, height: 26)
+            .frame(width: 18, height: 18)
 
-            VStack(alignment: .leading, spacing: 1.5) {
-                HStack(spacing: 6) {
-                    Text(signboardTitleText)
-                        .font(.system(size: 12, weight: .bold, design: .serif))
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(1)
+            Text(signboardTitleText)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(palette.ink)
+                .lineLimit(1)
 
-                    if store.basketFilter != .someday {
-                        Text("已完成 \(doneCount) / \(totalCount)")
-                            .font(.system(size: 9.2, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(doneCount > 0 ? palette.brand : palette.inkFaint)
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 1)
-                            .background(palette.trayBg, in: Capsule())
-                    } else {
-                        Text("共 \(totalCount) 项")
-                            .font(.system(size: 9.2, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(palette.inkFaint)
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 1)
-                            .background(palette.trayBg, in: Capsule())
-                    }
-                }
-
-                Text(signboardSubtitleText)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(palette.inkFaint)
-                    .lineLimit(1)
-            }
+            Text(store.basketFilter != .someday ? "\(doneCount)/\(totalCount)" : "\(totalCount) 项")
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(palette.inkFaint)
 
             Spacer(minLength: 4)
 
@@ -1392,13 +1333,8 @@ public struct StickerRootView: View {
                 }
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6.5)
-        .background(palette.card.opacity(0.90), in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                .strokeBorder(palette.line, lineWidth: 1)
-        )
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
     }
 
     private var signboardTitleText: String {
@@ -1425,124 +1361,138 @@ public struct StickerRootView: View {
     // MARK: - 清单横向导航带（四果磨砂果袋 + 收集箱空心方签 / 自建矿物色签 / 暂缓）
 
     private var listsCategorySelectorStrip: some View {
-        VStack(spacing: 5) {
-            FrostedBasketPocketBar(
-                countsByFruit: store.selectedDayPendingByFruit,
-                totalTaskCount: store.selectedDayTotalPendingCount,
-                activeFilter: store.basketFilter,
-                palette: palette,
-                cardSize: cardSize,
-                dragSession: dragSession,
-                previewProvider: { fk in store.previewTasksByFruit[fk] ?? [] },
-                onSelectFilter: { nextFilter, nx, ny in
-                    store.basketFilter = nextFilter
-                    store.triggerInkBloom(normX: nx, normY: ny, colorHex: palette.brandHex)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                Button {
+                    HapticsEngine.tick()
+                    store.basketFilter = .all
+                } label: {
+                    let sel = (store.basketFilter == .all)
+                    HStack(spacing: 3.5) {
+                        Text("全部")
+                            .font(.system(size: 10.5, weight: sel ? .semibold : .medium))
+                        if store.selectedDayTotalPendingCount > 0 {
+                            Text("\(store.selectedDayTotalPendingCount)")
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .opacity(0.82)
+                        }
+                    }
+                    .foregroundStyle(sel ? palette.onBrand : palette.inkSoft)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(sel ? palette.brand : palette.trayBg, in: Capsule())
                 }
-            )
-            .zIndex(12)
+                .buttonStyle(OrchardPressScaleStyle())
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    listChipButton(
-                        isSelected: store.basketFilter == .inbox,
-                        label: "收集箱",
-                        count: store.inboxPendingCount,
-                        isHollowSquare: true
-                    ) {
-                        store.basketFilter = .inbox
-                    }
-
-                    ForEach(store.lists.filter { $0.kind == .custom }) { custom in
-                        let sel = (store.basketFilter == .customList(custom.id))
-                        let customCol = Color(hex: custom.color)
-                        Button {
-                            HapticsEngine.tick()
-                            store.basketFilter = .customList(custom.id)
-                        } label: {
-                            HStack(spacing: 3.5) {
-                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                    .fill(customCol)
-                                    .frame(width: 9.5, height: 9.5)
-                                Text(custom.shortName)
-                                    .font(.system(size: 10.2, weight: sel ? .bold : .medium))
-                                if let c = custom.pending_count, c > 0 {
-                                    Text("\(c)")
-                                        .font(.system(size: 9.2, weight: .bold, design: .monospaced))
-                                        .opacity(0.85)
-                                }
-                            }
-                            .foregroundStyle(sel ? palette.ink : palette.inkSoft)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(
-                                sel ? customCol.opacity(palette.isDark ? 0.24 : 0.14) : palette.card.opacity(0.86),
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule().strokeBorder(sel ? customCol : palette.line, lineWidth: sel ? 1.15 : 0.85)
-                            )
-                        }
-                        .buttonStyle(OrchardPressScaleStyle())
-                        .orchardContextPopover(palette: palette) { dismiss in
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(custom.name)
-                                    .font(.system(size: 10.5, weight: .bold, design: .serif))
-                                    .foregroundStyle(palette.ink)
-                                    .padding(.horizontal, 8)
-                                    .padding(.top, 2)
-                                OrchardHairline(palette: palette, opacity: 0.72)
-                                OrchardMenuRow("重命名或改色…", systemImage: "pencil", palette: palette) {
-                                    dismiss()
-                                    editingCustomList = custom
-                                }
-                                OrchardMenuRow(
-                                    "删除此清单",
-                                    confirmTitle: "再点确认删除",
-                                    systemImage: "trash",
-                                    isDestructive: true,
-                                    requiresTwoStepConfirm: true,
-                                    palette: palette
-                                ) {
-                                    dismiss()
-                                    store.deleteUserCustomList(id: custom.id)
-                                }
-                            }
-                            .padding(7)
-                            .frame(width: 168)
-                        }
-                    }
-
-                    listChipButton(
-                        isSelected: store.basketFilter == .someday,
-                        label: "待定",
-                        count: store.somedayTasks.count,
-                        isHollowSquare: false
-                    ) {
-                        store.basketFilter = .someday
-                    }
-
+                ForEach(FruitKind.allCases) { fk in
+                    let sel = (store.basketFilter == .fruit(fk))
+                    let cnt = (fk == .lemon)
+                        ? max(store.overdueTriageQueue.count, store.selectedDayPendingByFruit[fk] ?? 0)
+                        : (store.selectedDayPendingByFruit[fk] ?? 0)
                     Button {
                         HapticsEngine.tick()
-                        showNewCustomListPopover = true
+                        store.basketFilter = .fruit(fk)
                     } label: {
-                        HStack(spacing: 2) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 8.5, weight: .bold))
-                            Text("新清单")
-                                .font(.system(size: 9.8, weight: .semibold))
+                        HStack(spacing: 4) {
+                            FruitEmblemCanvas(kind: fk, size: 11, mode: .flat, solo: true, tiny: true, palette: palette)
+                            Text(fk.roleTag)
+                                .font(.system(size: 10.5, weight: sel ? .semibold : .medium))
+                            if cnt > 0 {
+                                Text("\(cnt)")
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .opacity(0.85)
+                            }
                         }
-                        .foregroundStyle(palette.brand)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3.5)
-                        .background(palette.brandSoft.opacity(0.65), in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.brand.opacity(0.35), lineWidth: 0.85))
+                        .foregroundStyle(sel ? palette.ink : palette.inkSoft)
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 4)
+                        .background(sel ? palette.cardRaised : palette.trayBg, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(sel ? palette.fruitCat(fk).opacity(0.75) : Color.clear, lineWidth: 1)
+                        )
                     }
                     .buttonStyle(OrchardPressScaleStyle())
                 }
-                .padding(.horizontal, 1)
+
+                listChipButton(
+                    isSelected: store.basketFilter == .inbox,
+                    label: "收集箱",
+                    count: store.inboxPendingCount,
+                    isHollowSquare: true
+                ) {
+                    store.basketFilter = .inbox
+                }
+
+                ForEach(store.lists.filter { $0.kind == .custom }) { custom in
+                    let sel = (store.basketFilter == .customList(custom.id))
+                    let customCol = Color(hex: custom.color)
+                    Button {
+                        HapticsEngine.tick()
+                        store.basketFilter = .customList(custom.id)
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                .fill(customCol)
+                                .frame(width: 8.5, height: 8.5)
+                            Text(custom.shortName)
+                                .font(.system(size: 10.5, weight: sel ? .semibold : .medium))
+                            if let c = custom.pending_count, c > 0 {
+                                Text("\(c)")
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .opacity(0.85)
+                            }
+                        }
+                        .foregroundStyle(sel ? palette.ink : palette.inkSoft)
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 4)
+                        .background(sel ? palette.cardRaised : palette.trayBg, in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(sel ? customCol : Color.clear, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(OrchardPressScaleStyle())
+                    .orchardContextPopover(palette: palette) { dismiss in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(custom.name)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(palette.ink)
+                                .padding(.horizontal, 8)
+                                .padding(.top, 2)
+                            OrchardHairline(palette: palette, opacity: 0.72)
+                            OrchardMenuRow("重命名或改色…", systemImage: "pencil", palette: palette) {
+                                dismiss()
+                                editingCustomList = custom
+                            }
+                            OrchardMenuRow(
+                                "删除此清单",
+                                confirmTitle: "再点确认删除",
+                                systemImage: "trash",
+                                isDestructive: true,
+                                requiresTwoStepConfirm: true,
+                                palette: palette
+                            ) {
+                                dismiss()
+                                store.deleteUserCustomList(id: custom.id)
+                            }
+                        }
+                        .padding(7)
+                        .frame(width: 168)
+                    }
+                }
+
+                listChipButton(
+                    isSelected: store.basketFilter == .someday,
+                    label: "待定",
+                    count: store.somedayTasks.count,
+                    isHollowSquare: false
+                ) {
+                    store.basketFilter = .someday
+                }
             }
-            .frame(height: 24)
+            .padding(.horizontal, 1)
         }
+        .frame(height: 27)
     }
 
     private func listChipButton(
@@ -1596,16 +1546,14 @@ public struct StickerRootView: View {
                         }
                     }
                     Text("未来 14 天暂无待办排期")
-                        .font(.system(size: 11.5, weight: .bold, design: .serif))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(palette.ink)
                     Text("在下方输入“下周三下午 3 点汇报”或点「＋」选择日期添加")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 10, weight: .regular))
                         .foregroundStyle(palette.inkFaint)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(palette.card.opacity(0.55), in: RoundedRectangle(cornerRadius: OrchardRadius.m))
-                .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m).strokeBorder(palette.line, lineWidth: 1))
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 8) {
@@ -1613,10 +1561,11 @@ public struct StickerRootView: View {
                             let delta = TimeZoneHelper.diffDays(from: store.todayYMD, to: group.ymd)
                             let cnWeeks = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
                             let dow = TimeZoneHelper.weekday0Sun(forYMD: group.ymd)
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 HStack {
                                     Text("\(group.ymd) · \(cnWeeks[max(0, min(6, dow))])")
-                                        .font(.system(size: 10.5, weight: .bold, design: .serif))
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .monospacedDigit()
                                         .foregroundStyle(palette.ink)
                                     Text(delta == 1 ? "明天" : "\(delta) 天后")
                                         .font(.system(size: 9.5, weight: .semibold))
@@ -1657,21 +1606,19 @@ public struct StickerRootView: View {
                         .strokeBorder(palette.lineStrong, style: StrokeStyle(lineWidth: 1.4, dash: [4, 2.5]))
                         .frame(width: 24, height: 24)
                     Text("还没有待定事项")
-                        .font(.system(size: 11.5, weight: .bold, design: .serif))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(palette.ink)
                     Text("暂时不确定哪天做的事可以放进「待定」，不占今日列表也不会忘")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 10, weight: .regular))
                         .foregroundStyle(palette.inkFaint)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 20)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(palette.card.opacity(0.55), in: RoundedRectangle(cornerRadius: OrchardRadius.m))
-                .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m).strokeBorder(palette.line, lineWidth: 1))
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 5) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         if isBatchSelecting {
                             batchActionBar(visibleItems: store.somedayTasks)
                         }
@@ -1694,7 +1641,6 @@ public struct StickerRootView: View {
 
     @ViewBuilder
     private func compactPrimaryStage(scrollProxy: ScrollViewProxy) -> some View {
-        let hasAuxBanner = (store.isFocusLocked || store.isFocusZipperExpanded || !store.activeReminderAlerts.isEmpty)
         VStack(spacing: 6) {
             if store.calendarDisplayMode == .daylightTimeline {
                 DaylightTimelineView(
@@ -1719,7 +1665,7 @@ public struct StickerRootView: View {
                         store.resizeTaskDuration(task, minutes: nextMinutes)
                     },
                     onSwitchToCalendar: {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                             store.calendarDisplayMode = .weekOrMonth
                         }
                     },
@@ -1727,7 +1673,7 @@ public struct StickerRootView: View {
                         focusAndHighlightTask(tapped, scrollProxy: scrollProxy)
                     }
                 )
-            } else if !hasAuxBanner {
+            } else if !store.isTodayWeekStripCollapsed {
                 MiniWeekRibbonView(
                     weekDays: store.currentWeekDays,
                     selectedDayYMD: store.selectedDayYMD,
@@ -1739,7 +1685,7 @@ public struct StickerRootView: View {
                     dragSession: dragSession,
                     isFoldedMonthBanner: false,
                     onSwitchToTimeline: {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                             store.calendarDisplayMode = .daylightTimeline
                         }
                     },
@@ -1817,7 +1763,7 @@ public struct StickerRootView: View {
             .popover(isPresented: $showBatchMovePopover, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("批量移至清单")
-                        .font(.system(size: 10.5, weight: .bold, design: .serif))
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(palette.inkSoft)
                         .padding(.horizontal, 8)
                         .padding(.top, 2)
@@ -1861,7 +1807,7 @@ public struct StickerRootView: View {
             .popover(isPresented: $showBatchReschedulePopover, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("批量改期（保留原时间）")
-                        .font(.system(size: 10, weight: .bold, design: .serif))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(palette.inkSoft)
                         .padding(.horizontal, 8)
                         .padding(.top, 2)
@@ -1988,261 +1934,165 @@ public struct StickerRootView: View {
     }
 
     private func headerToolbar(isExpanded: Bool) -> some View {
-        let btnSide: CGFloat = isExpanded ? 23.5 : 21.5
-        return HStack(spacing: isExpanded ? 4 : 3.5) {
-            TearOffDayBadge(
-                dayYMD: store.selectedDayYMD,
-                isToday: store.selectedDayYMD == store.todayYMD,
-                isBirthdaySpecialDay: shouldShowBirthdayFeatures && store.isSelectedDayRecipientBirthday,
-                recipientName: store.birthdayProfile.recipientName,
-                almanac: store.almanac,
-                unlockedSealCount: store.unlockedSealCount,
-                commemorativeText: headerCommemorativeLabel,
-                palette: palette,
-                onTapToday: { store.jumpToToday() },
-                onTapSolarTerm: {
-                    ensureExpandedForTallModal()
-                    showSealCabinet = true
-                },
-                onReplayBirthdayGift: shouldShowBirthdayFeatures ? {
-                    if effectiveStage != .expanded {
-                        switchStage(to: .expanded)
-                    }
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84)) {
-                        store.replayBirthdayOpeningCeremony()
-                    }
-                } : nil,
-                onOpenCommemorative: {
-                    if shouldShowBirthdayFeatures {
-                        showCommemorativePopover = true
-                    } else {
-                        ensureExpandedForTallModal()
-                        store.isCountdownCabinetOpen = true
-                    }
-                },
-                onInteractiveHoverChanged: { h in visibilityBox.updateInteractiveHover(h) }
-            )
-            .popover(isPresented: $showCommemorativePopover, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("✦ \(store.birthdayProfile.recipientName)的生日 · 12月26日")
-                        .font(.system(size: 11.5, weight: .bold, design: .serif))
-                        .foregroundStyle(palette.brand)
+        let parsed = TimeZoneHelper.parseYMD(store.selectedDayYMD) ?? (2026, 12, 24)
+        let dow = TimeZoneHelper.weekday0Sun(forYMD: store.selectedDayYMD)
+        let cnWeeks = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        let weekdayText = cnWeeks[max(0, min(6, dow))]
+        let isToday = (store.selectedDayYMD == store.todayYMD)
+        let hasSyncDot = (store.storageMode == .online || store.syncErrorBanner != nil || store.failedOutboxCount > 0)
 
-                    OrchardButton(
-                        "重温生日贺卡与许愿蜡烛",
-                        systemImage: "gift.fill",
-                        variant: .primaryVermilion,
-                        compact: true,
-                        palette: palette
-                    ) {
-                        showCommemorativePopover = false
-                        if effectiveStage != .expanded {
-                            switchStage(to: .expanded)
-                        }
-                        store.replayBirthdayOpeningCeremony()
-                    }
-
-                    OrchardButton(
-                        "保存生日纪念卡片",
-                        systemImage: "photo.artframe",
-                        variant: .goldKeepsake,
-                        compact: true,
-                        palette: palette
-                    ) {
-                        showCommemorativePopover = false
-                        ensureExpandedForTallModal()
-                        posterForceBirthdayStyle = true
-                        showDayPoster = true
-                    }
-
-                    OrchardHairline(palette: palette)
-
-                    Button {
-                        HapticsEngine.tick()
-                        showCommemorativePopover = false
-                        ensureExpandedForTallModal()
-                        store.isCountdownCabinetOpen = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "hourglass")
-                                .font(.system(size: 9.5, weight: .semibold))
-                            Text("管理全部倒数日（\(store.countdowns.count)）")
-                                .font(.system(size: 10.5, weight: .medium))
-                            Spacer(minLength: 0)
-                        }
-                        .foregroundStyle(isCommemorativeCountdownHovered ? palette.ink : palette.inkSoft)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
+        return HStack(spacing: 6) {
+            // 1. 左侧极简日期锚点（点击回今天）
+            Button {
+                HapticsEngine.tick()
+                store.jumpToToday()
+            } label: {
+                HStack(spacing: 5.5) {
+                    Text("\(parsed.2)")
+                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(isToday ? palette.bg : palette.ink)
+                        .frame(width: 22, height: 22)
                         .background(
-                            isCommemorativeCountdownHovered ? palette.cardRaised : Color.clear,
-                            in: RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
+                            isToday ? palette.ink : palette.trayBg,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                         )
+
+                    VStack(alignment: .leading, spacing: 0.5) {
+                        Text(weekdayText)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(palette.ink)
+                            .lineLimit(1)
+                        if !isToday {
+                            Text("\(parsed.1)月 · 回今天")
+                                .font(.system(size: 8.8, weight: .semibold))
+                                .foregroundStyle(palette.statusJade)
+                                .lineLimit(1)
+                        }
                     }
-                    .buttonStyle(OrchardPressScaleStyle())
-                    .onHover { isCommemorativeCountdownHovered = $0 }
                 }
-                .padding(12)
-                .frame(width: 226, alignment: .leading)
-                .orchardPopoverChrome(palette: palette)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(OrchardPressScaleStyle())
+            .onHover { visibilityBox.updateInteractiveHover($0) }
+            .help(isToday ? "\(store.selectedDayYMD) \(weekdayText)" : "点击回到今天（\(store.todayYMD)）")
 
             Spacer(minLength: 2)
 
-            if !store.overdueTriageQueue.isEmpty {
+            // 2. 中央「灵动岛」流光状态胶囊（Atlas / Lumina 核心交互）
+            DynamicIslandStatusPillView(
+                todayTasks: store.todayTasks,
+                overdueCount: store.overdueTriageQueue.count,
+                focusSession: store.focusSession,
+                isFocusLocked: store.isFocusLocked,
+                activeFocusMinutes: store.isFocusLocked ? store.activeFocusSessionMinutes : store.focusDurationMinutes,
+                boundTaskTitle: store.focusBoundTaskTitle,
+                isExpandedPopoverOpen: isDynamicIslandPopoverOpen || store.isIncenseCurtainOpen,
+                palette: palette
+            ) {
+                withAnimation(reduceMotion ? nil : .timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.22)) {
+                    if isDynamicIslandPopoverOpen || store.isIncenseCurtainOpen {
+                        isDynamicIslandPopoverOpen = false
+                        store.isIncenseCurtainOpen = false
+                    } else {
+                        isDynamicIslandPopoverOpen = true
+                    }
+                }
+            }
+            .onHover { visibilityBox.updateInteractiveHover($0) }
+
+            Spacer(minLength: 2)
+
+            // 3. 右侧两个安静的无框极简图标钮（展开/收起 + 更多菜单）
+            HStack(spacing: 3) {
                 Button {
                     HapticsEngine.snap()
-                    if !isExpanded {
-                        switchStage(to: .expanded)
-                    }
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
-                        store.primaryTab = .lists
-                        store.basketFilter = .fruit(.lemon)
-                        store.isFruitAtelierActive = true
-                    }
+                    switchStage(to: isExpanded ? .compact : .expanded)
                 } label: {
-                    HStack(spacing: 2.5) {
-                        FruitEmblemCanvas(kind: .lemon, size: 11.5, mode: .flat, solo: true, tiny: true, palette: palette)
-                        Text("\(store.overdueTriageQueue.count)")
-                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(palette.fruitCat(.lemon))
-                    }
-                    .padding(.horizontal, 5.5)
-                    .frame(height: btnSide)
-                    .background(palette.fruitTone(.lemon), in: Capsule())
-                    .overlay(Capsule().strokeBorder(palette.fruitCat(.lemon).opacity(0.55), lineWidth: 0.9))
+                    Image(systemName: isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(palette.inkSoft)
+                        .frame(width: 24, height: 24)
+                        .background(palette.trayBg.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(OrchardPressScaleStyle())
                 .onHover { visibilityBox.updateInteractiveHover($0) }
-                .help("有 \(store.overdueTriageQueue.count) 项逾期任务待处理 · 点击直达逾期整理")
-            }
+                .help(isExpanded ? "收起为简洁视图（⌘E）" : "展开完整视图（⌘E）")
 
-            Button {
-                HapticsEngine.tick()
-                withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
-                    if store.isFocusLocked {
-                        store.isIncenseCurtainOpen.toggle()
-                    } else {
-                        store.isFocusZipperExpanded.toggle()
-                    }
-                }
-            } label: {
-                Image(systemName: store.isFocusLocked ? "flame.fill" : "flame")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(store.isFocusLocked ? palette.brand : palette.fruitCat(.bread))
-            }
-            .buttonStyle(StationeryIconButtonStyle(palette: palette, isHighlighted: store.isFocusLocked, size: btnSide))
-            .onHover { visibilityBox.updateInteractiveHover($0) }
-            .help(store.isFocusLocked ? "专注进行中 · 点击切换沉浸专注画面" : "打开番茄专注计时栏（默认 \(store.focusDurationMinutes) 分钟）")
-
-            Button {
-                HapticsEngine.tick()
-                showControlCenterPopover.toggle()
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(showControlCenterPopover ? palette.brand : palette.inkSoft)
-
-                    if store.storageMode == .online || store.syncErrorBanner != nil || store.failedOutboxCount > 0 {
-                        Circle()
-                            .fill(
-                                store.syncErrorBanner != nil || store.failedOutboxCount > 0
-                                    ? palette.fruitFill(.lemon)
-                                    : palette.statusJade
+                Button {
+                    HapticsEngine.tick()
+                    showControlCenterPopover.toggle()
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(showControlCenterPopover ? palette.ink : palette.inkSoft)
+                            .frame(width: 24, height: 24)
+                            .background(
+                                showControlCenterPopover ? palette.recessedBottom : palette.trayBg.opacity(0.65),
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                             )
-                            .frame(width: 5, height: 5)
-                            .offset(x: 3.5, y: -2.5)
-                    }
-                }
-            }
-            .buttonStyle(StationeryIconButtonStyle(palette: palette, isHighlighted: showControlCenterPopover, size: btnSide))
-            .onHover { visibilityBox.updateInteractiveHover($0) }
-            .help("快捷控制匣：实时外观主题、桌面模式、日课工具与偏好设置（⌘,）")
-            .popover(isPresented: $showControlCenterPopover, arrowEdge: .bottom) {
-                OrchardControlCenterPopover(
-                    store: store,
-                    palette: palette,
-                    isMenuBarPopover: isMenuBarPopover,
-                    shouldShowBirthdayFeatures: shouldShowBirthdayFeatures,
-                    onDismiss: { showControlCenterPopover = false },
-                    onOpenEveningReview: {
-                        ensureExpandedForTallModal()
-                        store.isDailyReviewSheetOpen = true
-                    },
-                    onOpenDayPoster: {
-                        ensureExpandedForTallModal()
-                        posterForceBirthdayStyle = false
-                        showDayPoster = true
-                    },
-                    onOpenCountdownCabinet: {
-                        ensureExpandedForTallModal()
-                        store.isCountdownCabinetOpen = true
-                    },
-                    onOpenSealCabinet: {
-                        ensureExpandedForTallModal()
-                        showSealCabinet = true
-                    },
-                    onOpenSmartPlanner: {
-                        ensureExpandedForTallModal()
-                        store.isDailyPlanSheetOpen = true
-                    },
-                    onCreateNewCustomList: {
-                        if effectiveStage != .expanded {
-                            switchStage(to: .expanded)
+
+                        if hasSyncDot {
+                            Circle()
+                                .fill(
+                                    store.syncErrorBanner != nil || store.failedOutboxCount > 0
+                                        ? palette.fruitFill(.lemon)
+                                        : palette.statusJade
+                                )
+                                .frame(width: 5, height: 5)
+                                .offset(x: 1, y: -1)
                         }
-                        store.primaryTab = .lists
-                        showNewCustomListPopover = true
-                    },
-                    onOpenTrash: {
-                        ensureExpandedForTallModal()
-                        store.isTrashSheetOpen = true
-                    },
-                    onOpenSettings: { openSettingsStudio() }
-                )
-            }
-
-            if !isMenuBarPopover {
-                Button {
-                    HapticsEngine.tick()
-                    store.pinMode = (store.pinMode == .desktopWallpaper) ? .floatingTop : .desktopWallpaper
-                } label: {
-                    Image(systemName: store.pinMode == .floatingTop ? "pin.fill" : "pin.slash")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(store.pinMode == .floatingTop ? palette.brand : palette.inkSoft)
-                }
-                .buttonStyle(StationeryIconButtonStyle(palette: palette, isHighlighted: store.pinMode == .floatingTop, size: btnSide))
-                .onHover { visibilityBox.updateInteractiveHover($0) }
-                .help(store.pinMode == .floatingTop ? "当前：全局置顶（点击切为钉在壁纸层）" : "当前：钉在壁纸层（点击切为全局置顶）")
-            } else {
-                Button {
-                    HapticsEngine.tick()
-                    if store.isDesktopStickerHidden {
-                        store.showDesktopSticker()
-                        onRequestClosePopover?()
-                    } else {
-                        store.hideDesktopSticker()
                     }
-                } label: {
-                    Image(systemName: store.isDesktopStickerHidden ? "macwindow.badge.plus" : "eye.slash")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(store.isDesktopStickerHidden ? palette.brand : palette.inkSoft)
                 }
-                .buttonStyle(StationeryIconButtonStyle(palette: palette, isHighlighted: store.isDesktopStickerHidden, size: btnSide))
-                .help(store.isDesktopStickerHidden ? "放回桌面常驻" : "隐藏桌面面板")
+                .buttonStyle(OrchardPressScaleStyle())
+                .onHover { visibilityBox.updateInteractiveHover($0) }
+                .help("菜单：主题外观、窗口置顶、日历工具与同步设置（⌘,）")
+                .popover(isPresented: $showControlCenterPopover, arrowEdge: .bottom) {
+                    OrchardControlCenterPopover(
+                        store: store,
+                        palette: palette,
+                        isMenuBarPopover: isMenuBarPopover,
+                        shouldShowBirthdayFeatures: shouldShowBirthdayFeatures,
+                        onDismiss: { showControlCenterPopover = false },
+                        onOpenEveningReview: {
+                            ensureExpandedForTallModal()
+                            store.isDailyReviewSheetOpen = true
+                        },
+                        onOpenDayPoster: {
+                            ensureExpandedForTallModal()
+                            posterForceBirthdayStyle = false
+                            showDayPoster = true
+                        },
+                        onOpenCountdownCabinet: {
+                            ensureExpandedForTallModal()
+                            store.isCountdownCabinetOpen = true
+                        },
+                        onOpenSealCabinet: {
+                            ensureExpandedForTallModal()
+                            showSealCabinet = true
+                        },
+                        onOpenSmartPlanner: {
+                            ensureExpandedForTallModal()
+                            store.isDailyPlanSheetOpen = true
+                        },
+                        onCreateNewCustomList: {
+                            if effectiveStage != .expanded {
+                                switchStage(to: .expanded)
+                            }
+                            store.primaryTab = .lists
+                            showNewCustomListPopover = true
+                        },
+                        onOpenTrash: {
+                            ensureExpandedForTallModal()
+                            store.isTrashSheetOpen = true
+                        },
+                        onOpenSettings: { openSettingsStudio() }
+                    )
+                }
             }
-
-            Button {
-                HapticsEngine.snap()
-                switchStage(to: isExpanded ? .compact : .expanded)
-            } label: {
-                Image(systemName: isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(palette.inkSoft)
-            }
-            .buttonStyle(StationeryIconButtonStyle(palette: palette, isHighlighted: false, size: btnSide))
-            .onHover { visibilityBox.updateInteractiveHover($0) }
-            .help(isExpanded ? "收起为小窗（⌘E）" : "展开完整视图（⌘E）")
         }
+        .frame(height: 30)
     }
 
     @ViewBuilder
@@ -2280,7 +2130,7 @@ public struct StickerRootView: View {
                 .opacity(0)
             }
 
-            if store.isBirthdayCeremonyPresented || store.activeSealCeremonyTitle != nil || store.isCommandPaletteOpen || store.isOverdueTriageOpen || store.isIncenseCurtainOpen || isBatchSelecting {
+            if store.isBirthdayCeremonyPresented || store.activeSealCeremonyTitle != nil || store.isCommandPaletteOpen || store.isOverdueTriageOpen || store.isIncenseCurtainOpen || isDynamicIslandPopoverOpen || isBatchSelecting {
                 Button("") {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                         if store.isBirthdayCeremonyPresented {
@@ -2291,7 +2141,8 @@ public struct StickerRootView: View {
                             store.isCommandPaletteOpen = false
                         } else if store.isOverdueTriageOpen {
                             store.isOverdueTriageOpen = false
-                        } else if store.isIncenseCurtainOpen {
+                        } else if isDynamicIslandPopoverOpen || store.isIncenseCurtainOpen {
+                            isDynamicIslandPopoverOpen = false
                             store.isIncenseCurtainOpen = false
                         } else if isBatchSelecting {
                             exitBatchSelection()
@@ -2357,47 +2208,47 @@ public struct StickerRootView: View {
             switch store.basketFilter {
             case .fruit(.lemon):
                 VStack(spacing: 6) {
-                    FruitEmblemCanvas(kind: .lemon, size: 24, mode: .flat, solo: true, palette: palette)
-                    Text("太棒了，当前没有逾期任务")
-                        .font(.system(size: 11.5, weight: .bold, design: .serif))
+                    FruitEmblemCanvas(kind: .lemon, size: 20, mode: .flat, solo: true, palette: palette)
+                    Text("没有逾期任务")
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(palette.ink)
-                    Text("所有待办都在计划节奏内，保持这份从容")
-                        .font(.system(size: 10, weight: .medium))
+                    Text("所有待办都在计划内")
+                        .font(.system(size: 10, weight: .regular))
                         .foregroundStyle(palette.inkFaint)
                 }
             case .fruit(let fk):
                 VStack(spacing: 6) {
-                    FruitEmblemCanvas(kind: fk, size: 24, mode: .flat, solo: true, palette: palette)
-                    Text("今日暂无「\(fk.roleTag)」待办")
-                        .font(.system(size: 11.5, weight: .bold, design: .serif))
+                    FruitEmblemCanvas(kind: fk, size: 20, mode: .flat, solo: true, palette: palette)
+                    Text("暂无「\(fk.roleTag)」待办")
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(palette.ink)
-                    Text("在下方输入即可直接添加到「\(fk.roleTag)」")
-                        .font(.system(size: 10, weight: .medium))
+                    Text("在下方输入即可添加到「\(fk.roleTag)」")
+                        .font(.system(size: 10, weight: .regular))
                         .foregroundStyle(palette.inkFaint)
                 }
             case .inbox:
                 VStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                        .strokeBorder(palette.inkSoft, lineWidth: 1.5)
-                        .frame(width: 20, height: 20)
-                    Text("收集箱很清爽")
-                        .font(.system(size: 11.5, weight: .bold, design: .serif))
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(palette.inkSoft, lineWidth: 1.4)
+                        .frame(width: 18, height: 18)
+                    Text("收集箱为空")
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(palette.ink)
-                    Text("随手记下的未分类待办会暂存在这里")
-                        .font(.system(size: 10, weight: .medium))
+                    Text("随手记下的未分类待办会显示在这里")
+                        .font(.system(size: 10, weight: .regular))
                         .foregroundStyle(palette.inkFaint)
                 }
             case .customList(let lid):
                 let lst = store.lists.first(where: { $0.id == lid })
                 VStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color(hex: lst?.color ?? "#8E6F3E"))
-                        .frame(width: 20, height: 20)
-                    Text("「\(lst?.shortName ?? "此清单")」暂无今日待办")
-                        .font(.system(size: 11.5, weight: .bold, design: .serif))
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color(hex: lst?.color ?? "#64748B"))
+                        .frame(width: 18, height: 18)
+                    Text("「\(lst?.shortName ?? "此清单")」暂无待办")
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(palette.ink)
                     Text("在下方输入或点「＋」即可添加到此清单")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 10, weight: .regular))
                         .foregroundStyle(palette.inkFaint)
                 }
             default:
@@ -2429,13 +2280,12 @@ public struct StickerRootView: View {
                 contextualEmptyListCard
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.vertical, 12)
-                    .background(palette.card.opacity(0.48), in: RoundedRectangle(cornerRadius: OrchardRadius.m))
-                    .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m).strokeBorder(palette.line, lineWidth: 1))
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(spacing: 4.5) {
+                    LazyVStack(spacing: 0) {
                         if isBatchSelecting {
                             batchActionBar(visibleItems: items)
+                                .padding(.bottom, 6)
                         }
 
                         ForEach(items) { item in
@@ -2444,55 +2294,40 @@ public struct StickerRootView: View {
                         }
 
                         if store.foldedCompletedCountForSelectedDay > 0 {
-                            HStack(spacing: 6) {
-                                Image(systemName: "checkmark")
+                            HStack(spacing: 5) {
+                                Image(systemName: store.isShowingFoldedCompleted ? "chevron.down" : "chevron.right")
                                     .font(.system(size: 8.5, weight: .bold))
-                                    .foregroundStyle(palette.inkSoft)
-                                    .frame(width: 14, height: 14)
-                                    .background(palette.card, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(palette.lineStrong, lineWidth: 0.8))
-                                Text("已收起 \(store.foldedCompletedCountForSelectedDay) 项已完成任务")
-                                    .font(.system(size: 10.2, weight: .medium))
+                                    .foregroundStyle(palette.inkFaint)
+                                Text("已完成 \(store.foldedCompletedCountForSelectedDay) 项")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .monospacedDigit()
                                     .foregroundStyle(palette.inkFaint)
                                 Spacer()
-                                Button(store.isShowingFoldedCompleted ? "收起" : "展开查看") {
+                                Button(store.isShowingFoldedCompleted ? "收起" : "展开") {
                                     HapticsEngine.tick()
-                                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                                         store.toggleShowFoldedCompleted()
                                     }
                                 }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(palette.brand)
-
-                                Button("全部显示") {
-                                    HapticsEngine.tick()
-                                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                                        store.restoreFoldedCompletedForSelectedDay()
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(palette.inkSoft)
                             }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(palette.trayBg.opacity(0.78), in: RoundedRectangle(cornerRadius: OrchardRadius.s))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 7)
                         } else if visibleDoneCount > 0 {
-                            HStack(spacing: 6) {
-                                Image(systemName: "checkmark")
+                            HStack(spacing: 5) {
+                                Image(systemName: "chevron.down")
                                     .font(.system(size: 8.5, weight: .bold))
-                                    .foregroundStyle(palette.inkSoft)
-                                    .frame(width: 14, height: 14)
-                                    .background(palette.card, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(palette.lineStrong, lineWidth: 0.8))
+                                    .foregroundStyle(palette.inkFaint)
                                 Text("已完成 \(visibleDoneCount) 项")
-                                    .font(.system(size: 10, weight: .medium))
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .monospacedDigit()
                                     .foregroundStyle(palette.inkFaint)
                                 Spacer()
-                                Button("收起已完成") {
+                                Button("收起") {
                                     HapticsEngine.tick()
-                                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                                         store.sweepCompletedTodayWithEraser()
                                     }
                                 }
@@ -2500,13 +2335,12 @@ public struct StickerRootView: View {
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(palette.inkSoft)
                             }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(palette.trayBg.opacity(0.55), in: RoundedRectangle(cornerRadius: OrchardRadius.s))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 7)
                         }
                     }
-                    .padding(.top, 1)
-                    .padding(.bottom, 6)
+                    .padding(.top, 2)
+                    .padding(.bottom, 4)
                 }
             }
         }
@@ -2666,7 +2500,6 @@ public struct StickerRootView: View {
             },
             onFocusTask: {
                 store.toggleFocusZipper(locked: true, taskTitle: item.title, taskID: rid)
-                store.isIncenseCurtainOpen = true
             },
             onEraseDelete: {
                 store.deleteTaskWithEraser(item)

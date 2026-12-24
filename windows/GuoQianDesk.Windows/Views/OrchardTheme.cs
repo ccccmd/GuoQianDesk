@@ -37,13 +37,26 @@ namespace GuoQianDesk.Windows.Views
         public Color Line { get; init; }
         public Color LineStrong { get; init; }
 
-        // 品牌朱砂印
+        // 品牌与状态色
         public Color Brand { get; init; }
         public Color BrandDeep { get; init; }
         public Color BrandSoft { get; init; }
         public Color OnBrand { get; init; }
+        public Color StatusJade { get; init; }
+        public Color SealVermilion { get; init; }
+        public Color PriorityImportant { get; init; }
 
-        // 四果与竹签公用色
+        // 灵动岛（Dynamic Island）黑曜石与流光令牌
+        public Color IslandBg { get; init; }
+        public Color IslandCardBg { get; init; }
+        public Color IslandWellBg { get; init; }
+        public Color IslandRim { get; init; }
+        public Color IslandGlowStart { get; init; }
+        public Color IslandGlowEnd { get; init; }
+        public Color IslandInk { get; init; }
+        public Color IslandMuted { get; init; }
+
+        // 四果微标公用色
         public Color FruitLine { get; init; }
         public Color FruitGloss { get; init; }
         public Color FruitSeam { get; init; }
@@ -57,59 +70,125 @@ namespace GuoQianDesk.Windows.Views
         {
             if (style == WorkspaceCoordinator.ThemeStyle.EmberNight)
             {
+                // 曜石暗夜（Lumina Dark）
                 return new OrchardPalette
                 {
                     IsDark = true,
                     IsHighGlass = false,
-                    Bg = OrchardTheme.Hex("#14110F"),
-                    Card = OrchardTheme.Hex("#24201B"),
-                    CardRaised = OrchardTheme.Hex("#2E2923"),
-                    TrayBg = Color.FromArgb(14, 255, 255, 255),
-                    Ink = OrchardTheme.Hex("#F1E9DC"),
-                    InkSoft = OrchardTheme.Hex("#C7BEAC"),
-                    InkFaint = OrchardTheme.Hex("#BFB4A2"),
-                    Line = OrchardTheme.Hex("#544B3E"),
-                    LineStrong = OrchardTheme.Hex("#746958"),
-                    Brand = OrchardTheme.Hex("#EF7A63"),
-                    BrandDeep = OrchardTheme.Hex("#F07C68"),
-                    BrandSoft = OrchardTheme.Hex("#3D2420"),
-                    OnBrand = OrchardTheme.Hex("#1B1210"),
-                    FruitLine = OrchardTheme.Hex("#100D0B"),
-                    FruitGloss = OrchardTheme.Hex("#FFF2E4"),
-                    FruitSeam = OrchardTheme.Hex("#FFFBE6"),
-                    FruitCrust = OrchardTheme.Hex("#EFD6A4"),
-                    FruitLeaf = OrchardTheme.Hex("#8FA34B"),
-                    StickCore = OrchardTheme.Hex("#A98A55"),
-                    StickLight = OrchardTheme.Hex("#C4A56E"),
-                    StickDeep = OrchardTheme.Hex("#86693C")
+                    Bg = OrchardTheme.Hex("#111312"),
+                    Card = OrchardTheme.Hex("#171A19"),
+                    CardRaised = OrchardTheme.Hex("#1F2321"),
+                    TrayBg = Color.FromArgb(15, 255, 255, 255),
+                    Ink = OrchardTheme.Hex("#F2F5F3"),
+                    InkSoft = OrchardTheme.Hex("#B0B8B4"),
+                    InkFaint = OrchardTheme.Hex("#8A948F"),
+                    Line = OrchardTheme.Hex("#262B29"),
+                    LineStrong = OrchardTheme.Hex("#363D3A"),
+                    Brand = OrchardTheme.Hex("#34D399"),
+                    BrandDeep = OrchardTheme.Hex("#6EE7B7"),
+                    BrandSoft = OrchardTheme.Hex("#132B22"),
+                    OnBrand = OrchardTheme.Hex("#061A12"),
+                    StatusJade = OrchardTheme.Hex("#34D399"),
+                    SealVermilion = OrchardTheme.Hex("#F87171"),
+                    PriorityImportant = OrchardTheme.Hex("#FDBA74"),
+                    IslandBg = OrchardTheme.Hex("#1B1F1D"),
+                    IslandCardBg = OrchardTheme.Hex("#161918"),
+                    IslandWellBg = OrchardTheme.Hex("#0C0E0D"),
+                    IslandRim = Color.FromArgb(36, 255, 255, 255),
+                    IslandGlowStart = OrchardTheme.Hex("#16A34A"),
+                    IslandGlowEnd = OrchardTheme.Hex("#34D399"),
+                    IslandInk = OrchardTheme.Hex("#F4F7F5"),
+                    IslandMuted = OrchardTheme.Hex("#9DA7A2"),
+                    FruitLine = OrchardTheme.Hex("#0A0C0B"),
+                    FruitGloss = OrchardTheme.Hex("#FFFFFF"),
+                    FruitSeam = OrchardTheme.Hex("#FFFDF7"),
+                    FruitCrust = OrchardTheme.Hex("#E8CFA0"),
+                    FruitLeaf = OrchardTheme.Hex("#84CC16"),
+                    StickCore = OrchardTheme.Hex("#525B56"),
+                    StickLight = OrchardTheme.Hex("#6E7A74"),
+                    StickDeep = OrchardTheme.Hex("#3B423E")
                 };
             }
 
+            if (style == WorkspaceCoordinator.ThemeStyle.MorningGlass)
+            {
+                // 雾透冰灰
+                return new OrchardPalette
+                {
+                    IsDark = false,
+                    IsHighGlass = true,
+                    Bg = OrchardTheme.Hex("#F1F5F9"),
+                    Card = OrchardTheme.Hex("#F8FAFC"),
+                    CardRaised = OrchardTheme.Hex("#FFFFFF"),
+                    TrayBg = Color.FromArgb(13, 15, 23, 42),
+                    Ink = OrchardTheme.Hex("#0F172A"),
+                    InkSoft = OrchardTheme.Hex("#334155"),
+                    InkFaint = OrchardTheme.Hex("#526071"),
+                    Line = OrchardTheme.Hex("#DCE3EC"),
+                    LineStrong = OrchardTheme.Hex("#C3CEDB"),
+                    Brand = OrchardTheme.Hex("#0F172A"),
+                    BrandDeep = OrchardTheme.Hex("#020617"),
+                    BrandSoft = OrchardTheme.Hex("#E2E8F0"),
+                    OnBrand = OrchardTheme.Hex("#FFFFFF"),
+                    StatusJade = OrchardTheme.Hex("#059669"),
+                    SealVermilion = OrchardTheme.Hex("#DC2626"),
+                    PriorityImportant = OrchardTheme.Hex("#B45309"),
+                    IslandBg = OrchardTheme.Hex("#15191E"),
+                    IslandCardBg = OrchardTheme.Hex("#13171C"),
+                    IslandWellBg = OrchardTheme.Hex("#0B0E12"),
+                    IslandRim = Color.FromArgb(30, 255, 255, 255),
+                    IslandGlowStart = OrchardTheme.Hex("#16A34A"),
+                    IslandGlowEnd = OrchardTheme.Hex("#34D399"),
+                    IslandInk = OrchardTheme.Hex("#F4F7FA"),
+                    IslandMuted = OrchardTheme.Hex("#98A4B0"),
+                    FruitLine = OrchardTheme.Hex("#1E293B"),
+                    FruitGloss = OrchardTheme.Hex("#FFFFFF"),
+                    FruitSeam = OrchardTheme.Hex("#FFFDF7"),
+                    FruitCrust = OrchardTheme.Hex("#E8CFA0"),
+                    FruitLeaf = OrchardTheme.Hex("#65A30D"),
+                    StickCore = OrchardTheme.Hex("#94A3B8"),
+                    StickLight = OrchardTheme.Hex("#CBD5E1"),
+                    StickDeep = OrchardTheme.Hex("#64748B")
+                };
+            }
+
+            // 纯净浅白（Atlas Light · 默认）
             return new OrchardPalette
             {
                 IsDark = false,
-                IsHighGlass = style == WorkspaceCoordinator.ThemeStyle.MorningGlass,
-                Bg = OrchardTheme.Hex("#F5F0E6"),
-                Card = OrchardTheme.Hex("#FFFDF8"),
+                IsHighGlass = false,
+                Bg = OrchardTheme.Hex("#F8F9FA"),
+                Card = OrchardTheme.Hex("#FFFFFF"),
                 CardRaised = OrchardTheme.Hex("#FFFFFF"),
-                TrayBg = Color.FromArgb(12, 30, 27, 23),
-                Ink = OrchardTheme.Hex("#1E1B17"),
-                InkSoft = OrchardTheme.Hex("#4F4A42"),
-                InkFaint = OrchardTheme.Hex("#625B50"),
-                Line = OrchardTheme.Hex("#E3DCCD"),
-                LineStrong = OrchardTheme.Hex("#C9BFA9"),
-                Brand = OrchardTheme.Hex("#C23A2E"),
-                BrandDeep = OrchardTheme.Hex("#9F2B21"),
-                BrandSoft = OrchardTheme.Hex("#F8E9E4"),
+                TrayBg = Color.FromArgb(12, 15, 23, 42),
+                Ink = OrchardTheme.Hex("#111315"),
+                InkSoft = OrchardTheme.Hex("#3F464E"),
+                InkFaint = OrchardTheme.Hex("#5C646E"),
+                Line = OrchardTheme.Hex("#E5E7EB"),
+                LineStrong = OrchardTheme.Hex("#D0D5DD"),
+                Brand = OrchardTheme.Hex("#181A19"),
+                BrandDeep = OrchardTheme.Hex("#0B0D0C"),
+                BrandSoft = OrchardTheme.Hex("#ECEFF2"),
                 OnBrand = OrchardTheme.Hex("#FFFFFF"),
-                FruitLine = OrchardTheme.Hex("#27201C"),
-                FruitGloss = OrchardTheme.Hex("#FFF6EE"),
-                FruitSeam = OrchardTheme.Hex("#FFFBE6"),
-                FruitCrust = OrchardTheme.Hex("#EFD6A4"),
-                FruitLeaf = OrchardTheme.Hex("#7D8F3F"),
-                StickCore = OrchardTheme.Hex("#C9A46A"),
-                StickLight = OrchardTheme.Hex("#E3C994"),
-                StickDeep = OrchardTheme.Hex("#A8854F")
+                StatusJade = OrchardTheme.Hex("#10B981"),
+                SealVermilion = OrchardTheme.Hex("#DC2626"),
+                PriorityImportant = OrchardTheme.Hex("#B45309"),
+                IslandBg = OrchardTheme.Hex("#161817"),
+                IslandCardBg = OrchardTheme.Hex("#141615"),
+                IslandWellBg = OrchardTheme.Hex("#0D0F0E"),
+                IslandRim = Color.FromArgb(28, 255, 255, 255),
+                IslandGlowStart = OrchardTheme.Hex("#16A34A"),
+                IslandGlowEnd = OrchardTheme.Hex("#34D399"),
+                IslandInk = OrchardTheme.Hex("#F4F7F5"),
+                IslandMuted = OrchardTheme.Hex("#9CA5A0"),
+                FruitLine = OrchardTheme.Hex("#1F2428"),
+                FruitGloss = OrchardTheme.Hex("#FFFFFF"),
+                FruitSeam = OrchardTheme.Hex("#FFFDF7"),
+                FruitCrust = OrchardTheme.Hex("#E8CFA0"),
+                FruitLeaf = OrchardTheme.Hex("#65A30D"),
+                StickCore = OrchardTheme.Hex("#94A3B8"),
+                StickLight = OrchardTheme.Hex("#CBD5E1"),
+                StickDeep = OrchardTheme.Hex("#64748B")
             };
         }
 
@@ -119,20 +198,20 @@ namespace GuoQianDesk.Windows.Views
             {
                 return kind switch
                 {
-                    FruitKind.Tanghulu => OrchardTheme.Hex("#E85A42"),
-                    FruitKind.Tennis => OrchardTheme.Hex("#CFDC5A"),
-                    FruitKind.Bread => OrchardTheme.Hex("#C8985A"),
-                    FruitKind.Lemon => OrchardTheme.Hex("#F6C85A"),
-                    _ => OrchardTheme.Hex("#E85A42")
+                    FruitKind.Tanghulu => OrchardTheme.Hex("#F87171"),
+                    FruitKind.Tennis => OrchardTheme.Hex("#A3E635"),
+                    FruitKind.Bread => OrchardTheme.Hex("#F59E0B"),
+                    FruitKind.Lemon => OrchardTheme.Hex("#FACC15"),
+                    _ => OrchardTheme.Hex("#F87171")
                 };
             }
             return kind switch
             {
-                FruitKind.Tanghulu => OrchardTheme.Hex("#C8362B"),
-                FruitKind.Tennis => OrchardTheme.Hex("#BDD232"),
-                FruitKind.Bread => OrchardTheme.Hex("#B98A4A"),
-                FruitKind.Lemon => OrchardTheme.Hex("#F2C14E"),
-                _ => OrchardTheme.Hex("#C8362B")
+                FruitKind.Tanghulu => OrchardTheme.Hex("#E5484D"),
+                FruitKind.Tennis => OrchardTheme.Hex("#84CC16"),
+                FruitKind.Bread => OrchardTheme.Hex("#D97706"),
+                FruitKind.Lemon => OrchardTheme.Hex("#EAB308"),
+                _ => OrchardTheme.Hex("#E5484D")
             };
         }
 
@@ -142,46 +221,43 @@ namespace GuoQianDesk.Windows.Views
             {
                 return kind switch
                 {
-                    FruitKind.Tanghulu => OrchardTheme.Hex("#C04433"),
-                    FruitKind.Tennis => OrchardTheme.Hex("#A8B73C"),
-                    FruitKind.Bread => OrchardTheme.Hex("#9A723D"),
-                    FruitKind.Lemon => OrchardTheme.Hex("#D9A32C"),
-                    _ => OrchardTheme.Hex("#C04433")
+                    FruitKind.Tanghulu => OrchardTheme.Hex("#DC2626"),
+                    FruitKind.Tennis => OrchardTheme.Hex("#65A30D"),
+                    FruitKind.Bread => OrchardTheme.Hex("#B45309"),
+                    FruitKind.Lemon => OrchardTheme.Hex("#CA8A04"),
+                    _ => OrchardTheme.Hex("#DC2626")
                 };
             }
             return kind switch
             {
-                FruitKind.Tanghulu => OrchardTheme.Hex("#A52F24"),
-                FruitKind.Tennis => OrchardTheme.Hex("#9CAB2B"),
-                FruitKind.Bread => OrchardTheme.Hex("#8F6A37"),
-                FruitKind.Lemon => OrchardTheme.Hex("#D39C22"),
-                _ => OrchardTheme.Hex("#A52F24")
+                FruitKind.Tanghulu => OrchardTheme.Hex("#BE123C"),
+                FruitKind.Tennis => OrchardTheme.Hex("#4D7C0F"),
+                FruitKind.Bread => OrchardTheme.Hex("#B45309"),
+                FruitKind.Lemon => OrchardTheme.Hex("#A16207"),
+                _ => OrchardTheme.Hex("#BE123C")
             };
         }
 
-        /// <summary>
-        /// 文字与线稿安全描边色（糖葫芦映射 `--cat-haw`，严守 AGENTS.md 杜绝拼变量回退暖灰）。
-        /// </summary>
         public Color FruitCat(FruitKind kind)
         {
             if (IsDark)
             {
                 return kind switch
                 {
-                    FruitKind.Tanghulu => OrchardTheme.Hex("#E4705F"),
-                    FruitKind.Tennis => OrchardTheme.Hex("#B3C26A"),
-                    FruitKind.Bread => OrchardTheme.Hex("#CFA672"),
-                    FruitKind.Lemon => OrchardTheme.Hex("#E0B45C"),
-                    _ => OrchardTheme.Hex("#E4705F")
+                    FruitKind.Tanghulu => OrchardTheme.Hex("#FCA5A5"),
+                    FruitKind.Tennis => OrchardTheme.Hex("#BEF264"),
+                    FruitKind.Bread => OrchardTheme.Hex("#FCD34D"),
+                    FruitKind.Lemon => OrchardTheme.Hex("#FDE047"),
+                    _ => OrchardTheme.Hex("#FCA5A5")
                 };
             }
             return kind switch
             {
-                FruitKind.Tanghulu => OrchardTheme.Hex("#C0402F"),
-                FruitKind.Tennis => OrchardTheme.Hex("#62712E"),
-                FruitKind.Bread => OrchardTheme.Hex("#86632F"),
-                FruitKind.Lemon => OrchardTheme.Hex("#8A620F"),
-                _ => OrchardTheme.Hex("#C0402F")
+                FruitKind.Tanghulu => OrchardTheme.Hex("#C81E1E"),
+                FruitKind.Tennis => OrchardTheme.Hex("#3F6212"),
+                FruitKind.Bread => OrchardTheme.Hex("#92400E"),
+                FruitKind.Lemon => OrchardTheme.Hex("#854D0E"),
+                _ => OrchardTheme.Hex("#C81E1E")
             };
         }
 
@@ -191,27 +267,27 @@ namespace GuoQianDesk.Windows.Views
             {
                 return kind switch
                 {
-                    FruitKind.Tanghulu => OrchardTheme.Hex("#33201D"),
-                    FruitKind.Tennis => OrchardTheme.Hex("#262A1A"),
-                    FruitKind.Bread => OrchardTheme.Hex("#2D261C"),
-                    FruitKind.Lemon => OrchardTheme.Hex("#31291A"),
-                    _ => OrchardTheme.Hex("#33201D")
+                    FruitKind.Tanghulu => OrchardTheme.Hex("#2D181A"),
+                    FruitKind.Tennis => OrchardTheme.Hex("#1E2916"),
+                    FruitKind.Bread => OrchardTheme.Hex("#2B2013"),
+                    FruitKind.Lemon => OrchardTheme.Hex("#2B2613"),
+                    _ => OrchardTheme.Hex("#2D181A")
                 };
             }
             return kind switch
             {
-                FruitKind.Tanghulu => OrchardTheme.Hex("#F9E4DF"),
-                FruitKind.Tennis => OrchardTheme.Hex("#F0F4D3"),
-                FruitKind.Bread => OrchardTheme.Hex("#EFE1CB"),
-                FruitKind.Lemon => OrchardTheme.Hex("#FBEFD0"),
-                _ => OrchardTheme.Hex("#F9E4DF")
+                FruitKind.Tanghulu => OrchardTheme.Hex("#FEF2F2"),
+                FruitKind.Tennis => OrchardTheme.Hex("#F7FEE7"),
+                FruitKind.Bread => OrchardTheme.Hex("#FFFBEB"),
+                FruitKind.Lemon => OrchardTheme.Hex("#FEFCE8"),
+                _ => OrchardTheme.Hex("#FEF2F2")
             };
         }
     }
 
     public static class OrchardRadius
     {
-        public const double Xs = 6.0;
+        public const double Xs = 5.0;
         public const double S = 8.0;
         public const double M = 12.0;
         public const double L = 16.0;
@@ -253,14 +329,16 @@ namespace GuoQianDesk.Windows.Views
         MoonStars,
         BellAlert,
         ListBullet,
-        PosterCard
+        PosterCard,
+        Ellipsis,
+        PlayFilled
     }
 
     public static class OrchardTheme
     {
-        public static readonly FontFamily PrimaryFont = new("Microsoft YaHei UI, Microsoft YaHei, SimSun, Segoe UI");
-        public static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Microsoft YaHei UI");
-        public static readonly FontFamily SerifFont = new("KaiTi, STKaiti, FangSong, SimSun, Georgia, Microsoft YaHei UI");
+        public static readonly FontFamily PrimaryFont = new("Segoe UI Variable, Segoe UI, Microsoft YaHei UI, Microsoft YaHei");
+        public static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Segoe UI, Microsoft YaHei UI");
+        public static readonly FontFamily SerifFont = PrimaryFont;
 
         private static ControlTemplate? _bareButtonTemplate;
         private static Style? _darkSleekScrollBarStyle;
@@ -450,7 +528,7 @@ namespace GuoQianDesk.Windows.Views
         }
 
         /// <summary>
-        /// 宣纸微纤维底纹 + 独立高光追随边框卡片容器（鼠标移动仅更新渐变圆心，零子视图重排、零 SQLite IO）。
+        /// 现代极简纯粹磨砂卡片容器（去除宣纸纤维、窗棂光影与飘雪粒子，零持续 GPU 开销）。
         /// </summary>
         public static Border CreateXuanGlassCard(
             OrchardPalette palette,
@@ -458,30 +536,27 @@ namespace GuoQianDesk.Windows.Views
             double paperOpacity,
             double cornerRadius,
             UIElement childContent,
-            bool trackHoverRim = true,
+            bool trackHoverRim = false,
             bool includeDropShadow = true,
-            WorkspaceCoordinator.AmbientVisualIntensity visualIntensity = WorkspaceCoordinator.AmbientVisualIntensity.Full,
+            WorkspaceCoordinator.AmbientVisualIntensity visualIntensity = WorkspaceCoordinator.AmbientVisualIntensity.Subtle,
             SeasonalSealEngine.AtmosphericParticleKind particleKind = SeasonalSealEngine.AtmosphericParticleKind.WinterSnow,
             TimeZoneInfo? timeZone = null,
-            bool animateAtmosphere = true)
+            bool animateAtmosphere = false)
         {
             double effectiveAlpha = style == WorkspaceCoordinator.ThemeStyle.MorningGlass
-                ? Math.Clamp(paperOpacity * 0.80, 0.56, 0.86)
-                : Math.Clamp(paperOpacity + 0.07, 0.72, 0.98);
+                ? Math.Clamp(paperOpacity * 0.88, 0.72, 0.94)
+                : Math.Clamp(paperOpacity + 0.06, 0.86, 0.99);
 
-            var bgGrad = new LinearGradientBrush(
-                WithAlpha(palette.Bg, effectiveAlpha),
-                WithAlpha(palette.Card, Math.Min(0.99, effectiveAlpha + 0.04)),
-                new Point(0, 0),
-                new Point(0.2, 1.0));
-
-            var defaultRimBrush = Brush(palette.LineStrong, palette.IsDark ? 0.85 : 0.92);
+            var bgBrush = Brush(palette.Bg, effectiveAlpha);
+            var rimBrush = palette.IsDark
+                ? Brush(Colors.White, 0.09)
+                : Brush(Colors.Black, 0.075);
 
             var outer = new Border
             {
                 CornerRadius = new CornerRadius(cornerRadius),
-                Background = bgGrad,
-                BorderBrush = defaultRimBrush,
+                Background = bgBrush,
+                BorderBrush = rimBrush,
                 BorderThickness = new Thickness(1.0),
                 SnapsToDevicePixels = true
             };
@@ -491,121 +566,25 @@ namespace GuoQianDesk.Windows.Views
                 outer.Effect = new DropShadowEffect
                 {
                     Color = Colors.Black,
-                    Opacity = palette.IsDark ? 0.44 : 0.16,
-                    BlurRadius = 18,
-                    ShadowDepth = 5,
+                    Opacity = palette.IsDark ? 0.38 : 0.12,
+                    BlurRadius = 14,
+                    ShadowDepth = 4,
                     Direction = 270
                 };
             }
 
-            // 宣纸细微肌理叠层（纯几何确定性纤维线，不依赖外部图片资源）
-            var fiberGroup = new DrawingGroup();
-            var fiberPen = new Pen(Brush(palette.Ink, palette.IsDark ? 0.025 : 0.022), 0.7);
-            fiberGroup.Children.Add(new GeometryDrawing(null, fiberPen, Geometry.Parse("M 2,6 L 15,4 M 7,17 L 22,19 M 16,9 L 26,13 M 3,23 L 12,21")));
-            var fiberBrush = new DrawingBrush(fiberGroup)
-            {
-                TileMode = TileMode.Tile,
-                Viewport = new Rect(0, 0, 28, 26),
-                ViewportUnits = BrushMappingMode.Absolute
-            };
-            if (fiberBrush.CanFreeze) fiberBrush.Freeze();
-
-            var fiberLayer = new Border
-            {
-                CornerRadius = new CornerRadius(Math.Max(1, cornerRadius - 1)),
-                Background = fiberBrush,
-                IsHitTestVisible = false
-            };
-
-            // 顶缘宣纸温润高光线
             var topHighlight = new Border
             {
                 CornerRadius = new CornerRadius(Math.Max(1, cornerRadius - 1)),
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                BorderBrush = Brush(Colors.White, palette.IsDark ? 0.10 : 0.58),
-                IsHitTestVisible = false
-            };
-
-            var atmosphereLayer = new WindowSunlightAtmosphereControl(
-                palette,
-                style,
-                visualIntensity,
-                particleKind,
-                timeZone ?? TimeZoneInfo.Local,
-                animateLoop: animateAtmosphere && trackHoverRim);
-
-            var subsurfaceSheenBorder = new Border
-            {
-                CornerRadius = new CornerRadius(Math.Max(1, cornerRadius - 1)),
-                Background = Brushes.Transparent,
+                BorderBrush = Brush(Colors.White, palette.IsDark ? 0.06 : 0.70),
                 IsHitTestVisible = false
             };
 
             var stackGrid = new Grid();
-            stackGrid.Children.Add(atmosphereLayer);
-            stackGrid.Children.Add(fiberLayer);
-            stackGrid.Children.Add(subsurfaceSheenBorder);
             stackGrid.Children.Add(topHighlight);
             stackGrid.Children.Add(childContent);
             outer.Child = stackGrid;
-
-            if (trackHoverRim && !ReduceMotion)
-            {
-                var rimHoverBrush = new RadialGradientBrush
-                {
-                    GradientOrigin = new Point(0.5, 0.0),
-                    Center = new Point(0.5, 0.0),
-                    RadiusX = 0.65,
-                    RadiusY = 0.65,
-                    GradientStops = new GradientStopCollection
-                    {
-                        new GradientStop(palette.IsDark ? Hex("#F6C85A", 0.84) : Hex("#FFFFFF", 0.96), 0.0),
-                        new GradientStop(WithAlpha(palette.Brand, 0.38), 0.35),
-                        new GradientStop(palette.LineStrong, 1.0)
-                    }
-                };
-
-                var subsurfaceHoverBrush = new RadialGradientBrush
-                {
-                    GradientOrigin = new Point(0.5, 0.0),
-                    Center = new Point(0.5, 0.0),
-                    RadiusX = 0.45,
-                    RadiusY = 0.45,
-                    GradientStops = new GradientStopCollection
-                    {
-                        new GradientStop(palette.IsDark ? Hex("#F6C85A", 0.085) : Hex("#FFE7A3", 0.13), 0.0),
-                        new GradientStop(WithAlpha(palette.Brand, 0.025), 0.50),
-                        new GradientStop(Colors.Transparent, 1.0)
-                    }
-                };
-
-                outer.MouseMove += (_, e) =>
-                {
-                    if (outer.ActualWidth <= 1 || outer.ActualHeight <= 1) return;
-                    var pos = e.GetPosition(outer);
-                    var pt = new Point(
-                        Math.Clamp(pos.X / outer.ActualWidth, 0, 1),
-                        Math.Clamp(pos.Y / outer.ActualHeight, 0, 1));
-                    rimHoverBrush.Center = pt;
-                    rimHoverBrush.GradientOrigin = pt;
-                    if (!ReferenceEquals(outer.BorderBrush, rimHoverBrush))
-                        outer.BorderBrush = rimHoverBrush;
-
-                    if (visualIntensity == WorkspaceCoordinator.AmbientVisualIntensity.Full)
-                    {
-                        subsurfaceHoverBrush.Center = pt;
-                        subsurfaceHoverBrush.GradientOrigin = pt;
-                        if (!ReferenceEquals(subsurfaceSheenBorder.Background, subsurfaceHoverBrush))
-                            subsurfaceSheenBorder.Background = subsurfaceHoverBrush;
-                    }
-                };
-
-                outer.MouseLeave += (_, _) =>
-                {
-                    outer.BorderBrush = defaultRimBrush;
-                    subsurfaceSheenBorder.Background = Brushes.Transparent;
-                };
-            }
 
             return outer;
         }
@@ -648,10 +627,12 @@ namespace GuoQianDesk.Windows.Views
                 VectorIconKind.BellAlert => "M 8.0,2.3 C 5.6,2.3 4.2,4.1 4.2,6.6 L 4.2,9.6 L 2.8,11.2 L 13.2,11.2 L 11.8,9.6 L 11.8,6.6 C 11.8,4.1 10.4,2.3 8.0,2.3 Z M 6.7,12.5 A 1.4,1.4 0 0 0 9.3,12.5",
                 VectorIconKind.ListBullet => "M 3.0,4.5 L 3.8,4.5 M 5.6,4.5 L 13.2,4.5 M 3.0,8.0 L 3.8,8.0 M 5.6,8.0 L 13.2,8.0 M 3.0,11.5 L 3.8,11.5 M 5.6,11.5 L 13.2,11.5",
                 VectorIconKind.PosterCard => "M 3.0,2.4 L 13.0,2.4 L 13.0,13.6 L 3.0,13.6 Z M 5.2,5.6 L 10.8,5.6 M 5.2,8.3 L 10.8,8.3 M 5.2,11.0 L 8.8,11.0",
+                VectorIconKind.Ellipsis => "M 4.0,8.0 A 1.1,1.1 0 1 1 3.99,8.0 Z M 8.0,8.0 A 1.1,1.1 0 1 1 7.99,8.0 Z M 12.0,8.0 A 1.1,1.1 0 1 1 11.99,8.0 Z",
+                VectorIconKind.PlayFilled => "M 5.2,3.4 L 12.4,8.0 L 5.2,12.6 Z",
                 _ => "M 3,8 L 13,8"
             };
 
-            bool fillBody = kind is VectorIconKind.PinFilled or VectorIconKind.FlameEmber or VectorIconKind.SparkleGlass;
+            bool fillBody = kind is VectorIconKind.PinFilled or VectorIconKind.FlameEmber or VectorIconKind.SparkleGlass or VectorIconKind.Ellipsis or VectorIconKind.PlayFilled;
             var path = new Path
             {
                 Data = Geometry.Parse(pathData),

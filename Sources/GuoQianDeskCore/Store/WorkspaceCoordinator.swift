@@ -7,54 +7,54 @@ public final class WorkspaceCoordinator: ObservableObject {
     // MARK: - 主题、驻留与折笺阶段枚举
 
     public enum ThemeStyle: String, CaseIterable, Codable, Sendable {
-        case solarPaper      // 宣纸昼光（泾县净皮暖宣 · 松烟墨 · 朱砂印）
-        case morningGlass    // 天青琉璃（宋汝窑雨过天青 · 蝉翼开片 · 苍黛墨）
-        case bambooGrove     // 竹露茗笺（宇治茶席竹青帘纹 · 苔松墨 · 赭朱印）
-        case festiveGilded   // 庆生洒金（宫廷胭脂洒金笺 · 泥金曲尺阑格）
-        case emberNight      // 炉火夜读（徽州松烟胡桃大漆 · 暖琥珀火苗微晕）
-        case indigoStarlight // 靛夜星笺（敦煌青金石洒银夜笺 · 月白银墨）
+        case solarPaper      // 纯净浅白（Atlas 现代极简白）
+        case morningGlass    // 雾透冰灰（冷调磨砂浅灰）
+        case bambooGrove     // 薄荷微光（清爽低饱和浅绿灰）
+        case festiveGilded   // 暖砂微白（柔和中性暖灰白）
+        case emberNight      // 曜石暗夜（Lumina 现代极简曜石黑）
+        case indigoStarlight // 深空午夜（静谧深空灰蓝夜间）
 
         public var title: String {
             switch self {
-            case .solarPaper: return "经典暖白"
-            case .morningGlass: return "清爽天青"
-            case .bambooGrove: return "护眼竹绿"
-            case .festiveGilded: return "胭脂暖粉"
-            case .emberNight: return "夜间暖棕"
-            case .indigoStarlight: return "夜间深蓝"
+            case .solarPaper: return "纯净浅白"
+            case .morningGlass: return "雾透冰灰"
+            case .bambooGrove: return "薄荷微光"
+            case .festiveGilded: return "暖砂微白"
+            case .emberNight: return "曜石暗夜"
+            case .indigoStarlight: return "深空午夜"
             }
         }
 
         public var shortTitle: String {
             switch self {
-            case .solarPaper: return "暖白"
-            case .morningGlass: return "浅蓝"
-            case .bambooGrove: return "浅绿"
-            case .festiveGilded: return "暖粉"
-            case .emberNight: return "深棕"
-            case .indigoStarlight: return "深蓝"
+            case .solarPaper: return "纯白"
+            case .morningGlass: return "冰灰"
+            case .bambooGrove: return "薄荷"
+            case .festiveGilded: return "暖砂"
+            case .emberNight: return "曜石"
+            case .indigoStarlight: return "深空"
             }
         }
 
         public var materialSubtitle: String {
             switch self {
-            case .solarPaper: return "柔和米白浅色（默认）"
-            case .morningGlass: return "干净淡蓝浅色"
-            case .bambooGrove: return "自然淡绿浅色"
-            case .festiveGilded: return "柔和暖粉金浅色"
-            case .emberNight: return "护眼暖棕深色模式"
-            case .indigoStarlight: return "安静藏蓝夜间模式"
+            case .solarPaper: return "高对比纯净白浅色（默认）"
+            case .morningGlass: return "冷调雾透冰灰浅色"
+            case .bambooGrove: return "清爽薄荷淡灰浅色"
+            case .festiveGilded: return "柔和暖砂微白浅色"
+            case .emberNight: return "低眩光曜石黑深色"
+            case .indigoStarlight: return "静谧深空灰蓝夜间"
             }
         }
 
         public var iconName: String {
             switch self {
             case .solarPaper: return "sun.max.fill"
-            case .morningGlass: return "sparkles.rectangle.stack.fill"
+            case .morningGlass: return "circle.lefthalf.filled"
             case .bambooGrove: return "leaf.fill"
-            case .festiveGilded: return "sparkles"
-            case .emberNight: return "flame.fill"
-            case .indigoStarlight: return "moon.stars.fill"
+            case .festiveGilded: return "sun.haze.fill"
+            case .emberNight: return "moon.fill"
+            case .indigoStarlight: return "sparkles"
             }
         }
 

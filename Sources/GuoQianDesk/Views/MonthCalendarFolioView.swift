@@ -1,11 +1,9 @@
 import GuoQianDeskCore
 import SwiftUI
 
-/// 展卷态 `6 × 7` 拟物翻页节气月历（严守 `AGENTS.md` 月视图全部规矩）：
-/// - 星期表头独立紧凑不参与等分拉伸；
-/// - 非本月日期真实淡色展示，点击触发 3D 多米诺翻页波浪并平滑翻到对应月；
-/// - 四果筛选一律叫真果名（糖葫芦 / 网球 / 面包 / 柠檬），标签位果子一律实色 `.flat`；
-/// - 每格右上显示完成数 `✓N` 或法定休/班标，下方最多画 5 颗四果小点（线稿未做 / 实色已做且满不透明度）。
+/// 现代极简无网格框 `6 × 7` 月历视图：
+/// - 去除单格边框堆叠与 3D 翻页噪音，仅对选中日/今日/悬停日渲染柔和底色；
+/// - 保留农历/节气浅灰辅助小字、法定休班微标与四果分类微点。
 public struct MonthCalendarFolioView: View {
     public let year: Int
     public let month: Int
@@ -25,14 +23,11 @@ public struct MonthCalendarFolioView: View {
     public let onCollapse: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ViewState private var flipDirection: Int = 1
-    @ViewState private var waveRevealed: Bool = true
     @ViewState private var activeFruitFilter: FruitKind? = nil
-    @ViewState private var isTodayBtnHovered: Bool = false
     @ViewState private var hoveredDayYMD: String? = nil
 
     private let weekHeaders = ["一", "二", "三", "四", "五", "六", "日"]
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 3), count: 7)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2.5), count: 7)
 
     public init(
         year: Int,
@@ -71,65 +66,36 @@ public struct MonthCalendarFolioView: View {
     }
 
     private func performMonthShift(_ delta: Int) {
-        flipDirection = delta
         HapticsEngine.tick()
-        if reduceMotion {
-            waveRevealed = true
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
             onShiftMonth(delta)
-            return
-        }
-        var tx = Transaction()
-        tx.disablesAnimations = true
-        withTransaction(tx) {
-            waveRevealed = false
-            onShiftMonth(delta)
-        }
-        DispatchQueue.main.async {
-            waveRevealed = true
         }
     }
 
     private func handleCellTap(_ ymd: String) {
-        if let (ty, tm, _) = TimeZoneHelper.parseYMD(ymd), (ty != year || tm != month) {
-            let delta = (ty * 12 + tm) - (year * 12 + month)
-            flipDirection = delta >= 0 ? 1 : -1
-            HapticsEngine.snap()
-            if reduceMotion {
-                waveRevealed = true
-                onSelectDay(ymd)
-                return
-            }
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                waveRevealed = false
-                onSelectDay(ymd)
-            }
-            DispatchQueue.main.async {
-                waveRevealed = true
-            }
-        } else {
-            HapticsEngine.tick()
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                onSelectDay(ymd)
-            }
+        HapticsEngine.tick()
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            onSelectDay(ymd)
         }
     }
 
     private var monthHeaderBar: some View {
-        HStack(spacing: 4.5) {
+        HStack(spacing: 5) {
             Button {
                 performMonthShift(-1)
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 9.5, weight: .bold))
+                    .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(palette.inkSoft)
+                    .frame(width: 22, height: 22)
+                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
-            .buttonStyle(StationeryIconButtonStyle(palette: palette, size: 21))
+            .buttonStyle(OrchardPressScaleStyle())
             .help("上一月")
 
-            Text(String(format: "%04d 年 %d 月", year, month))
-                .font(.system(size: 12.5, weight: .bold, design: .serif))
+            Text(String(format: "%04d年%d月", year, month))
+                .font(.system(size: 12.5, weight: .semibold))
+                .monospacedDigit()
                 .foregroundStyle(palette.ink)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -139,178 +105,92 @@ public struct MonthCalendarFolioView: View {
                 performMonthShift(1)
             } label: {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9.5, weight: .bold))
+                    .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(palette.inkSoft)
+                    .frame(width: 22, height: 22)
+                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
-            .buttonStyle(StationeryIconButtonStyle(palette: palette, size: 21))
+            .buttonStyle(OrchardPressScaleStyle())
             .help("下一月")
 
             Button {
                 HapticsEngine.snap()
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.80)) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                     onJumpToday()
                 }
             } label: {
                 Text("今天")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(isTodayBtnHovered ? palette.onBrand : palette.brand)
-                    .padding(.horizontal, 6)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(palette.ink)
+                    .padding(.horizontal, 7)
                     .frame(height: 20)
-                    .background(
-                        isTodayBtnHovered ? palette.brand : palette.brandSoft,
-                        in: RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
-                            .strokeBorder(palette.brand.opacity(0.45), lineWidth: 0.85)
-                    )
+                    .background(palette.trayBg, in: Capsule())
             }
             .buttonStyle(OrchardPressScaleStyle())
-            .onHover { isTodayBtnHovered = $0 }
             .help("回到今天")
-
-            if !isEmbeddedInScheduleStage, let toTimeline = onSwitchToTimeline {
-                Button {
-                    HapticsEngine.tick()
-                    toTimeline()
-                } label: {
-                    HStack(spacing: 2.5) {
-                        Image(systemName: "sun.horizon")
-                            .font(.system(size: 9.5, weight: .semibold))
-                        Text("时间轴")
-                            .font(.system(size: 10, weight: .semibold))
-                    }
-                    .foregroundStyle(palette.inkSoft)
-                    .padding(.horizontal, 6)
-                    .frame(height: 20)
-                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
-                            .strokeBorder(palette.line, lineWidth: 0.85)
-                    )
-                }
-                .buttonStyle(OrchardPressScaleStyle())
-                .background(
-                    GeometryReader { btnGeo in
-                        Color.clear
-                            .onAppear {
-                                dragSession?.registerSpringTrigger(
-                                    id: "month-to-timeline",
-                                    frame: btnGeo.frame(in: .named("StickerCardSpace")),
-                                    action: toTimeline
-                                )
-                            }
-                            .onChange(of: btnGeo.frame(in: .named("StickerCardSpace"))) { _, nf in
-                                dragSession?.registerSpringTrigger(id: "month-to-timeline", frame: nf, action: toTimeline)
-                            }
-                            .onDisappear {
-                                dragSession?.unregisterSpringTrigger(id: "month-to-timeline")
-                            }
-                    }
-                )
-                .help("切换到今日时间轴（拖拽任务悬停此处可自动切换）")
-            }
 
             Spacer(minLength: 4)
 
-            Text("浅色未完 · 实心已完成")
-                .font(.system(size: 9.2, weight: .medium))
-                .foregroundStyle(palette.inkFaint)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+            // 右侧紧凑四果筛选微标
+            HStack(spacing: 3) {
+                ForEach(FruitKind.allCases) { fk in
+                    let active = (activeFruitFilter == fk)
+                    Button {
+                        HapticsEngine.tick()
+                        activeFruitFilter = active ? nil : fk
+                    } label: {
+                        HStack(spacing: 2) {
+                            FruitEmblemCanvas(kind: fk, size: 10, mode: .flat, solo: true, tiny: true, palette: palette)
+                            if active {
+                                Text(fk.roleTag)
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(palette.ink)
+                            }
+                        }
+                        .padding(.horizontal, active ? 5.5 : 3.5)
+                        .frame(height: 19)
+                        .background(active ? palette.cardRaised : palette.trayBg.opacity(0.65), in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(active ? palette.fruitCat(fk).opacity(0.75) : Color.clear, lineWidth: 0.9)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("筛选「\(fk.roleTag)」")
+                }
+            }
 
             if !isEmbeddedInScheduleStage {
                 Button {
                     HapticsEngine.tick()
                     onCollapse()
                 } label: {
-                    HStack(spacing: 2) {
-                        Image(systemName: "rectangle.compress.vertical")
-                            .font(.system(size: 9, weight: .semibold))
-                        Text("收起")
-                            .font(.system(size: 9.5, weight: .semibold))
-                    }
-                    .foregroundStyle(palette.inkSoft)
-                    .padding(.horizontal, 5.5)
-                    .frame(height: 20)
-                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
-                            .strokeBorder(palette.line, lineWidth: 0.85)
-                    )
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(palette.inkSoft)
+                        .frame(width: 20, height: 20)
+                        .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
                 .buttonStyle(OrchardPressScaleStyle())
-                .fixedSize(horizontal: true, vertical: false)
-                .help("收起月历为单行周视图")
+                .help("收起月历")
             }
-        }
-    }
-
-    /// 四果真果名过滤小条（严守 `AGENTS.md`：日历里四果叫果名，标签位果子一律实色 `.flat`）
-    private var fruitLegendFilterRow: some View {
-        HStack(spacing: 3.5) {
-            let allActive = (activeFruitFilter == nil)
-            Button {
-                HapticsEngine.tick()
-                activeFruitFilter = nil
-            } label: {
-                Text("全部")
-                    .font(.system(size: 9.2, weight: allActive ? .bold : .medium))
-                    .foregroundStyle(allActive ? palette.ink : palette.inkFaint)
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 1.5)
-                    .background(allActive ? palette.cardRaised : Color.clear, in: Capsule())
-                    .overlay(
-                        Capsule().strokeBorder(allActive ? palette.lineStrong : Color.clear, lineWidth: 0.85)
-                    )
-            }
-            .buttonStyle(.plain)
-
-            ForEach(FruitKind.allCases) { fk in
-                let active = (activeFruitFilter == fk)
-                Button {
-                    HapticsEngine.tick()
-                    activeFruitFilter = active ? nil : fk
-                } label: {
-                    HStack(spacing: 2.5) {
-                        FruitEmblemCanvas(kind: fk, size: 10.5, mode: .flat, solo: true, tiny: true, palette: palette)
-                        Text(fk.roleTag)
-                            .font(.system(size: 9.2, weight: active ? .bold : .medium))
-                            .foregroundStyle(active ? palette.ink : palette.inkSoft)
-                    }
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 1.5)
-                    .background(active ? palette.fruitTone(fk) : Color.clear, in: Capsule())
-                    .overlay(
-                        Capsule().strokeBorder(active ? palette.fruitCat(fk) : Color.clear, lineWidth: 0.85)
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-
-            Spacer(minLength: 0)
         }
     }
 
     private var weekdayHeaderRow: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 2.5) {
             ForEach(Array(weekHeaders.enumerated()), id: \.offset) { idx, w in
                 Text(w)
-                    .font(.system(size: 10, weight: .medium, design: .serif))
-                    .foregroundStyle(idx >= 5 ? palette.brand.opacity(0.88) : palette.inkFaint)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(idx >= 5 ? palette.inkSoft : palette.inkFaint)
                     .frame(maxWidth: .infinity)
             }
         }
-        .padding(.top, 0.5)
+        .padding(.top, 2)
     }
 
     private var monthGridBody: some View {
         LazyVGrid(columns: columns, spacing: 2) {
-            ForEach(Array(gridDays.enumerated()), id: \.element) { idx, ymd in
-                let row = idx / 7
-                let col = idx % 7
-                let waveDelay = Double(row + col) * 0.014
-
+            ForEach(gridDays, id: \.self) { ymd in
                 MonthDayCellView(
                     ymd: ymd,
                     viewingYear: year,
@@ -319,7 +199,6 @@ public struct MonthCalendarFolioView: View {
                     isToday: ymd == todayYMD,
                     isCellHovered: hoveredDayYMD == ymd,
                     isDropHovered: dragSession?.hoveredDayYMD == ymd,
-                    showBirthdayHighlight: showBirthdayHighlight,
                     activeFruitFilter: activeFruitFilter,
                     summary: summaries[ymd],
                     icsEvents: icsEventsByDay[ymd] ?? [],
@@ -335,34 +214,18 @@ public struct MonthCalendarFolioView: View {
                         hoveredDayYMD = nil
                     }
                 }
-                .rotation3DEffect(
-                    .degrees((waveRevealed || reduceMotion) ? 0 : Double(flipDirection) * 62),
-                    axis: (x: 1, y: -0.25, z: 0),
-                    perspective: 0.48
-                )
-                .scaleEffect((waveRevealed || reduceMotion) ? 1.0 : 0.86)
-                .opacity((waveRevealed || reduceMotion) ? 1.0 : 0.15)
-                .animation(
-                    reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.82).delay(waveDelay),
-                    value: waveRevealed
-                )
             }
         }
     }
 
     public var body: some View {
-        VStack(spacing: 3.5) {
+        VStack(spacing: 4) {
             monthHeaderBar
-            fruitLegendFilterRow
             weekdayHeaderRow
             monthGridBody
+            OrchardHairline(palette: palette, opacity: 0.72)
+                .padding(.top, 2)
         }
-        .padding(7)
-        .background(palette.card.opacity(0.86), in: RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
-                .strokeBorder(palette.line, lineWidth: 1)
-        )
         .onDisappear {
             dragSession?.unregisterAllDayCells(source: "month")
             dragSession?.unregisterSpringTrigger(id: "month-to-timeline")
@@ -378,7 +241,6 @@ private struct MonthDayCellView: View {
     let isToday: Bool
     let isCellHovered: Bool
     let isDropHovered: Bool
-    let showBirthdayHighlight: Bool
     let activeFruitFilter: FruitKind?
     let summary: LocalTaskRepository.DaySummary?
     let icsEvents: [SubscribedCalendarEvent]
@@ -394,101 +256,113 @@ private struct MonthDayCellView: View {
         parsed.year == viewingYear && parsed.month == viewingMonth
     }
 
+    private func dotColor(_ dot: LocalTaskRepository.CalendarCellDot) -> Color {
+        if let fk = dot.listKind.fruit {
+            return palette.fruitFill(fk)
+        }
+        if !dot.colorHex.isEmpty {
+            return Color(hex: dot.colorHex)
+        }
+        return palette.inkSoft
+    }
+
     var body: some View {
         let sub = SolarAlmanac.calendarSubLabel(for: ymd)
-        let isBirthday = showBirthdayHighlight && BirthdayEditionProfile.embeddedGift.isBirthday(ymd: ymd)
         let holidayBadge = CnHolidayCalendar.badge(for: ymd)
         let rawDots = summary?.dots ?? []
         let filteredDots: [LocalTaskRepository.CalendarCellDot] = {
             guard let fk = activeFruitFilter else { return rawDots }
             return rawDots.filter { $0.listKind.fruit == fk }
         }()
-        let dots = Array(filteredDots.prefix(5)) // 一格最多画 5 颗果子（严守 `AGENTS.md`）
+        let dots = Array(filteredDots.prefix(5))
         let doneCount = summary?.doneCount ?? 0
 
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 1.8) {
-                // 第一行：公历日期（中等以上字重确保 11pt 高可读）+ 右侧完成数 `✓N` 或法定休/班标
+            VStack(alignment: .leading, spacing: 1.5) {
                 HStack(spacing: 1) {
                     Text("\(parsed.day)")
-                        .font(.system(size: 11, weight: isToday || isSelected ? .bold : .medium, design: .monospaced))
-                        .foregroundStyle(isToday ? palette.brand : palette.ink)
+                        .font(.system(size: 10.5, weight: isToday || isSelected ? .bold : .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(
+                            isSelected
+                                ? (palette.isDark ? palette.ink : palette.bg)
+                                : (isToday ? palette.statusJade : palette.ink)
+                        )
                     Spacer(minLength: 0)
                     if doneCount > 0 {
                         Text("✓\(doneCount)")
-                            .font(.system(size: 9.0, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(palette.inkFaint)
+                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(
+                                isSelected
+                                    ? (palette.isDark ? palette.brand : palette.bg.opacity(0.82))
+                                    : palette.inkFaint
+                            )
                     } else if let hb = holidayBadge {
                         Text(hb.rawValue)
-                            .font(.system(size: 8.8, weight: .bold))
-                            .foregroundStyle(hb == .rest ? palette.brand : palette.inkSoft)
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(
+                                isSelected
+                                    ? (palette.isDark ? palette.inkSoft : palette.bg.opacity(0.82))
+                                    : (hb == .rest ? palette.statusJade : palette.inkFaint)
+                            )
                     }
                 }
 
-                // 第二行：生辰吉日 / 节气 / 节日 / 农历日 + 外部 ICS 订阅日历微横标
                 HStack(spacing: 2) {
-                    Text(isBirthday ? "✦生日" : sub.text)
-                        .font(.system(size: 8.8, weight: (isBirthday || sub.isSolarTermOrFestival) ? .bold : .medium, design: isBirthday ? .serif : .default))
-                        .foregroundStyle(isBirthday ? palette.goldInk : (sub.isSolarTermOrFestival ? palette.brand : palette.inkFaint))
+                    Text(sub.text)
+                        .font(.system(size: 8.5, weight: sub.isSolarTermOrFestival ? .semibold : .regular))
+                        .foregroundStyle(
+                            isSelected
+                                ? (palette.isDark ? palette.inkSoft : palette.bg.opacity(0.75))
+                                : (sub.isSolarTermOrFestival ? palette.statusJade : palette.inkFaint)
+                        )
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     if let firstIcs = icsEvents.first {
                         Capsule()
                             .fill(Color(hex: firstIcs.color))
-                            .frame(width: 6, height: 2.5)
+                            .frame(width: 6, height: 2)
                     }
                 }
 
-                // 第三行：最多 5 颗四果小点（线稿未做 / 实色已做且 100% 满不透明度）
-                let dotSize: CGFloat = dots.count >= 5 ? 7.8 : (dots.count == 4 ? 8.6 : 9.2)
-                let dotSpacing: CGFloat = dots.count >= 5 ? 0.9 : 1.2
-                HStack(spacing: dotSpacing) {
+                HStack(spacing: 2) {
                     if dots.isEmpty {
                         Spacer(minLength: 0)
                     } else {
                         ForEach(dots) { dot in
-                            CalendarFruitDotView(
-                                listKind: dot.listKind,
-                                colorHex: dot.colorHex,
-                                isDone: dot.isDone,
-                                size: dotSize,
-                                palette: palette
-                            )
+                            Circle()
+                                .fill(
+                                    isSelected && !palette.isDark
+                                        ? Color.white.opacity(dot.isDone ? 0.95 : 0.45)
+                                        : dotColor(dot).opacity(dot.isDone ? 1.0 : 0.45)
+                                )
+                                .frame(width: 4.5, height: 4.5)
                         }
                     }
                 }
-                .frame(height: 8.5)
+                .frame(height: 5.5)
             }
-            .padding(.horizontal, 3)
-            .padding(.vertical, 1.5)
-            .frame(maxWidth: .infinity, minHeight: 29, alignment: .topLeading)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2.5)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .topLeading)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(
                         isSelected
-                            ? palette.brandSoft
-                            : (isBirthday
-                                ? palette.goldSoft.opacity(0.68)
-                                : (isToday
-                                    ? palette.brandSoft.opacity(0.42)
-                                    : palette.cardRaised.opacity(isCurrentMonth ? (isCellHovered ? 0.92 : 0.56) : (isCellHovered ? 0.45 : 0.20))))
+                            ? (palette.isDark ? palette.cardRaised : palette.ink)
+                            : (isToday
+                                ? palette.trayBg
+                                : (isCellHovered ? palette.trayBg.opacity(0.75) : Color.clear))
                     )
             )
             .overlay(
                 ZStack {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(
-                            isSelected
-                                ? palette.brand
-                                : (isBirthday
-                                    ? palette.goldAccent.opacity(0.75)
-                                    : (isToday
-                                        ? palette.brand.opacity(0.48)
-                                        : (isCellHovered ? palette.lineStrong : palette.line.opacity(isCurrentMonth ? 0.62 : 0.25)))),
-                            lineWidth: (isSelected || isBirthday) ? 1.15 : 0.85
-                        )
+                    if isSelected && palette.isDark {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(palette.brand.opacity(0.65), lineWidth: 1)
+                    }
                     if isDropHovered {
-                        MagneticDropTargetHalo(color: palette.brand, cornerRadius: 6)
+                        MagneticDropTargetHalo(color: palette.statusJade, cornerRadius: 7)
                     }
                 }
             )
@@ -518,7 +392,7 @@ private struct MonthDayCellView: View {
                         }
                 }
             )
-            .opacity(isCurrentMonth ? 1.0 : 0.44)
+            .opacity(isCurrentMonth ? 1.0 : 0.38)
         }
         .buttonStyle(.plain)
     }

@@ -140,7 +140,7 @@ public struct OrchardTaskActionPopover: View {
                     PlainRingOrStampView(size: 12, isDone: isDone, customColorHex: task.list?.color, palette: palette)
                 }
                 Text(task.title)
-                    .font(.system(size: 11, weight: .bold, design: .serif))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(palette.ink)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -168,7 +168,7 @@ public struct OrchardTaskActionPopover: View {
                             }
                         }
                         if let focus = onFocus {
-                            topBentoAction(id: "focus", title: "专注此项", icon: "flame.fill", tint: palette.brand) {
+                            topBentoAction(id: "focus", title: "专注此项", icon: "timer", tint: palette.statusJade) {
                                 dismiss()
                                 focus()
                             }
@@ -634,30 +634,19 @@ public struct TaskRowView: View {
         let srcY = Double(checkboxNormCenter.y)
 
         let isDone = (task.status == .done)
-        if isDone || reduceMotion {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.82)) {
+        if isDone {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                 onToggleComplete(task, srcX, srcY)
             }
             return
         }
 
         pendingCompleteLock = true
-        let stampNow = Date()
-        brushSlashAt = stampNow
-        fruitBurstAt = stampNow
-        withAnimation(.easeOut(duration: 0.08)) {
-            isPressingCard = true
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+            onToggleComplete(task, srcX, srcY)
         }
-
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 115_000_000)
-            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
-                isPressingCard = false
-                onToggleComplete(task, srcX, srcY)
-            }
-            try? await Task.sleep(nanoseconds: 480_000_000)
-            brushSlashAt = nil
-            fruitBurstAt = nil
+            try? await Task.sleep(nanoseconds: 240_000_000)
             pendingCompleteLock = false
         }
     }
@@ -689,16 +678,25 @@ public struct TaskRowView: View {
         )
     }
 
+    private var checkboxRingTint: Color {
+        if let fruit = task.fruitKind {
+            return palette.fruitFill(fruit)
+        }
+        if let hex = task.list?.color ?? customListInfo?.color, !hex.isEmpty {
+            return Color(hex: hex)
+        }
+        return palette.lineStrong
+    }
+
     public var body: some View {
         let isDone = (task.status == .done)
         let isSyntheticLog = task.isSyntheticCompletionRow
-        let sourAlpha = min(0.30, Double(overdueDays) * 0.045)
         let customList = customListInfo
         let hasSecondMetaRow = !task.tags.isEmpty || task.recur != nil || isSyntheticLog || customList != nil
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                // 1. 左侧：多选态显示朱砂细框毛笔勾签（严守 `AGENTS.md`：不填实心红底），常态显示四果/素圈勾选钮
+                // 1. 左侧：多选框 或 16pt 现代圆环勾选框
                 if isBatchMode && !isSyntheticLog {
                     OrchardCheckbox(
                         isOn: Binding(
@@ -707,31 +705,31 @@ public struct TaskRowView: View {
                         ),
                         palette: palette
                     )
-                    .frame(width: 21, height: 21)
+                    .frame(width: 17, height: 17)
                 } else {
                     Button {
                         triggerTwoStageCompletion()
                     } label: {
                         ZStack {
-                            if let fruit = task.fruitKind {
-                                FruitEmblemCanvas(
-                                    kind: fruit,
-                                    size: 21,
-                                    mode: (isDone || pendingCompleteLock) ? .flat : .line,
-                                    solo: true,
-                                    palette: palette
-                                )
+                            if isDone || pendingCompleteLock {
+                                Circle()
+                                    .fill(palette.statusJade.opacity(0.88))
+                                    .frame(width: 16, height: 16)
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(Color.white)
                             } else {
-                                PlainRingOrStampView(
-                                    size: 20,
-                                    isDone: isDone || pendingCompleteLock,
-                                    customColorHex: task.list?.color ?? customList?.color,
-                                    palette: palette
-                                )
+                                Circle()
+                                    .strokeBorder(
+                                        isHovered ? palette.inkSoft : checkboxRingTint.opacity(0.85),
+                                        lineWidth: 1.5
+                                    )
+                                    .background(Circle().fill(palette.card.opacity(0.45)))
+                                    .frame(width: 16, height: 16)
                             }
                         }
-                        .scaleEffect(pendingCompleteLock ? 1.10 : 1.0)
-                        .opacity(task.virtualOccurrence ? 0.48 : 1.0)
+                        .frame(width: 18, height: 18)
+                        .opacity(task.virtualOccurrence ? 0.42 : 1.0)
                     }
                     .buttonStyle(.plain)
                     .disabled(task.virtualOccurrence || pendingCompleteLock)
@@ -754,35 +752,47 @@ public struct TaskRowView: View {
                     .help(task.virtualOccurrence ? "未到日期的循环任务不可提前完成" : (isDone ? "点击取消完成" : "点击标记完成"))
                 }
 
-                // 2. 标题（叠加毛笔飞白划销层）+ 子任务迷你竹签串 / 延续链徽标（严守 `AGENTS.md`：挂在标题后面，不进右侧信息列）
-                VStack(alignment: .leading, spacing: 2.5) {
+                // 2. 精致四果微标（11pt）+ 标题 + 扁平子任务/步骤胶囊
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
+                        if let fruit = task.fruitKind {
+                            FruitEmblemCanvas(
+                                kind: fruit,
+                                size: 11,
+                                mode: .flat,
+                                solo: true,
+                                tiny: true,
+                                palette: palette
+                            )
+                            .opacity(isDone ? 0.45 : 0.95)
+                        }
+
                         Text(task.title)
                             .font(.system(size: 12.5, weight: isDone ? .regular : .medium))
                             .foregroundStyle(isDone ? palette.inkFaint : palette.ink)
-                            .strikethrough(isDone, color: palette.inkFaint)
+                            .strikethrough(isDone, color: palette.inkFaint.opacity(0.75))
                             .lineLimit(1)
                             .layoutPriority(1)
-                            .overlay(
-                                CalligraphicBrushSlashOverlay(
-                                    startedAt: brushSlashAt,
-                                    inkColor: palette.ink
-                                )
-                            )
 
                         if task.subtasks.total > 0 && !isSyntheticLog {
                             Button {
                                 HapticsEngine.tick()
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.80)) {
+                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                                     onToggleExpandSubtasks()
                                 }
                             } label: {
-                                MiniSubtaskSkewerBadge(
-                                    done: task.subtasks.done,
-                                    total: task.subtasks.total,
-                                    fruit: task.fruitKind ?? .tanghulu,
-                                    palette: palette
-                                )
+                                let allSubDone = (task.subtasks.done == task.subtasks.total)
+                                HStack(spacing: 2.5) {
+                                    Image(systemName: isSubtasksExpanded ? "chevron.down" : "checklist")
+                                        .font(.system(size: 8, weight: .semibold))
+                                    Text("\(task.subtasks.done)/\(task.subtasks.total)")
+                                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                        .monospacedDigit()
+                                }
+                                .foregroundStyle(allSubDone ? palette.statusJade : palette.inkSoft)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(palette.trayBg, in: Capsule())
                             }
                             .buttonStyle(.plain)
                         }
@@ -800,12 +810,14 @@ public struct TaskRowView: View {
                             )
                         }
 
-                        if let streak = task.streak, streak > 0 {
-                            if task.fruitKind == .bread {
-                                BreadToastRackBadge(streak: streak, palette: palette)
-                            } else if task.fruitKind == .tennis || task.recur != nil {
-                                TennisRallyBadge(streak: streak, palette: palette)
-                            }
+                        if let streak = task.streak, streak >= 2 {
+                            Text("\(streak)天")
+                                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(palette.inkFaint)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 1)
+                                .background(palette.trayBg, in: Capsule())
                         }
                     }
 
@@ -816,47 +828,36 @@ public struct TaskRowView: View {
                                 HStack(spacing: 2.5) {
                                     RoundedRectangle(cornerRadius: 2.0, style: .continuous)
                                         .fill(cCol)
-                                        .frame(width: 7.5, height: 7.5)
+                                        .frame(width: 6.5, height: 6.5)
                                     Text(cl.shortName)
                                         .font(.system(size: 9.2, weight: .medium))
-                                        .foregroundStyle(palette.inkSoft)
+                                        .foregroundStyle(palette.inkFaint)
                                         .lineLimit(1)
                                 }
                             }
 
                             if isSyntheticLog {
-                                Text("今日已打卡")
-                                    .font(.system(size: 9.2, weight: .medium))
+                                Text("今日已完成")
+                                    .font(.system(size: 9.2, weight: .regular))
                                     .foregroundStyle(palette.inkFaint)
                             } else if let r = task.recur {
                                 Text(r.summaryLabel)
-                                    .font(.system(size: 9.2, weight: .semibold))
-                                    .foregroundStyle(palette.fruitCat(.tennis))
+                                    .font(.system(size: 9.2, weight: .medium))
+                                    .foregroundStyle(palette.inkFaint)
                                     .lineLimit(1)
                             }
 
-                            // 标签一律采用圆角小方纸签（严守 `AGENTS.md`：形状区分归属，果子圆、清单与标签用圆角小方）
                             ForEach(task.tags.prefix(2)) { tag in
                                 Text("#\(tag.name)")
                                     .font(.system(size: 9.0, weight: .medium))
-                                    .foregroundStyle(palette.inkSoft)
+                                    .foregroundStyle(palette.inkFaint)
                                     .lineLimit(1)
-                                    .padding(.horizontal, 4.5)
-                                    .padding(.vertical, 0.8)
-                                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 3.2, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 3.2, style: .continuous)
-                                            .strokeBorder(palette.line, lineWidth: 0.75)
-                                    )
                             }
 
                             if task.tags.count > 2 {
                                 Text("+\(task.tags.count - 2)")
-                                    .font(.system(size: 8.8, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: 8.8, weight: .medium, design: .monospaced))
                                     .foregroundStyle(palette.inkFaint)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 0.8)
-                                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 3.2, style: .continuous))
                             }
                         }
                     }
@@ -874,25 +875,23 @@ public struct TaskRowView: View {
 
                 Spacer(minLength: 4)
 
-                // 3. 行尾信息列 + 悬停文房微动作簇
-                HStack(spacing: 4) {
+                // 3. 行尾等宽时间/优先级信息 + 悬停微动作
+                HStack(spacing: 4.5) {
                     if let inlineTitle = inlinePrimaryActionTitle, let inlineAction = onInlinePrimaryAction {
                         Button {
                             HapticsEngine.snap()
                             inlineAction()
                         } label: {
                             Text(inlineTitle)
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(palette.brand)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(palette.ink)
                                 .padding(.horizontal, 6.5)
-                                .padding(.vertical, 2.5)
-                                .background(palette.brandSoft, in: Capsule())
-                                .overlay(Capsule().strokeBorder(palette.brand.opacity(0.45), lineWidth: 0.8))
+                                .padding(.vertical, 2)
+                                .background(palette.trayBg, in: Capsule())
                         }
                         .buttonStyle(OrchardPressScaleStyle())
                     }
 
-                    // 网球无循环规则任务：精巧「设周期 ▾」浮签按钮（替代横向滚动长条，不挤压主标题）
                     if !isDone && !isSyntheticLog && task.fruitKind == .tennis && task.recur == nil,
                        (isPendingServeSetup || isHovered),
                        let applyServe = onApplyServePreset {
@@ -902,26 +901,20 @@ public struct TaskRowView: View {
                         } label: {
                             HStack(spacing: 2) {
                                 Text("设重复")
-                                    .font(.system(size: 9.2, weight: .bold))
+                                    .font(.system(size: 9.2, weight: .semibold))
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 7, weight: .bold))
                             }
-                            .foregroundStyle(palette.fruitCat(.tennis))
+                            .foregroundStyle(palette.inkSoft)
                             .padding(.horizontal, 5.5)
                             .padding(.vertical, 2)
-                            .background(palette.fruitTone(.tennis), in: Capsule())
-                            .overlay(
-                                Capsule().strokeBorder(
-                                    palette.fruitCat(.tennis).opacity(isPendingServeSetup ? 0.72 : 0.42),
-                                    lineWidth: 0.85
-                                )
-                            )
+                            .background(palette.trayBg, in: Capsule())
                         }
                         .buttonStyle(OrchardPressScaleStyle())
                         .popover(isPresented: $showServePresetPopover, arrowEdge: .bottom) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("选择重复周期")
-                                    .font(.system(size: 10, weight: .bold, design: .serif))
+                                    .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(palette.inkSoft)
                                     .padding(.horizontal, 6)
                                     .padding(.top, 2)
@@ -951,66 +944,52 @@ public struct TaskRowView: View {
                             HapticsEngine.stamp()
                             sealAction()
                         } label: {
-                            Text("完成并归档")
-                                .font(.system(size: 9.5, weight: .bold, design: .serif))
-                                .foregroundStyle(palette.onBrand)
+                            Text("归档")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(palette.onStatusJade)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .background(palette.brand, in: Capsule())
+                                .background(palette.statusJadeFill, in: Capsule())
                         }
                         .buttonStyle(OrchardPressScaleStyle())
-                        .help("子任务已全部完成 · 点击完成主任务并归档")
+                        .help("子任务已全部完成 · 点击完成并归档")
                     }
 
                     if !isDone && !isSyntheticLog &&
-                        (overdueDays >= 2 || (isHovered && (overdueDays >= 1 || task.fruitKind == .lemon))),
+                        (isHovered && (overdueDays >= 1 || task.fruitKind == .lemon)),
                        let sliceAction = onSliceLemonIcebreaker {
                         Button {
                             HapticsEngine.tick()
                             sliceAction(false)
                         } label: {
-                            Text("先做 5 分钟")
-                                .font(.system(size: 9.2, weight: .bold))
+                            Text("5分钟起步")
+                                .font(.system(size: 9.2, weight: .semibold))
                                 .foregroundStyle(palette.fruitCat(.lemon))
                                 .padding(.horizontal, 5.5)
                                 .padding(.vertical, 1.8)
                                 .background(palette.fruitTone(.lemon), in: Capsule())
-                                .overlay(Capsule().strokeBorder(palette.fruitCat(.lemon).opacity(0.45), lineWidth: 0.8))
                         }
                         .buttonStyle(OrchardPressScaleStyle())
-                        .help("自动拆出一个 5 分钟就能做完的第一步，轻松开始")
                     }
 
-                    // 优先级走朱砂系（「紧急」纯朱砂、「重要」不透明朱砂掺墨），逾期走柠檬系（严守 `AGENTS.md`）
                     if task.priority >= 2 && !isDone {
                         Text("紧急")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(palette.brand)
+                            .font(.system(size: 9.2, weight: .semibold))
+                            .foregroundStyle(palette.sealVermilion)
                             .padding(.horizontal, 4.5)
                             .padding(.vertical, 1)
-                            .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                            .background(palette.sealVermilion.opacity(0.11), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                     } else if task.priority == 1 && !isDone {
                         Text("重要")
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.system(size: 9.2, weight: .medium))
                             .foregroundStyle(palette.priorityImportantInk)
                     }
 
                     if let info = dueInfo {
-                        if info.overdueDays >= 3 {
-                            LemonAcidityDotsBadge(overdueDays: info.overdueDays, palette: palette)
-                        }
-                        if info.overdueDays >= 7 {
-                            Text("逾期 \(info.overdueDays) 天")
-                                .font(.system(size: 9.8, weight: .bold, design: .monospaced))
-                                .foregroundStyle(palette.fruitCat(.lemon))
-                                .padding(.horizontal, 4.5)
-                                .padding(.vertical, 1)
-                                .background(palette.fruitTone(.lemon), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
-                        } else {
-                            Text(info.text)
-                                .font(.system(size: 10.2, weight: info.overdueDays > 0 ? .semibold : .medium, design: .monospaced))
-                                .foregroundStyle(info.overdueDays > 0 ? palette.fruitCat(.lemon) : palette.inkFaint)
-                        }
+                        Text(info.overdueDays >= 7 ? "逾期 \(info.overdueDays)天" : info.text)
+                            .font(.system(size: 10.2, weight: info.overdueDays > 0 ? .semibold : .regular, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(info.overdueDays > 0 ? palette.fruitCat(.lemon) : palette.inkFaint)
                     }
 
                     if (isHovered || showActionPopover) && !isBatchMode {
@@ -1019,11 +998,13 @@ public struct TaskRowView: View {
                             showActionPopover.toggle()
                         } label: {
                             Image(systemName: "ellipsis")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(showActionPopover ? palette.brand : palette.inkSoft)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(showActionPopover ? palette.ink : palette.inkSoft)
+                                .frame(width: 20, height: 20)
+                                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         }
-                        .buttonStyle(StationeryIconButtonStyle(palette: palette, isHighlighted: showActionPopover, size: 19))
-                        .help("更多快捷操作（亦可右键任务卡）")
+                        .buttonStyle(OrchardPressScaleStyle())
+                        .help("更多快捷操作（或右键点击）")
                         .popover(isPresented: $showActionPopover, arrowEdge: .trailing) {
                             buildActionPopoverContent {
                                 showActionPopover = false
@@ -1033,8 +1014,8 @@ public struct TaskRowView: View {
                     }
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 7)
             .gesture(
                 (!isBatchMode && !isDone && !isSyntheticLog && task.recur == nil && !task.virtualOccurrence && dragSession != nil)
                     ? DragGesture(minimumDistance: 5, coordinateSpace: .named("StickerCardSpace"))
@@ -1047,18 +1028,17 @@ public struct TaskRowView: View {
                     : nil
             )
 
-            // 4. 竖竹签子任务串展开区
+            // 4. 极简缩进子任务区（细引导线 + 圆环勾选）
             if isSubtasksExpanded && !isSyntheticLog {
-                let allSubtasksDone = !subtasks.isEmpty && subtasks.allSatisfy { $0.status == .done }
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 4) {
                     ZStack(alignment: .leading) {
                         Rectangle()
-                            .fill(palette.stickCore)
-                            .frame(width: 2)
-                            .padding(.leading, 18)
-                            .padding(.vertical, 3)
+                            .fill(palette.lineStrong.opacity(0.65))
+                            .frame(width: 1)
+                            .padding(.leading, 14)
+                            .padding(.vertical, 2)
 
-                        VStack(alignment: .leading, spacing: 3.5) {
+                        VStack(alignment: .leading, spacing: 3) {
                             ForEach(Array(subtasks.enumerated()), id: \.element.id) { subIdx, sub in
                                 let subHovered = (hoveredSubtaskID == sub.id)
                                 HStack(spacing: 7) {
@@ -1066,22 +1046,19 @@ public struct TaskRowView: View {
                                         HapticsEngine.tick()
                                         onToggleComplete(sub, nil, nil)
                                     } label: {
-                                        if let fk = sub.fruitKind ?? task.fruitKind {
-                                            FruitEmblemCanvas(
-                                                kind: fk,
-                                                size: 15,
-                                                mode: sub.status == .done ? .flat : .line,
-                                                solo: true,
-                                                tiny: true,
-                                                palette: palette
-                                            )
-                                        } else {
-                                            PlainRingOrStampView(
-                                                size: 14,
-                                                isDone: sub.status == .done,
-                                                customColorHex: sub.list?.color ?? task.list?.color,
-                                                palette: palette
-                                            )
+                                        ZStack {
+                                            if sub.status == .done {
+                                                Circle()
+                                                    .fill(palette.statusJade.opacity(0.85))
+                                                    .frame(width: 13, height: 13)
+                                                Image(systemName: "checkmark")
+                                                    .font(.system(size: 7, weight: .bold))
+                                                    .foregroundStyle(Color.white)
+                                            } else {
+                                                Circle()
+                                                    .strokeBorder(palette.lineStrong, lineWidth: 1.3)
+                                                    .frame(width: 13, height: 13)
+                                            }
                                         }
                                     }
                                     .buttonStyle(.plain)
@@ -1160,39 +1137,26 @@ public struct TaskRowView: View {
                                         } label: {
                                             Image(systemName: "xmark")
                                                 .font(.system(size: 8.5, weight: .bold))
-                                                .foregroundStyle(palette.brand)
+                                                .foregroundStyle(palette.sealVermilion)
                                                 .frame(width: 17, height: 17)
-                                                .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                                         }
                                         .buttonStyle(.plain)
                                         .help("删除此子任务")
                                     }
                                 }
-                                .padding(.leading, 11.5)
-                                .padding(.trailing, 8)
-                                .padding(.vertical, 1.5)
+                                .padding(.leading, 22)
+                                .padding(.trailing, 6)
+                                .padding(.vertical, 2)
                                 .background(
                                     subHovered ? palette.trayBg.opacity(0.55) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 )
                                 .onHover { h in
                                     hoveredSubtaskID = h ? sub.id : (hoveredSubtaskID == sub.id ? nil : hoveredSubtaskID)
                                 }
                             }
                         }
-                    }
-                    .offset(y: (isSubtasksRecentlyCleared && !reduceMotion) ? -4 : 0)
-                    .animation(.spring(response: 0.25, dampingFraction: 0.80), value: isSubtasksRecentlyCleared)
-
-                    if allSubtasksDone || isSubtasksRecentlyCleared {
-                        HStack(spacing: 5) {
-                            SubtaskSkewerClearedSealBadge(palette: palette)
-                            Text("子步骤已全部完成")
-                                .font(.system(size: 9.5, weight: .semibold, design: .serif))
-                                .foregroundStyle(palette.brand)
-                        }
-                        .padding(.leading, 12)
-                        .transition(.scale.combined(with: .opacity))
                     }
 
                     HStack(spacing: 5) {
@@ -1210,58 +1174,29 @@ public struct TaskRowView: View {
                             newSubtaskTitle = ""
                         }
                     }
-                    .padding(.leading, 12)
-                    .padding(.trailing, 8)
+                    .padding(.leading, 22)
+                    .padding(.trailing, 6)
                     .padding(.bottom, 6)
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.opacity)
             }
+
+            // 扁平底部分割细线（与标题左缘对齐，彻底告别卡片套卡片）
+            Rectangle()
+                .fill(palette.line.opacity(0.75))
+                .frame(height: 1)
+                .padding(.leading, 30)
         }
         .background(
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                    .fill(
-                        isBatchSelected
-                            ? palette.brandSoft.opacity(0.65)
-                            : (isHighlighted
-                                ? palette.brandSoft
-                                : palette.card.opacity(isDone ? 0.80 : (isHovered ? 0.96 : 0.85)))
-                    )
-                if overdueDays > 0 && !isDone {
-                    LinearGradient(
-                        colors: [palette.fruitFill(.lemon).opacity(sourAlpha), .clear],
-                        startPoint: .leading,
-                        endPoint: .center
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
-                }
-                // 脊线只留竖竹签，不挂额外山楂节点（严守 `AGENTS.md`）
-                if !isSyntheticLog && task.fruitKind == .tanghulu && (task.subtasks.total > 0 || task.chain != nil) {
-                    VerticalBambooSpineAccessory(palette: palette)
-                }
-            }
-        )
-        .overlay(
-            FourFruitCompletionBurstOverlay(
-                startedAt: fruitBurstAt,
-                fruit: task.fruitKind,
-                isOverdueLemon: overdueDays > 0,
-                palette: palette
-            )
-            .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                .strokeBorder(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(
                     isBatchSelected
-                        ? palette.brand.opacity(0.75)
+                        ? palette.brandSoft.opacity(0.72)
                         : (isHighlighted
-                            ? palette.brand
-                            : (isHovered ? palette.lineStrong : palette.line.opacity(isDone ? 0.72 : 0.88))),
-                    lineWidth: (isHighlighted || isBatchSelected) ? 1.25 : 1
+                            ? palette.brandSoft
+                            : (isHovered ? palette.trayBg.opacity(0.72) : Color.clear))
                 )
         )
-        .scaleEffect(isPressingCard ? 0.985 : 1.0)
         .opacity(dragSession?.draggingTask?.id == task.id ? 0.42 : 1.0)
         .onHover { h in isHovered = h }
         .popover(isPresented: $showEditPopover, arrowEdge: .trailing) {
@@ -1611,7 +1546,7 @@ public struct TaskEditPopoverView: View {
             // 顶部宋韵眉栏与未保存保护二次确认关闭钮
             HStack {
                 Text(isCreateMode ? "新建待办" : "编辑任务")
-                    .font(.system(size: 12.5, weight: .bold, design: .serif))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(palette.ink)
                 Spacer()
                 if isDirty && confirmDiscard {

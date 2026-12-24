@@ -339,12 +339,12 @@ public struct IncenseZenCurtainView: View {
 
                     if let title = boundTaskTitle, !title.isEmpty {
                         Text("正在专注 · \(title)")
-                            .font(.system(size: 11.5, weight: .semibold, design: .serif))
+                            .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(palette.brand)
                             .lineLimit(1)
                     } else {
                         Text("安心专注 · 做好眼前这一件事")
-                            .font(.system(size: 11.5, weight: .medium, design: .serif))
+                            .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(palette.inkSoft)
                     }
 
@@ -463,7 +463,7 @@ public struct IncenseZenCurtainView: View {
 // MARK: - Stage 3 (`186 × 38`) 迷你燃香灵动浮囊
 
 /// 第四窗口形态 `CardStage.focusPill`（`186 × 38 pt`）：
-/// 底部横卧一根按真实剩余比例燃短的发光檀香丝与呼吸火星点，悬停浮现一键展笺按钮。
+/// 桌面迷你灵动岛流光专注胶囊，左起平滑翠绿进度流光与等宽倒计时，悬停浮现一键展开按钮。
 public struct FocusIncensePillStageView: View {
     @ObservedObject public var focusSession: FocusSessionStore
     public let durationMinutes: Int
@@ -504,97 +504,94 @@ public struct FocusIncensePillStageView: View {
         focusSession.remainingSeconds
     }
 
-    private var burnRatio: CGFloat {
+    private var elapsedRatio: CGFloat {
         let total = CGFloat(max(60, durationMinutes * 60))
-        return min(1.0, max(0.04, CGFloat(remainingSeconds) / total))
+        let elapsed = total - CGFloat(max(0, remainingSeconds))
+        return min(1.0, max(0.06, elapsed / total))
     }
 
     private var countdownText: String {
         String(format: "%02d:%02d", remainingSeconds / 60, remainingSeconds % 60)
     }
 
+    private var pillGlowGradient: LinearGradient {
+        if elapsedRatio >= 0.995 {
+            return LinearGradient(
+                colors: [
+                    palette.islandGlowStart.opacity(0.46),
+                    palette.islandGlowEnd.opacity(0.56)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        }
+        let r = min(max(elapsedRatio, 0.04), 0.98)
+        let mid = max(0.01, r * 0.80)
+        let fadeEnd = min(1.0, r + 0.18)
+        return LinearGradient(
+            stops: [
+                .init(color: palette.islandGlowStart.opacity(0.38), location: 0.0),
+                .init(color: palette.islandGlowEnd.opacity(0.46), location: mid),
+                .init(color: palette.islandGlowEnd.opacity(0.20), location: r),
+                .init(color: .clear, location: fadeEnd)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+    }
+
     public var body: some View {
         ZStack {
-            XuanGlassCardSurface(
-                palette: palette,
-                themeStyle: themeStyle,
-                paperOpacity: max(0.90, paperOpacity),
-                cornerRadius: 19,
-                trackHoverRim: true,
-                visualIntensity: .subtle
-            )
+            Capsule()
+                .fill(palette.islandBg)
 
-            VStack(spacing: 3) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(Color(hex: "#FF6A3D"))
-                        .frame(width: 6, height: 6)
-                        .shadow(color: Color(hex: "#FFB85C"), radius: 3)
+            Capsule()
+                .fill(pillGlowGradient)
 
-                    Text(boundTaskTitle?.isEmpty == false ? boundTaskTitle! : "专注计时中")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(1)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(palette.islandGlowEnd)
+                    .frame(width: 6.5, height: 6.5)
 
-                    Spacer(minLength: 2)
+                Text(boundTaskTitle?.isEmpty == false ? boundTaskTitle! : "专注中")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(palette.islandInk)
+                    .lineLimit(1)
 
-                    Text(countdownText)
-                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(palette.brand)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .contentTransition(reduceMotion ? .identity : .numericText())
+                Spacer(minLength: 2)
 
-                    if isHovered {
-                        Button {
-                            HapticsEngine.snap()
-                            onExpandBack()
-                        } label: {
-                            Text("展开")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(palette.onBrand)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 5.5)
-                                .padding(.vertical, 2)
-                                .background(palette.brand, in: Capsule())
-                        }
-                        .buttonStyle(OrchardPressScaleStyle())
+                Text(countdownText)
+                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.islandGlowEnd)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+
+                if isHovered {
+                    Button {
+                        HapticsEngine.snap()
+                        onExpandBack()
+                    } label: {
+                        Text("展开")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color(hex: "#111312"))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2.5)
+                            .background(palette.islandInk, in: Capsule())
                     }
+                    .buttonStyle(OrchardPressScaleStyle())
                 }
-
-                // 横卧发光檀香进度丝 + 火星燃烧点
-                GeometryReader { geo in
-                    let fullW = max(20, geo.size.width)
-                    let litW = fullW * burnRatio
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(palette.line.opacity(0.55))
-                            .frame(height: 2.2)
-
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color(hex: "#8F6743"), Color(hex: "#E5A54B"), Color(hex: "#FF6A3D")],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .frame(width: litW, height: 2.4)
-
-                        Circle()
-                            .fill(Color(hex: "#FFB85C"))
-                            .frame(width: 5.2, height: 5.2)
-                            .shadow(color: Color(hex: "#FF6A3D"), radius: 3.5)
-                            .offset(x: max(0, litW - 3))
-                    }
-                }
-                .frame(height: 5)
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 12)
         }
         .frame(width: 186, height: 38)
+        .overlay(
+            Capsule()
+                .strokeBorder(palette.islandRim, lineWidth: 1)
+        )
         .onHover { h in
             withAnimation(.easeInOut(duration: 0.16)) {
                 isHovered = h
@@ -625,6 +622,6 @@ public struct FocusIncensePillStageView: View {
             .padding(7)
             .frame(width: 176)
         }
-        .help("双击或点击「展开」回到主面板（右键打开专注快控菜单）")
+        .help("双击或点击「展开」回到主面板（右键打开专注快捷菜单）")
     }
 }

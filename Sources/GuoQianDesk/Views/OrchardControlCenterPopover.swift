@@ -68,7 +68,7 @@ public struct OrchardControlCenterPopover: View {
                     .frame(width: 6.5, height: 6.5)
 
                 Text("果签 · 快捷设置")
-                    .font(.system(size: 12, weight: .bold, design: .serif))
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(palette.ink)
 
                 Text(store.storageMode == .online ? "云同步" : "仅本地")
@@ -92,7 +92,7 @@ public struct OrchardControlCenterPopover: View {
                             Image(systemName: "gift.fill")
                                 .font(.system(size: 8.5, weight: .bold))
                             Text("生日贺卡")
-                                .font(.system(size: 9.5, weight: .bold, design: .serif))
+                                .font(.system(size: 9.5, weight: .bold))
                         }
                         .foregroundStyle(palette.goldInk)
                         .padding(.horizontal, 7)
@@ -114,7 +114,7 @@ public struct OrchardControlCenterPopover: View {
                         .foregroundStyle(palette.inkSoft)
                     Spacer()
                     Text(store.themeStyle.materialSubtitle)
-                        .font(.system(size: 9.5, weight: .medium, design: .serif))
+                        .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                 }
 
@@ -375,7 +375,7 @@ private struct MiniPaperSwatchTile: View {
                                 .fill(tp.brand)
                                 .frame(width: 11, height: 11)
                             Text("✓")
-                                .font(.system(size: 7.5, weight: .bold, design: .serif))
+                                .font(.system(size: 7.5, weight: .bold))
                                 .foregroundStyle(tp.onBrand)
                         }
                     } else {
@@ -399,15 +399,8 @@ private struct MiniPaperSwatchTile: View {
             .padding(.vertical, 5.5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                        .fill(tp.bg)
-                    if style == .festiveGilded {
-                        RoundedRectangle(cornerRadius: OrchardRadius.s - 2, style: .continuous)
-                            .strokeBorder(tp.goldAccent.opacity(0.45), lineWidth: 0.75)
-                            .padding(1.8)
-                    }
-                }
+                RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                    .fill(tp.bg)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
@@ -529,7 +522,7 @@ public struct OrchardMenuBarQuickPopoverView: View {
             HStack(spacing: 6) {
                 FruitEmblemCanvas(kind: .tanghulu, size: 16, mode: .flat, solo: true, tiny: true, palette: palette)
                 Text("果签 · 快捷菜单")
-                    .font(.system(size: 12, weight: .bold, design: .serif))
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(palette.ink)
 
                 Spacer(minLength: 4)
@@ -569,7 +562,7 @@ public struct OrchardMenuBarQuickPopoverView: View {
                         .foregroundStyle(palette.inkSoft)
                     Spacer()
                     Text(store.themeStyle.materialSubtitle)
-                        .font(.system(size: 9.2, weight: .medium, design: .serif))
+                        .font(.system(size: 9.2, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                 }
 
@@ -740,7 +733,7 @@ private struct FooterSettingsMainButton: View {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(palette.brand)
-                Text("设置与云同步…")
+                Text("设置与同步")
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(palette.ink)
                     .lineLimit(1)

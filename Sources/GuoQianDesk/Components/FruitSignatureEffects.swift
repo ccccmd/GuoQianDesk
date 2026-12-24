@@ -178,7 +178,7 @@ public struct TodayClearedSealOverlay: View {
             Text(isFestiveBirthday ? "岁岁" : "全部")
             Text(isFestiveBirthday ? "常欢" : "完成")
         }
-        .font(.system(size: 14, weight: .bold, design: .serif))
+        .font(.system(size: 14, weight: .bold))
         .foregroundStyle(Color(hex: "#FFF8EA"))
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -540,7 +540,7 @@ public struct SubtaskSkewerClearedSealBadge: View {
 
     public var body: some View {
         Text("完")
-            .font(.system(size: 8.5, weight: .bold, design: .serif))
+            .font(.system(size: 8.5, weight: .bold))
             .foregroundStyle(palette.onBrand)
             .frame(width: 14, height: 14)
             .background(palette.brand, in: RoundedRectangle(cornerRadius: 3, style: .continuous))
@@ -591,48 +591,21 @@ public struct ChainSkewerBadgeView: View {
     }
 
     public var body: some View {
-        let count = min(max(2, chain.total), 5)
-        let activeIdx = min(count - 1, max(0, chain.pos - 1))
-
         Button {
             HapticsEngine.tick()
             showChainPopover.toggle()
         } label: {
-            HStack(spacing: 3.5) {
-                ZStack {
-                    Capsule()
-                        .fill(palette.stickCore)
-                        .frame(width: CGFloat(count) * 10.5 + 4, height: 1.8)
-                    HStack(spacing: 2.5) {
-                        ForEach(0..<count, id: \.self) { idx in
-                            let reached = idx <= activeIdx
-                            let isCurrent = idx == activeIdx
-                            ZStack {
-                                if isCurrent {
-                                    Circle()
-                                        .strokeBorder(palette.brand, lineWidth: 1.15)
-                                        .frame(width: 10.2, height: 10.2)
-                                }
-                                Circle()
-                                    .fill(reached ? palette.fruitFill(fruit) : palette.fruitLineFill(fruit))
-                                    .overlay(
-                                        Circle().strokeBorder(
-                                            reached
-                                                ? (palette.isDark ? palette.fruitDeep(fruit) : palette.fruitLine)
-                                                : palette.fruitCat(fruit),
-                                            lineWidth: 1.1
-                                        )
-                                    )
-                                    .frame(width: 7.2, height: 7.2)
-                            }
-                        }
-                    }
-                }
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 7.5, weight: .bold))
                 Text("\(chain.pos)/\(chain.total)")
-                    .font(.system(size: 9.8, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(palette.inkSoft)
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
             }
-            .padding(.horizontal, 2)
+            .foregroundStyle(palette.inkSoft)
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 1.5)
+            .background(palette.trayBg, in: Capsule())
         }
         .buttonStyle(.plain)
         .help("顺序任务 第 \(chain.pos)/\(chain.total) 步（点击查看全部或添加下一步）")
@@ -649,7 +622,7 @@ public struct ChainSkewerBadgeView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text("顺序任务 · 共 \(members.count) 步")
-                    .font(.system(size: 11.5, weight: .bold, design: .serif))
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(palette.ink)
                 Spacer()
                 if let unlink = onUnlink {
@@ -679,12 +652,11 @@ public struct ChainSkewerBadgeView: View {
 
             OrchardHairline(palette: palette, opacity: 0.75)
 
-            // 左侧一根竖竹签穿起整串，不另画多余轴点（严守 `AGENTS.md`）
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(palette.stickCore)
-                    .frame(width: 2.2)
-                    .padding(.leading, 8.5)
+                    .fill(palette.lineStrong.opacity(0.65))
+                    .frame(width: 1.5)
+                    .padding(.leading, 9)
                     .padding(.vertical, 5)
 
                 VStack(alignment: .leading, spacing: 5) {
@@ -897,7 +869,7 @@ public struct TanghuluSealCeremonyOverlay: View {
                     .offset(y: lifted ? -6 : 6)
 
                     Text("完")
-                        .font(.system(size: 16, weight: .bold, design: .serif))
+                        .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(palette.brand)
                         .frame(width: 34, height: 34)
                         .background(palette.card.opacity(0.97), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
@@ -914,7 +886,7 @@ public struct TanghuluSealCeremonyOverlay: View {
                 .frame(height: 80)
 
                 Text("项目全部完成 · 已归档记录")
-                    .font(.system(size: 11.5, weight: .bold, design: .serif))
+                    .font(.system(size: 11.5, weight: .bold))
                     .foregroundStyle(palette.brand)
 
                 Text("「\(projectTitle)」")

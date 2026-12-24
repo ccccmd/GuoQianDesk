@@ -89,7 +89,7 @@ public struct SeasonalSealCabinetView: View {
                                 .strokeBorder(palette.sealVermilion, lineWidth: info.isIntaglio ? 0 : 2.0)
                                 .padding(info.isIntaglio ? 0 : 1.5)
                             Text(info.name)
-                                .font(.system(size: 15, weight: .bold, design: .serif))
+                                .font(.system(size: 15, weight: .bold))
                                 .foregroundStyle(info.isIntaglio ? palette.onSeal : palette.brand)
                         } else {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -97,7 +97,7 @@ public struct SeasonalSealCabinetView: View {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .strokeBorder(palette.lineStrong, style: StrokeStyle(lineWidth: 1.1, dash: [3, 2]))
                             Text(info.name)
-                                .font(.system(size: 14, weight: .semibold, design: .serif))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(palette.inkFaint)
                         }
                     }
@@ -112,7 +112,7 @@ public struct SeasonalSealCabinetView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                             Text("\(info.season)季 · \(info.name)（\(info.rangeLabel)）")
-                                .font(.system(size: 11.5, weight: .bold, design: .serif))
+                                .font(.system(size: 11.5, weight: .bold))
                                 .foregroundStyle(palette.ink)
                             Text(info.unlocked ? "已点亮" : "未解锁")
                                 .font(.system(size: 9, weight: .semibold))
@@ -123,7 +123,7 @@ public struct SeasonalSealCabinetView: View {
                         }
 
                         Text("「\(info.motto)」")
-                            .font(.system(size: 10.5, weight: .medium, design: .serif))
+                            .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(palette.inkSoft)
 
                         if info.unlocked {
@@ -202,7 +202,7 @@ private struct SealStoneTileView: View {
                         Text(firstChar)
                         Text(secondChar)
                     }
-                    .font(.system(size: 11.5, weight: .bold, design: .serif))
+                    .font(.system(size: 11.5, weight: .bold))
                     .foregroundStyle(seal.isIntaglio ? palette.onSeal : palette.brand)
                 } else {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -214,7 +214,7 @@ private struct SealStoneTileView: View {
                         Text(firstChar)
                         Text(secondChar)
                     }
-                    .font(.system(size: 11, weight: .medium, design: .serif))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(palette.inkFaint)
                 }
 
@@ -532,256 +532,171 @@ public struct DaySummaryPosterCardContent: View {
             return false
         }
         let displayList = Array(orderedSource.prefix(6))
+        let total = tasks.count
+        let done = doneTasks.count
+        let ratio = total > 0 ? Double(done) / Double(total) : 0.0
 
-        VStack(alignment: .leading, spacing: 11) {
-            // 1. 报头：公历大字 + 竖排节气花签
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(dayYMD.replacingOccurrences(of: "-", with: " . "))
-                        .font(.system(size: 19, weight: .bold, design: .serif))
+        VStack(alignment: .leading, spacing: 12) {
+            // 1. 现代极简报头：公历日期 + 完成率胶囊
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text(dayYMD.replacingOccurrences(of: "-", with: "."))
+                        .font(.system(size: 19, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(palette.ink)
 
                     if let alm = almanac {
                         Text("农历\(alm.lunarText) · \(alm.currentTerm)")
-                            .font(.system(size: 10, weight: .medium, design: .serif))
-                            .foregroundStyle(palette.inkSoft)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(palette.inkFaint)
                     }
                 }
 
                 Spacer()
 
-                if let alm = almanac {
-                    VStack(spacing: 1) {
-                        ForEach(Array(alm.currentTerm), id: \.self) { ch in
-                            Text(String(ch))
-                                .font(.system(size: 11, weight: .bold, design: .serif))
+                HStack(spacing: 4.5) {
+                    Circle()
+                        .fill(palette.islandGlowEnd)
+                        .frame(width: 6, height: 6)
+                    Text("\(Int((ratio * 100.0).rounded()))%")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.islandInk)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .background(palette.islandBg, in: Capsule())
+            }
+
+            // 2. 灵动岛风格现代流光进度条
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text("完成进度")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(palette.inkSoft)
+                    Spacer()
+                    Text("\(done) / \(total)")
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.ink)
+                }
+                GeometryReader { geo in
+                    let w = max(16, geo.size.width)
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(palette.recessedTop)
+                            .frame(height: 5)
+                        if ratio > 0.005 {
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [palette.islandGlowStart, palette.islandGlowEnd],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .frame(width: max(8, w * CGFloat(ratio)), height: 5)
                         }
                     }
-                    .foregroundStyle(palette.onSeal)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 5)
-                    .background(palette.sealVermilion, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 }
+                .frame(height: 5)
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(palette.trayBg, in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
 
-            // 1b. 生辰特制版泥金贺题横额
-            if let bp = birthdayProfile {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 4) {
-                        Text("✦ \(bp.scrollHeadline)")
-                            .font(.system(size: 13.5, weight: .bold, design: .serif))
-                            .foregroundStyle(palette.brand)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text("岁岁常欢")
-                            .font(.system(size: 9.5, weight: .bold, design: .serif))
-                            .foregroundStyle(palette.goldInk)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 1.5)
-                            .background(palette.goldSoft, in: Capsule())
-                    }
-                    let firstLine = bp.blessingLines.first ?? "愿你岁岁常欢愉，万事皆胜意，"
-                    let lastLine = bp.blessingLines.last ?? "新的一岁，平安喜乐，顺遂无忧。"
-                    Text(firstLine + lastLine)
-                        .font(.system(size: 10, weight: .medium, design: .serif))
-                        .foregroundStyle(palette.inkSoft)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    LinearGradient(
-                        colors: [palette.goldSoft, palette.card],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                        .strokeBorder(palette.goldAccent.opacity(0.75), lineWidth: 1)
-                )
-            }
-
-            // 2. 今日竹签成果浓缩串（严格锁定在 280pt 内芯中，绝不溢出偏左）
-            ProgressSkewerView(
-                tasks: tasks,
-                arrivingKeys: [],
-                palette: palette,
-                maxVisible: 8,
-                orbSize: 16.5,
-                showWishCandleFlames: birthdayProfile != nil,
-                allowContinuousAnimation: false
-            )
-            .padding(.vertical, 4)
-            .padding(.horizontal, 6)
-            .frame(width: 280, alignment: .leading)
-            .background(palette.cardRaised.opacity(0.84), in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                    .strokeBorder(palette.line, lineWidth: 0.9)
-            )
-
-            // 3. 日课清单摘录
-            VStack(alignment: .leading, spacing: 6) {
+            // 3. 扁平事项摘录
+            VStack(alignment: .leading, spacing: 7) {
                 if displayList.isEmpty {
-                    Text("今天还没有记录事项 · 留给自己一份轻松")
-                        .font(.system(size: 11, weight: .medium, design: .serif))
+                    Text("今天暂无记录事项")
+                        .font(.system(size: 11, weight: .regular))
                         .foregroundStyle(palette.inkFaint)
-                        .padding(.vertical, 14)
+                        .padding(.vertical, 12)
                 } else {
                     ForEach(displayList) { item in
                         let isDone = (item.status == .done)
                         HStack(spacing: 7) {
+                            ZStack {
+                                if isDone {
+                                    Circle()
+                                        .fill(palette.statusJade)
+                                        .frame(width: 13, height: 13)
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 7, weight: .bold))
+                                        .foregroundStyle(Color.white)
+                                } else {
+                                    Circle()
+                                        .strokeBorder(palette.lineStrong, lineWidth: 1.3)
+                                        .frame(width: 13, height: 13)
+                                }
+                            }
+
                             if let fk = item.fruitKind {
-                                FruitEmblemCanvas(
-                                    kind: fk,
-                                    size: 15,
-                                    mode: isDone ? .flat : .line,
-                                    solo: true,
-                                    tiny: true,
-                                    palette: palette
-                                )
-                            } else {
-                                PlainRingOrStampView(
-                                    size: 14,
-                                    isDone: isDone,
-                                    customColorHex: item.list?.color,
-                                    palette: palette
-                                )
+                                FruitEmblemCanvas(kind: fk, size: 10, mode: .flat, solo: true, tiny: true, palette: palette)
                             }
 
                             Text(item.title)
-                                .font(.system(size: 11.5, weight: isDone ? .semibold : .regular))
+                                .font(.system(size: 11.5, weight: isDone ? .medium : .regular))
                                 .foregroundStyle(isDone ? palette.ink : palette.inkSoft)
                                 .lineLimit(1)
 
                             Spacer(minLength: 4)
 
                             Text(isDone ? "已完成" : "待办")
-                                .font(.system(size: 9, weight: .semibold, design: .serif))
-                                .foregroundStyle(isDone ? palette.brand : palette.inkFaint)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(isDone ? palette.statusJade : palette.inkFaint)
                         }
                     }
                 }
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.cardRaised.opacity(0.72), in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
+            .background(palette.card, in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                    .strokeBorder(palette.line, lineWidth: 0.85)
+                    .strokeBorder(palette.line, lineWidth: 1)
             )
 
             // 3b. 今日小结
             if let note = reflectionText?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("今日小结")
-                        .font(.system(size: 9, weight: .bold, design: .serif))
-                        .foregroundStyle(palette.brand)
-                    Text(note)
-                        .font(.system(size: 10.5, weight: .regular, design: .serif))
+                        .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(palette.inkSoft)
+                    Text(note)
+                        .font(.system(size: 10.5, weight: .regular))
+                        .foregroundStyle(palette.ink)
                         .lineLimit(3)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 7)
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.brandSoft.opacity(0.45), in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                        .strokeBorder(palette.brand.opacity(0.30), lineWidth: 0.8)
-                )
+                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
             }
 
-            // 4. 落款与朱砂方印
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 2.5) {
-                    if let bp = birthdayProfile {
-                        Text("—— \(bp.senderSignature)")
-                            .font(.system(size: 10, weight: .bold, design: .serif))
-                            .foregroundStyle(palette.brand)
-                    }
-                    Text(
-                        unlockedSealCount > 0
-                            ? "今日完成 \(doneTasks.count) / \(tasks.count) 项  ·  已点亮 \(unlockedSealCount) 枚节气章"
-                            : "今日完成 \(doneTasks.count) / \(tasks.count) 项"
-                    )
-                        .font(.system(size: 9.5, weight: .semibold, design: .serif))
-                        .foregroundStyle(palette.inkSoft)
-                    Text(birthdayProfile != nil ? "果签 · \(birthdayProfile?.recipientName ?? "")生日纪念卡" : "果签 · 今日完成记录")
-                        .font(.system(size: 9, weight: .regular, design: .serif))
-                        .foregroundStyle(palette.inkFaint)
-                }
-
+            // 4. 极简底栏签名
+            HStack {
+                Text("果签 GuoQian")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(palette.inkSoft)
                 Spacer()
-
-                if let bp = birthdayProfile {
-                    let chars = Array(bp.sealText).map(String.init)
-                    let topRow = chars.count >= 4 ? "\(chars[0])\(chars[1])" : "岁岁"
-                    let botRow = chars.count >= 4 ? "\(chars[2])\(chars[3])" : "常欢"
-                    VStack(spacing: 1) {
-                        Text(topRow)
-                        Text(botRow)
-                    }
-                    .font(.system(size: 10, weight: .bold, design: .serif))
-                    .foregroundStyle(palette.onSeal)
-                    .fixedSize()
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 5)
-                    .background(palette.sealVermilion, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .strokeBorder(palette.goldAccent, lineWidth: 1.3)
-                    )
-                    .rotationEffect(.degrees(-6))
-                } else {
-                    Text("果签\n今日")
-                        .font(.system(size: 9.5, weight: .bold, design: .serif))
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(palette.brand)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 3.5)
-                                .strokeBorder(palette.brand, lineWidth: 1.5)
-                        )
-                        .rotationEffect(.degrees(-6))
-                }
+                Text(unlockedSealCount > 0 ? "节气徽章 \(unlockedSealCount)/24" : "今日效率卡片")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(palette.inkFaint)
             }
         }
         .frame(width: 280, alignment: .leading)
         .padding(16)
         .frame(width: 312, alignment: .center)
         .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
-                    .fill(palette.bg)
-                PosterVectorFleckOverlay(isBirthday: birthdayProfile != nil, palette: palette)
-                LinearGradient(
-                    colors: [
-                        palette.cardRaised.opacity(0.45),
-                        .clear,
-                        palette.brand.opacity(0.05)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            }
+            RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
+                .fill(palette.bg)
         )
         .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
-                .strokeBorder(birthdayProfile != nil ? palette.goldAccent : palette.lineStrong, lineWidth: birthdayProfile != nil ? 1.35 : 1.1)
+                .strokeBorder(palette.line, lineWidth: 1)
         )
-        .overlay {
-            if birthdayProfile != nil {
-                PalaceGildedCornerFretOverlay(tint: palette.goldAccent, cornerRadius: OrchardRadius.m)
-            }
-        }
     }
 }
 

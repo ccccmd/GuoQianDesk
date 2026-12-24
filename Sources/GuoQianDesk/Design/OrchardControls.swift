@@ -97,7 +97,7 @@ public struct OrchardSheetScaffold<Leading: View, HeaderTrailing: View, Content:
                     leadingIcon()
 
                     Text(title)
-                        .font(.system(size: 13.5, weight: .bold, design: .serif))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
                         .minimumScaleFactor(0.88)
@@ -415,29 +415,25 @@ public struct OrchardToggle: View {
     public var body: some View {
         Button {
             HapticsEngine.tick()
-            withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                 isOn.toggle()
             }
         } label: {
             ZStack(alignment: isOn ? .trailing : .leading) {
                 Capsule()
-                    .fill(isOn ? palette.brand : palette.recessedTop)
+                    .fill(isOn ? palette.statusJade : palette.recessedTop)
                     .overlay(
                         Capsule()
                             .strokeBorder(
-                                isOn ? palette.brandDeep.opacity(0.45) : (isHovered ? palette.lineStrong : palette.line),
+                                isOn ? Color.clear : (isHovered ? palette.lineStrong : palette.line),
                                 lineWidth: 1
                             )
                     )
 
                 Circle()
-                    .fill(palette.isDark ? palette.ink : Color.white)
+                    .fill(Color.white)
                     .frame(width: 14, height: 14)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.6)
-                    )
-                    .shadow(color: Color.black.opacity(0.18), radius: 1.5, y: 0.8)
+                    .shadow(color: Color.black.opacity(0.16), radius: 1.5, y: 0.8)
                     .padding(2)
             }
             .frame(width: 32, height: 18)
@@ -660,31 +656,20 @@ public struct OrchardSlider: View {
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(palette.recessedTop)
-                    .frame(height: 5)
-                    .overlay(
-                        Capsule().strokeBorder(palette.lineStrong.opacity(0.65), lineWidth: 0.8)
-                    )
-
-                // 竹节四分微刻点
-                ForEach(1..<4, id: \.self) { step in
-                    Circle()
-                        .fill(palette.lineStrong.opacity(0.65))
-                        .frame(width: 2, height: 2)
-                        .position(x: thumbR + usableW * CGFloat(step) / 4.0, y: geo.size.height * 0.5)
-                }
+                    .frame(height: 4)
 
                 Capsule()
                     .fill(palette.brand)
-                    .frame(width: max(6, thumbX), height: 5)
+                    .frame(width: max(6, thumbX), height: 4)
 
                 Circle()
-                    .fill(palette.cardRaised)
+                    .fill(Color.white)
                     .frame(width: thumbR * 2, height: thumbR * 2)
                     .overlay(
-                        Circle().strokeBorder(palette.brand, lineWidth: 2.1)
+                        Circle().strokeBorder(palette.lineStrong, lineWidth: 1)
                     )
-                    .shadow(color: Color.black.opacity(0.16), radius: 2, y: 1)
-                    .scaleEffect(isHoveringOrDragging ? 1.12 : 1.0)
+                    .shadow(color: Color.black.opacity(0.14), radius: 2, y: 1)
+                    .scaleEffect(isHoveringOrDragging ? 1.08 : 1.0)
                     .position(x: thumbX, y: geo.size.height * 0.5)
             }
             .contentShape(Rectangle())
@@ -892,7 +877,7 @@ public struct OrchardManuscriptEditor: View {
     public var body: some View {
         ZStack(alignment: .topLeading) {
             TextEditor(text: $text)
-                .font(.system(size: serif ? 11.5 : 12, design: serif ? .serif : .default))
+                .font(.system(size: 12))
                 .foregroundStyle(palette.ink)
                 .scrollContentBackground(.hidden)
                 .scrollIndicators(.never)
@@ -901,7 +886,7 @@ public struct OrchardManuscriptEditor: View {
 
             if text.isEmpty {
                 Text(placeholder)
-                    .font(.system(size: serif ? 11.2 : 11.5, design: serif ? .serif : .default))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(palette.inkFaint)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 13)
@@ -1116,8 +1101,8 @@ public struct OrchardDropdownPill<Value: Hashable>: View {
                                 .foregroundStyle(sel ? palette.brand : palette.ink)
                             Spacer(minLength: 8)
                             if sel {
-                                Text("✓")
-                                    .font(.system(size: 10, weight: .bold, design: .serif))
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 9.5, weight: .bold))
                                     .foregroundStyle(palette.brand)
                             }
                         }
@@ -1302,12 +1287,13 @@ struct OrchardAlmanacDatePopover: View {
 
                 VStack(alignment: .leading, spacing: 0.5) {
                     Text(String(format: "%04d年%d月", viewingYear, viewingMonth))
-                        .font(.system(size: 12, weight: .bold, design: .serif))
+                        .font(.system(size: 12, weight: .semibold))
+                        .monospacedDigit()
                         .foregroundStyle(palette.ink)
                         .contentTransition(reduceMotion ? .identity : .numericText())
                     if let alm = almanac {
                         Text("\(alm.lunarText) · \(alm.currentTerm)")
-                            .font(.system(size: 8.8, weight: .medium, design: .serif))
+                            .font(.system(size: 9, weight: .medium))
                             .foregroundStyle(palette.inkFaint)
                             .lineLimit(1)
                     }

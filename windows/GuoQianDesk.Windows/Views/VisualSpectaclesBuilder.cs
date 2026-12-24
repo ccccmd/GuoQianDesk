@@ -1810,8 +1810,9 @@ namespace GuoQianDesk.Windows.Views
         {
             private readonly TextBlock _titleTb;
             private readonly TextBlock _timeTb;
-            private readonly ColumnDefinition _litColumn;
-            private readonly ColumnDefinition _ashColumn;
+            private readonly GradientStop _stopMid;
+            private readonly GradientStop _stopEdge;
+            private readonly GradientStop _stopFade;
 
             public FocusIncensePillControl(
                 int remainingSeconds,
@@ -1825,26 +1826,64 @@ namespace GuoQianDesk.Windows.Views
                 Action onStopFocus,
                 Action? onHideToTray)
             {
-                double ratio = Math.Clamp(remainingSeconds / Math.Max(60.0, durationMinutes * 60.0), 0.04, 1.0);
-                string countdown = $"{remainingSeconds / 60:D2}:{remainingSeconds % 60:D2}";
+                double totalSecs = Math.Max(60.0, durationMinutes * 60.0);
+                double elapsedRatio = Math.Clamp((totalSecs - Math.Max(0, remainingSeconds)) / totalSecs, 0.06, 1.0);
+                string countdown = $"{Math.Max(0, remainingSeconds) / 60:D2}:{Math.Max(0, remainingSeconds) % 60:D2}";
 
-                var outerStack = new StackPanel
+                var pillShell = new Border
                 {
-                    Orientation = Orientation.Vertical,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(11, 4, 11, 4)
+                    Width = 186,
+                    Height = 38,
+                    CornerRadius = new CornerRadius(19),
+                    Background = OrchardTheme.Brush(palette.IslandBg),
+                    BorderBrush = OrchardTheme.Brush(palette.IslandRim),
+                    BorderThickness = new Thickness(1),
+                    ClipToBounds = true
                 };
+                if (includeDropShadow)
+                {
+                    pillShell.Effect = new DropShadowEffect
+                    {
+                        Color = Colors.Black,
+                        Opacity = 0.34,
+                        BlurRadius = 12,
+                        ShadowDepth = 3
+                    };
+                }
 
-                var topRow = new Grid();
+                var layers = new Grid();
+
+                double clampedR = Math.Clamp(elapsedRatio, 0.04, 0.98);
+                _stopMid = new GradientStop(OrchardTheme.WithAlpha(palette.IslandGlowEnd, 0.46), Math.Max(0.01, clampedR * 0.80));
+                _stopEdge = new GradientStop(OrchardTheme.WithAlpha(palette.IslandGlowEnd, 0.20), clampedR);
+                _stopFade = new GradientStop(OrchardTheme.WithAlpha(palette.IslandGlowEnd, 0.0), Math.Min(1.0, clampedR + 0.18));
+
+                var glowBar = new Border
+                {
+                    CornerRadius = new CornerRadius(19),
+                    Background = new LinearGradientBrush(
+                        new GradientStopCollection
+                        {
+                            new GradientStop(OrchardTheme.WithAlpha(palette.IslandGlowStart, 0.38), 0.0),
+                            _stopMid,
+                            _stopEdge,
+                            _stopFade
+                        },
+                        new Point(0, 0.5),
+                        new Point(1, 0.5))
+                };
+                layers.Children.Add(glowBar);
+
+                var topRow = new Grid { Margin = new Thickness(12, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
                 topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 var emberDot = new Ellipse
                 {
-                    Width = 6,
-                    Height = 6,
-                    Fill = OrchardTheme.HexBrush("#FF6A3D"),
+                    Width = 6.5,
+                    Height = 6.5,
+                    Fill = OrchardTheme.Brush(palette.IslandGlowEnd),
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 6, 0)
                 };
@@ -1853,11 +1892,11 @@ namespace GuoQianDesk.Windows.Views
 
                 _titleTb = new TextBlock
                 {
-                    Text = !string.IsNullOrWhiteSpace(boundTaskTitle) ? boundTaskTitle! : "焚香专注",
+                    Text = !string.IsNullOrWhiteSpace(boundTaskTitle) ? boundTaskTitle! : "专注中",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 11,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = OrchardTheme.Brush(palette.Ink),
+                    Foreground = OrchardTheme.Brush(palette.IslandInk),
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     VerticalAlignment = VerticalAlignment.Center
                 };
@@ -1869,9 +1908,9 @@ namespace GuoQianDesk.Windows.Views
                 {
                     Text = countdown,
                     FontFamily = OrchardTheme.MonoFont,
-                    FontSize = 12,
+                    FontSize = 11.5,
                     FontWeight = FontWeights.Bold,
-                    Foreground = OrchardTheme.Brush(palette.Brand),
+                    Foreground = OrchardTheme.Brush(palette.IslandGlowEnd),
                     Margin = new Thickness(6, 0, 0, 0)
                 };
 
@@ -1882,22 +1921,22 @@ namespace GuoQianDesk.Windows.Views
                 };
                 var expandChip = new Border
                 {
-                    CornerRadius = new CornerRadius(8),
-                    Background = OrchardTheme.Brush(palette.Brand),
-                    Padding = new Thickness(6, 1.5, 6, 1.5),
+                    CornerRadius = new CornerRadius(9),
+                    Background = OrchardTheme.Brush(palette.IslandInk),
+                    Padding = new Thickness(6.5, 2, 6.5, 2),
                     Margin = new Thickness(4, 0, 4, 0),
                     Child = new TextBlock
                     {
-                        Text = "展笺",
+                        Text = "展开",
                         FontFamily = OrchardTheme.PrimaryFont,
                         FontSize = 9.5,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = OrchardTheme.Brush(palette.OnBrand)
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = OrchardTheme.HexBrush("#111312")
                     }
                 };
-                hoverActions.Children.Add(OrchardTheme.CreateBareButton(expandChip, "还原完整果签卡片", onClick: onExpandBack));
+                hoverActions.Children.Add(OrchardTheme.CreateBareButton(expandChip, "回到主面板", onClick: onExpandBack));
                 hoverActions.Children.Add(OrchardTheme.CreateBareButton(
-                    OrchardTheme.CreateVectorIcon(VectorIconKind.CloseX, 9.5, palette.InkSoft, 1.8),
+                    OrchardTheme.CreateVectorIcon(VectorIconKind.CloseX, 9.5, palette.IslandMuted, 1.8),
                     "结束专注",
                     onClick: onStopFocus));
 
@@ -1905,71 +1944,21 @@ namespace GuoQianDesk.Windows.Views
                 rightSlot.Children.Add(hoverActions);
                 Grid.SetColumn(rightSlot, 2);
                 topRow.Children.Add(rightSlot);
-                outerStack.Children.Add(topRow);
 
-                // 横卧发光檀香进度丝 + 火星燃烧点
-                var stickBar = new Grid { Height = 5, Margin = new Thickness(0, 3, 0, 0) };
-                stickBar.Children.Add(new Border
-                {
-                    Height = 2.2,
-                    CornerRadius = new CornerRadius(1.1),
-                    Background = OrchardTheme.Brush(palette.Line, 0.55),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
+                layers.Children.Add(topRow);
+                pillShell.Child = layers;
 
-                var splitGrid = new Grid();
-                _litColumn = new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) };
-                _ashColumn = new ColumnDefinition { Width = new GridLength(Math.Max(0.001, 1.0 - ratio), GridUnitType.Star) };
-                splitGrid.ColumnDefinitions.Add(_litColumn);
-                splitGrid.ColumnDefinitions.Add(_ashColumn);
-
-                var litStick = new Grid();
-                litStick.Children.Add(new Border
-                {
-                    Height = 2.4,
-                    CornerRadius = new CornerRadius(1.2),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Background = new LinearGradientBrush(
-                        OrchardTheme.Hex("#8F6743"),
-                        OrchardTheme.Hex("#FF6A3D"),
-                        new Point(0, 0.5),
-                        new Point(1, 0.5))
-                });
-                litStick.Children.Add(new Ellipse
-                {
-                    Width = 5,
-                    Height = 5,
-                    Fill = OrchardTheme.HexBrush("#FFB85C"),
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-                Grid.SetColumn(litStick, 0);
-                splitGrid.Children.Add(litStick);
-                stickBar.Children.Add(splitGrid);
-                outerStack.Children.Add(stickBar);
-
-                var card = OrchardTheme.CreateXuanGlassCard(
-                    palette,
-                    themeStyle,
-                    Math.Max(0.90, paperOpacity),
-                    19,
-                    outerStack,
-                    trackHoverRim: true,
-                    includeDropShadow: includeDropShadow,
-                    visualIntensity: WorkspaceCoordinator.AmbientVisualIntensity.Subtle);
-                card.Width = 186;
-                card.Height = 38;
-                card.MouseEnter += (_, _) =>
+                pillShell.MouseEnter += (_, _) =>
                 {
                     _timeTb.Visibility = Visibility.Collapsed;
                     hoverActions.Visibility = Visibility.Visible;
                 };
-                card.MouseLeave += (_, _) =>
+                pillShell.MouseLeave += (_, _) =>
                 {
                     hoverActions.Visibility = Visibility.Collapsed;
                     _timeTb.Visibility = Visibility.Visible;
                 };
-                card.MouseLeftButtonDown += (_, e) =>
+                pillShell.MouseLeftButtonDown += (_, e) =>
                 {
                     if (e.ClickCount == 2)
                     {
@@ -1979,32 +1968,35 @@ namespace GuoQianDesk.Windows.Views
                 };
 
                 var ctx = new ContextMenu();
-                var expandMi = new MenuItem { Header = "还原完整果签卡片" };
+                var expandMi = new MenuItem { Header = "展开主面板" };
                 expandMi.Click += (_, _) => onExpandBack();
                 ctx.Items.Add(expandMi);
 
-                var stopMi = new MenuItem { Header = "结束本轮专注" };
+                var stopMi = new MenuItem { Header = "结束本次专注" };
                 stopMi.Click += (_, _) => onStopFocus();
                 ctx.Items.Add(stopMi);
 
                 if (onHideToTray != null)
                 {
                     ctx.Items.Add(new Separator());
-                    var hideMi = new MenuItem { Header = "隐藏桌面浮囊至系统托盘" };
+                    var hideMi = new MenuItem { Header = "隐藏到系统托盘" };
                     hideMi.Click += (_, _) => onHideToTray();
                     ctx.Items.Add(hideMi);
                 }
-                card.ContextMenu = ctx;
-                Children.Add(card);
+                pillShell.ContextMenu = ctx;
+                Children.Add(pillShell);
             }
 
             public void UpdateFocusTick(int remainingSeconds, int durationMinutes, string? boundTaskTitle)
             {
-                double ratio = Math.Clamp(remainingSeconds / Math.Max(60.0, durationMinutes * 60.0), 0.04, 1.0);
-                _timeTb.Text = $"{remainingSeconds / 60:D2}:{remainingSeconds % 60:D2}";
-                _titleTb.Text = !string.IsNullOrWhiteSpace(boundTaskTitle) ? boundTaskTitle! : "焚香专注";
-                _litColumn.Width = new GridLength(ratio, GridUnitType.Star);
-                _ashColumn.Width = new GridLength(Math.Max(0.001, 1.0 - ratio), GridUnitType.Star);
+                double totalSecs = Math.Max(60.0, durationMinutes * 60.0);
+                double elapsedRatio = Math.Clamp((totalSecs - Math.Max(0, remainingSeconds)) / totalSecs, 0.06, 1.0);
+                _timeTb.Text = $"{Math.Max(0, remainingSeconds) / 60:D2}:{Math.Max(0, remainingSeconds) % 60:D2}";
+                _titleTb.Text = !string.IsNullOrWhiteSpace(boundTaskTitle) ? boundTaskTitle! : "专注中";
+                double clampedR = Math.Clamp(elapsedRatio, 0.04, 0.98);
+                _stopMid.Offset = Math.Max(0.01, clampedR * 0.80);
+                _stopEdge.Offset = clampedR;
+                _stopFade.Offset = Math.Min(1.0, clampedR + 0.18);
             }
         }
 

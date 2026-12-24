@@ -78,7 +78,7 @@ public struct TrashCabinetSheetView: View {
                             .frame(width: 16, height: 16)
                     }
                     Text("回收站空空如也")
-                        .font(.system(size: 12, weight: .bold, design: .serif))
+                        .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(palette.inkSoft)
                     Text("删除的待办会暂存在这里，随时可以一键还原找回")
                         .font(.system(size: 10.5, weight: .medium))
@@ -236,7 +236,7 @@ public struct CustomListEditorPopoverView: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text(existingList == nil ? "新建清单" : "编辑清单")
-                    .font(.system(size: 12, weight: .bold, design: .serif))
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(palette.ink)
                 Spacer()
                 OrchardCloseButton(palette: palette, action: onCancel)
@@ -256,7 +256,7 @@ public struct CustomListEditorPopoverView: View {
                         .foregroundStyle(palette.inkSoft)
                     Spacer()
                     Text(selectedMineralName)
-                        .font(.system(size: 9.5, weight: .bold, design: .serif))
+                        .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(palette.ink)
                 }
 
@@ -377,7 +377,7 @@ public struct CustomListManagerPopoverView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("管理我的清单")
-                    .font(.system(size: 11.5, weight: .bold, design: .serif))
+                    .font(.system(size: 11.5, weight: .bold))
                     .foregroundStyle(palette.ink)
                 Spacer()
                 OrchardCloseButton(palette: palette, action: onClose)

@@ -66,7 +66,7 @@ public struct FourFruitAtelierContainerView: View {
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(atelierHeaderTitle)
-                        .font(.system(size: 11.5, weight: .bold, design: .serif))
+                        .font(.system(size: 11.5, weight: .bold))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
                     Text(atelierMotto)
@@ -524,7 +524,7 @@ private struct TrueSkewerProjectCard: View {
                         onSealSkewer()
                     } label: {
                         Text("完成并归档")
-                            .font(.system(size: 10, weight: .bold, design: .serif))
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(palette.onBrand)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -1109,7 +1109,7 @@ private struct BreadBakeryTrayAtelierView: View {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 5) {
                                 Text(batch.title)
-                                    .font(.system(size: 10.8, weight: .bold, design: .serif))
+                                    .font(.system(size: 10.8, weight: .bold))
                                     .foregroundStyle(palette.fruitCat(.bread))
                                 Text(batch.subtitle)
                                     .font(.system(size: 9.5, weight: .medium))
@@ -1613,7 +1613,7 @@ private struct AtelierInlineEditTitleButton<Label: View>: View {
         .orchardContextPopover(palette: palette) { dismiss in
             VStack(alignment: .leading, spacing: 3) {
                 Text(task.title)
-                    .font(.system(size: 10.5, weight: .bold, design: .serif))
+                    .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(palette.ink)
                     .lineLimit(1)
                     .padding(.horizontal, 8)

@@ -84,7 +84,7 @@ public struct DailySmartPlanSheetView: View {
                 VStack(spacing: 8) {
                     OrchardSpinner(color: palette.brand, size: 18)
                     Text("正在根据优先级和日程为你安排时间…")
-                        .font(.system(size: 10.5, weight: .medium, design: .serif))
+                        .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(palette.inkSoft)
                 }
                 .frame(maxWidth: .infinity, minHeight: 146)
@@ -98,7 +98,7 @@ public struct DailySmartPlanSheetView: View {
                         }
                     }
                     Text("今天还没有需要安排时间的待办")
-                        .font(.system(size: 11, weight: .bold, design: .serif))
+                        .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(palette.inkSoft)
                     Text("先添加几项今日待办，就能一键安排到时间轴")
                         .font(.system(size: 9.8, weight: .medium))
@@ -345,7 +345,7 @@ public struct EveningReviewSheetView: View {
             // 单行句读式指标带（严守 `AGENTS.md`：不切四格后台仪表盘模板，左起自然句读串联）
             VStack(alignment: .leading, spacing: 7) {
                 Text("\(doneTasks.count) 项已完成  ·  \(deferrablePendingTasks.count) 项待办未完  ·  专注 \(focusMins) 分钟")
-                    .font(.system(size: 11.5, weight: .semibold, design: .serif))
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(palette.ink)
 
                 HStack(spacing: 12) {
@@ -399,7 +399,7 @@ public struct EveningReviewSheetView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("写句今日小结（会同步显示在纪念卡上）")
-                        .font(.system(size: 10.5, weight: .semibold, design: .serif))
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(palette.inkSoft)
                     Spacer()
                     Button {
