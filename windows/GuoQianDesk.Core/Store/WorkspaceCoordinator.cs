@@ -22,7 +22,7 @@ namespace GuoQianDesk.Core.Store
     /// </summary>
     public sealed class WorkspaceCoordinator : INotifyPropertyChanged, IDisposable
     {
-        public enum ThemeStyle { SolarPaper, EmberNight, MorningGlass }
+        public enum ThemeStyle { SolarPaper, EmberNight, MorningGlass, BambooGrove, FestiveGilded, IndigoStarlight }
 
         public enum WindowPinMode { DesktopWallpaper, FloatingTop, TrayOnly }
 
@@ -431,6 +431,9 @@ namespace GuoQianDesk.Core.Store
             {
                 ThemeStyle.SolarPaper => ThemeStyle.EmberNight,
                 ThemeStyle.EmberNight => ThemeStyle.MorningGlass,
+                ThemeStyle.MorningGlass => ThemeStyle.BambooGrove,
+                ThemeStyle.BambooGrove => ThemeStyle.FestiveGilded,
+                ThemeStyle.FestiveGilded => ThemeStyle.IndigoStarlight,
                 _ => ThemeStyle.SolarPaper
             };
             SwitchThemeWithCurtain(next, originNormX, originNormY);

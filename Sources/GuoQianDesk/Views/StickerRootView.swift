@@ -40,11 +40,16 @@ public struct StickerRootView: View {
     @ViewState private var confirmBatchDelete: Bool = false
     @ViewState private var showBatchMovePopover: Bool = false
     @ViewState private var showBatchReschedulePopover: Bool = false
+    @ViewState private var captureFocusToken: Int = 0
+    @ViewState private var captureDismissToken: Int = 0
+    @ViewState private var isCaptureDockActive: Bool = false
+    public var forceExpandedCapturePreviewText: String? = nil
 
     public init(
         store: WorkspaceCoordinator,
         isMenuBarPopover: Bool = false,
         visibilityBox: SurfaceVisibilityBox? = nil,
+        forceExpandedCapturePreviewText: String? = nil,
         onRequestStageResize: ((WorkspaceCoordinator.CardStage) -> Void)? = nil,
         onRequestDockEdge: (() -> Void)? = nil,
         onRequestClosePopover: (() -> Void)? = nil
@@ -52,6 +57,7 @@ public struct StickerRootView: View {
         self.store = store
         self.isMenuBarPopover = isMenuBarPopover
         self.visibilityBox = visibilityBox ?? SurfaceVisibilityBox(isSurfaceVisible: true, ownsGlobalSheets: true)
+        self.forceExpandedCapturePreviewText = forceExpandedCapturePreviewText
         self.onRequestStageResize = onRequestStageResize
         self.onRequestDockEdge = onRequestDockEdge
         self.onRequestClosePopover = onRequestClosePopover
@@ -431,6 +437,7 @@ public struct StickerRootView: View {
                     // 2. 核心内容主舞台
                     if isExpanded {
                         expandedPrimaryNavRow
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                         expandedSinglePrimaryStage(scrollProxy: scrollProxy)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
@@ -438,16 +445,35 @@ public struct StickerRootView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
 
-                    // 3. 底部单层极简快记栏
+                    // 3. 底部零遮挡内联双态新建待办坞
                     QuickCaptureBarView(
                         lists: store.lists,
                         tags: store.tags,
                         todayYMD: store.selectedDayYMD,
+                        actualTodayYMD: store.todayYMD,
                         defaultCreateListID: activeCreateDefaultListID,
+                        defaultSomedayBucket: (store.primaryTab == .lists && store.basketFilter == .someday),
                         timeZone: store.activeTimeZone,
                         palette: palette,
+                        focusRequestToken: captureFocusToken,
+                        dismissFocusToken: captureDismissToken,
+                        forceExpandedPreviewText: forceExpandedCapturePreviewText,
+                        onFocusStateChanged: { active in
+                            isCaptureDockActive = active
+                            if active {
+                                if isBatchSelecting {
+                                    exitBatchSelection()
+                                }
+                                if isDynamicIslandPopoverOpen || store.isIncenseCurtainOpen {
+                                    withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                                        isDynamicIslandPopoverOpen = false
+                                        store.isIncenseCurtainOpen = false
+                                    }
+                                }
+                            }
+                        },
                         onOpenPalette: {
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                            withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                                 store.isCommandPaletteOpen = true
                             }
                         },
@@ -457,45 +483,60 @@ public struct StickerRootView: View {
                             store.isAiComposerOpen = true
                         },
                         onCreateDetailedTask: { sub in
-                            _ = store.createDetailedTask(
-                                title: sub.title,
-                                notes: sub.notes,
-                                priority: sub.priority,
-                                listID: sub.listID,
-                                bucket: (store.primaryTab == .lists && store.basketFilter == .someday) ? .someday : .active,
-                                hasDate: sub.hasDate,
-                                dateYMD: sub.dateYMD,
-                                dueDateYMD: sub.dueDateYMD,
-                                hasTime: sub.hasTime,
-                                hour: sub.hour,
-                                minute: sub.minute,
-                                hasReminder: sub.hasReminder,
-                                recurChoice: sub.recurChoice ?? "none",
-                                tagNames: sub.tagNames ?? [],
-                                subtaskTitles: sub.subtaskTitles
-                            )
+                            withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                                if let created = store.createDetailedTask(
+                                    title: sub.title,
+                                    notes: sub.notes,
+                                    priority: sub.priority,
+                                    listID: sub.listID,
+                                    bucket: (store.primaryTab == .lists && store.basketFilter == .someday) ? .someday : .active,
+                                    hasDate: sub.hasDate,
+                                    dateYMD: sub.dateYMD,
+                                    dueDateYMD: sub.dueDateYMD,
+                                    hasTime: sub.hasTime,
+                                    hour: sub.hour,
+                                    minute: sub.minute,
+                                    hasReminder: sub.hasReminder,
+                                    recurChoice: sub.recurChoice ?? "none",
+                                    tagNames: sub.tagNames ?? [],
+                                    subtaskTitles: sub.subtaskTitles
+                                ) {
+                                    scrollToNewlyCreatedTask(created, scrollProxy: scrollProxy)
+                                }
+                            }
                         },
                         onSubmitStructured: { raw, overrides in
-                            store.quickAdd(rawInput: raw, overrides: overrides)
+                            let created = withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                                store.quickAdd(rawInput: raw, overrides: overrides)
+                            }
+                            if let created = created {
+                                scrollToNewlyCreatedTask(created, scrollProxy: scrollProxy)
+                            }
                         },
                         onSubmitText: { raw in
-                            store.quickAdd(rawInput: raw)
+                            let created = withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                                store.quickAdd(rawInput: raw)
+                            }
+                            if let created = created {
+                                scrollToNewlyCreatedTask(created, scrollProxy: scrollProxy)
+                            }
                         }
                     )
                 }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 10)
-                .frame(width: isExpanded ? 404 : 368)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                // 前景交互层：灵动岛黑曜石下拉悬浮卡、拖拽幽灵卡、逾期整理卡与命令面板
+                // 前景交互层：灵动岛同源下拉悬浮卡、拖拽幽灵卡、逾期整理卡与命令面板
                 PendulumDraggingTaskOverlay(dragSession: dragSession, palette: palette)
 
                 if isDynamicIslandPopoverOpen || store.isIncenseCurtainOpen {
                     ZStack(alignment: .top) {
-                        Color.black.opacity(palette.isDark ? 0.34 : 0.08)
+                        palette.ink.opacity(palette.isDark ? 0.36 : 0.06)
                             .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous))
+                            .padding(.bottom, 48)
                             .onTapGesture {
-                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                                     isDynamicIslandPopoverOpen = false
                                     store.isIncenseCurtainOpen = false
                                 }
@@ -516,35 +557,42 @@ public struct StickerRootView: View {
                                 if !isExpanded {
                                     switchStage(to: .expanded)
                                 }
-                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                                     store.primaryTab = .lists
                                     store.basketFilter = .fruit(fk)
                                     store.isFruitAtelierActive = (fk == .lemon && !store.overdueTriageQueue.isEmpty)
                                 }
                             },
                             onStartFocus: { suggested in
-                                store.toggleFocusZipper(
-                                    locked: true,
-                                    taskTitle: suggested?.title,
-                                    taskID: suggested?.realTaskID
-                                )
+                                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                                    store.toggleFocusZipper(
+                                        locked: true,
+                                        taskTitle: suggested?.title,
+                                        taskID: suggested?.realTaskID
+                                    )
+                                }
                             },
                             onStopFocus: {
-                                store.toggleFocusZipper(locked: false)
-                                store.isIncenseCurtainOpen = false
+                                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                                    store.toggleFocusZipper(locked: false)
+                                    store.isIncenseCurtainOpen = false
+                                }
                             },
                             onChangeFocusMinutes: { mins in
-                                store.focusDurationMinutes = mins
+                                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                                    store.focusDurationMinutes = mins
+                                }
                             },
                             onCompleteBoundTask: { bound in
-                                store.toggleComplete(bound)
-                                store.toggleFocusZipper(locked: false)
-                                store.isIncenseCurtainOpen = false
+                                withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                                    store.toggleComplete(bound)
+                                    store.toggleFocusZipper(locked: false)
+                                    store.isIncenseCurtainOpen = false
+                                }
                             },
                             onShrinkToMiniPill: isMenuBarPopover ? nil : {
                                 store.isIncenseCurtainOpen = false
                                 store.enterFocusPill()
-                                onRequestStageResize?(.focusPill)
                             },
                             onOpenDailySummary: {
                                 ensureExpandedForTallModal()
@@ -552,7 +600,7 @@ public struct StickerRootView: View {
                                 showDayPoster = true
                             },
                             onClose: {
-                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                                     isDynamicIslandPopoverOpen = false
                                     store.isIncenseCurtainOpen = false
                                 }
@@ -560,7 +608,7 @@ public struct StickerRootView: View {
                         )
                         .padding(.top, 42)
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)).combined(with: .offset(y: -4)))
                     .zIndex(52)
                 }
 
@@ -635,18 +683,6 @@ public struct StickerRootView: View {
                     .zIndex(60)
                 }
 
-                VStack {
-                    Spacer()
-                    StackedUndoToastOverlay(
-                        tickets: store.undoStack,
-                        palette: palette,
-                        onUndo: { store.performUndo($0) },
-                        onDismiss: { store.dismissUndo($0) }
-                    )
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 46)
-                }
-
                 CircularThemeRevealOverlay(
                     reveal: store.activeThemeReveal,
                     currentPalette: palette,
@@ -710,13 +746,13 @@ public struct StickerRootView: View {
     // MARK: - 展卷态一级导航带（`今日 | 日程 | 清单` + 当前视角专属右侧透镜）
 
     private var expandedPrimaryNavRow: some View {
-        HStack(spacing: 5) {
-            HStack(spacing: 2) {
+        HStack(spacing: 4) {
+            HStack(spacing: 1.5) {
                 ForEach(PrimaryWorkspaceTab.allCases) { tab in
                     let active = (store.primaryTab == tab)
                     Button {
                         HapticsEngine.tick()
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
+                        withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
                             store.primaryTab = tab
                             if tab == .today && store.basketFilter != .all {
                                 store.basketFilter = .all
@@ -725,28 +761,37 @@ public struct StickerRootView: View {
                     } label: {
                         HStack(spacing: 3) {
                             Image(systemName: tab.iconName)
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: 9.2, weight: .semibold))
+                                .foregroundStyle(active ? palette.brand : palette.inkSoft)
                             Text(tab.label)
-                                .font(.system(size: 10.5, weight: active ? .bold : .medium))
+                                .font(.system(size: 10.2, weight: active ? .semibold : .medium))
+                                .foregroundStyle(active ? palette.ink : palette.inkSoft)
                             if tab == .today && store.selectedDayTotalPendingCount > 0 {
                                 Text("\(store.selectedDayTotalPendingCount)")
-                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                    .opacity(active ? 0.95 : 0.72)
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(active ? palette.brandDeep : palette.inkSoft)
+                                    .padding(.horizontal, 3.8)
+                                    .padding(.vertical, 0.5)
+                                    .background(active ? palette.brandSoft : Color.clear, in: Capsule(style: .circular))
                             } else if tab == .lists && !store.overdueTriageQueue.isEmpty {
                                 Circle()
-                                    .fill(active ? palette.onBrand : palette.fruitCat(.lemon))
+                                    .fill(palette.fruitFill(.lemon))
                                     .frame(width: 5, height: 5)
                             }
                         }
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(active ? palette.onBrand : palette.inkSoft)
-                        .padding(.horizontal, 8.5)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 3.5)
                         .background {
                             if active {
-                                Capsule()
-                                    .fill(palette.brand)
+                                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                    .fill(palette.cardRaised)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                            .strokeBorder(palette.lineStrong, lineWidth: 0.9)
+                                    )
+                                    .shadow(color: palette.ink.opacity(palette.isDark ? 0.24 : 0.05), radius: 1.8, y: 0.8)
                                     .matchedGeometryEffect(id: "primary_stage_pill", in: primaryTabNS)
                             }
                         }
@@ -755,9 +800,9 @@ public struct StickerRootView: View {
                 }
             }
             .padding(2)
-            .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 10.5, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 10.5, style: .continuous)
                     .strokeBorder(palette.line, lineWidth: 0.85)
             )
 
@@ -795,17 +840,19 @@ public struct StickerRootView: View {
                             Text("周历")
                                 .font(.system(size: 9.5, weight: .medium))
                         }
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(palette.inkSoft)
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 5.5)
                         .padding(.vertical, 3)
-                        .background(palette.card.opacity(0.86), in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.85))
+                        .background(palette.card.opacity(0.86), in: Capsule(style: .circular))
+                        .overlay(Capsule(style: .circular).strokeBorder(palette.line, lineWidth: 0.85))
                     }
                     .buttonStyle(OrchardPressScaleStyle())
                     .help(store.isTodayWeekStripCollapsed ? "展开 7 日周历条" : "收起周历条，获得更大待办视口")
                 }
 
-                HStack(spacing: 2) {
+                HStack(spacing: 1.5) {
                     ForEach(WorkspaceCoordinator.TaskListDisplayMode.allCases, id: \.rawValue) { mode in
                         let active = (store.taskListDisplayMode == mode)
                         Button {
@@ -815,20 +862,25 @@ public struct StickerRootView: View {
                                 store.taskListDisplayMode = mode
                             }
                         } label: {
-                            HStack(spacing: 2.5) {
+                            HStack(spacing: 2) {
                                 Image(systemName: mode == .quadrantMatrix ? "square.grid.2x2" : "list.bullet")
-                                    .font(.system(size: 9, weight: .semibold))
+                                    .font(.system(size: 8.8, weight: .semibold))
                                 Text(mode.label)
                                     .font(.system(size: 9.5, weight: active ? .bold : .medium))
                             }
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(active ? palette.ink : palette.inkSoft)
-                            .padding(.horizontal, 6.5)
+                            .padding(.horizontal, 5.5)
                             .padding(.vertical, 3)
                             .background {
                                 if active {
-                                    Capsule()
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                                         .fill(palette.cardRaised)
-                                        .overlay(Capsule().strokeBorder(palette.lineStrong, lineWidth: 0.9))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .strokeBorder(palette.lineStrong, lineWidth: 0.9)
+                                        )
                                         .shadow(color: Color.black.opacity(palette.isDark ? 0.24 : 0.05), radius: 1.5, y: 0.8)
                                         .matchedGeometryEffect(id: "right_lens_today", in: rightLensNS)
                                 }
@@ -838,9 +890,9 @@ public struct StickerRootView: View {
                     }
                 }
                 .padding(2)
-                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(palette.line, lineWidth: 0.85)
                 )
 
@@ -863,9 +915,9 @@ public struct StickerRootView: View {
                                 .padding(.vertical, 3)
                                 .background {
                                     if active {
-                                        Capsule()
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
                                             .fill(palette.cardRaised)
-                                            .overlay(Capsule().strokeBorder(palette.lineStrong, lineWidth: 0.9))
+                                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.lineStrong, lineWidth: 0.9))
                                             .shadow(color: Color.black.opacity(palette.isDark ? 0.24 : 0.05), radius: 1.5, y: 0.8)
                                             .matchedGeometryEffect(id: "right_lens_sched", in: rightLensNS)
                                     }
@@ -893,14 +945,16 @@ public struct StickerRootView: View {
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 9.5, weight: listOn ? .bold : .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(listOn ? palette.ink : palette.inkSoft)
-                        .padding(.horizontal, 6.5)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .background {
                             if listOn {
-                                Capsule()
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(palette.cardRaised)
-                                    .overlay(Capsule().strokeBorder(palette.lineStrong, lineWidth: 0.9))
+                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.lineStrong, lineWidth: 0.9))
                                     .matchedGeometryEffect(id: "right_lens_fruit", in: rightLensNS)
                             }
                         }
@@ -914,21 +968,23 @@ public struct StickerRootView: View {
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 9.5, weight: !listOn ? .bold : .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(!listOn ? palette.fruitCat(activeFruit) : palette.inkSoft)
-                        .padding(.horizontal, 6.5)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .background {
                             if !listOn {
-                                Capsule()
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(palette.fruitTone(activeFruit))
-                                    .overlay(Capsule().strokeBorder(palette.fruitCat(activeFruit).opacity(0.75), lineWidth: 0.9))
+                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.fruitCat(activeFruit).opacity(0.65), lineWidth: 0.9))
                                     .matchedGeometryEffect(id: "right_lens_fruit", in: rightLensNS)
                             }
                         }
                     }
                     .padding(2)
-                    .background(palette.trayBg, in: Capsule())
-                    .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.9))
+                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.line, lineWidth: 0.85))
                 } else {
                     HStack(spacing: 4) {
                         Button {
@@ -1377,10 +1433,13 @@ public struct StickerRootView: View {
                                 .opacity(0.82)
                         }
                     }
-                    .foregroundStyle(sel ? palette.onBrand : palette.inkSoft)
+                    .foregroundStyle(sel ? (palette.isDark ? palette.ink : palette.brandDeep) : palette.inkSoft)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(sel ? palette.brand : palette.trayBg, in: Capsule())
+                    .background(sel ? palette.brandSoft : palette.trayBg, in: Capsule(style: .circular))
+                    .overlay(
+                        Capsule(style: .circular).strokeBorder(sel ? palette.brand.opacity(0.42) : Color.clear, lineWidth: 1)
+                    )
                 }
                 .buttonStyle(OrchardPressScaleStyle())
 
@@ -1391,7 +1450,9 @@ public struct StickerRootView: View {
                         : (store.selectedDayPendingByFruit[fk] ?? 0)
                     Button {
                         HapticsEngine.tick()
-                        store.basketFilter = .fruit(fk)
+                        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                            store.basketFilter = .fruit(fk)
+                        }
                     } label: {
                         HStack(spacing: 4) {
                             FruitEmblemCanvas(kind: fk, size: 11, mode: .flat, solo: true, tiny: true, palette: palette)
@@ -1406,10 +1467,10 @@ public struct StickerRootView: View {
                         .foregroundStyle(sel ? palette.ink : palette.inkSoft)
                         .padding(.horizontal, 8.5)
                         .padding(.vertical, 4)
-                        .background(sel ? palette.cardRaised : palette.trayBg, in: Capsule())
+                        .background(sel ? palette.fruitTone(fk) : palette.trayBg, in: Capsule(style: .circular))
                         .overlay(
-                            Capsule()
-                                .strokeBorder(sel ? palette.fruitCat(fk).opacity(0.75) : Color.clear, lineWidth: 1)
+                            Capsule(style: .circular)
+                                .strokeBorder(sel ? palette.fruitCat(fk).opacity(0.55) : Color.clear, lineWidth: 1)
                         )
                     }
                     .buttonStyle(OrchardPressScaleStyle())
@@ -1421,7 +1482,9 @@ public struct StickerRootView: View {
                     count: store.inboxPendingCount,
                     isHollowSquare: true
                 ) {
-                    store.basketFilter = .inbox
+                    withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                        store.basketFilter = .inbox
+                    }
                 }
 
                 ForEach(store.lists.filter { $0.kind == .custom }) { custom in
@@ -1429,7 +1492,9 @@ public struct StickerRootView: View {
                     let customCol = Color(hex: custom.color)
                     Button {
                         HapticsEngine.tick()
-                        store.basketFilter = .customList(custom.id)
+                        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                            store.basketFilter = .customList(custom.id)
+                        }
                     } label: {
                         HStack(spacing: 3.5) {
                             RoundedRectangle(cornerRadius: 2.5, style: .continuous)
@@ -1487,7 +1552,9 @@ public struct StickerRootView: View {
                     count: store.somedayTasks.count,
                     isHollowSquare: false
                 ) {
-                    store.basketFilter = .someday
+                    withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                        store.basketFilter = .someday
+                    }
                 }
             }
             .padding(.horizontal, 1)
@@ -1527,8 +1594,8 @@ public struct StickerRootView: View {
             .foregroundStyle(isSelected ? palette.ink : palette.inkSoft)
             .padding(.horizontal, 8)
             .padding(.vertical, 3.5)
-            .background(isSelected ? palette.cardRaised : palette.card.opacity(0.84), in: Capsule())
-            .overlay(Capsule().strokeBorder(isSelected ? palette.inkSoft : palette.line, lineWidth: isSelected ? 1.1 : 0.85))
+            .background(isSelected ? palette.cardRaised : palette.card.opacity(0.84), in: Capsule(style: .circular))
+            .overlay(Capsule(style: .circular).strokeBorder(isSelected ? palette.inkSoft : palette.line, lineWidth: isSelected ? 1.1 : 0.85))
         }
         .buttonStyle(OrchardPressScaleStyle())
     }
@@ -1685,17 +1752,22 @@ public struct StickerRootView: View {
                     dragSession: dragSession,
                     isFoldedMonthBanner: false,
                     onSwitchToTimeline: {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                             store.calendarDisplayMode = .daylightTimeline
                         }
                     },
-                    onSelectDay: { store.selectDay($0) },
+                    onSelectDay: { nextYMD in
+                        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                            store.selectDay(nextYMD)
+                        }
+                    },
                     onExpandMonth: {
                         store.primaryTab = .schedule
                         store.scheduleLens = .monthSplit
                         switchStage(to: .expanded)
                     }
                 )
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             taskListScrollArea(items: store.filteredTasksForDisplay)
@@ -1860,11 +1932,11 @@ public struct StickerRootView: View {
                     .foregroundStyle(
                         validSelected.isEmpty
                             ? palette.inkFaint
-                            : (confirmBatchDelete ? palette.onBrand : palette.inkSoft)
+                            : (confirmBatchDelete ? palette.onSeal : palette.inkSoft)
                     )
                     .padding(.horizontal, 6.5)
                     .padding(.vertical, 2.5)
-                    .background(confirmBatchDelete ? palette.brand : palette.trayBg, in: Capsule())
+                    .background(confirmBatchDelete ? palette.sealVermilion : palette.trayBg, in: Capsule())
                     .overlay(
                         Capsule().strokeBorder(confirmBatchDelete ? Color.clear : palette.line, lineWidth: 0.85)
                     )
@@ -1942,20 +2014,29 @@ public struct StickerRootView: View {
         let hasSyncDot = (store.storageMode == .online || store.syncErrorBanner != nil || store.failedOutboxCount > 0)
 
         return HStack(spacing: 6) {
-            // 1. 左侧极简日期锚点（点击回今天）
+            // 1. 左侧温润同色系日期锚点（点击回今天，告别死黑/纯白刺眼色块）
             Button {
                 HapticsEngine.tick()
-                store.jumpToToday()
+                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                    store.jumpToToday()
+                }
             } label: {
                 HStack(spacing: 5.5) {
                     Text("\(parsed.2)")
                         .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(isToday ? palette.bg : palette.ink)
-                        .frame(width: 22, height: 22)
+                        .foregroundStyle(isToday ? palette.brandDeep : palette.inkSoft)
+                        .frame(width: 23, height: 23)
                         .background(
-                            isToday ? palette.ink : palette.trayBg,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            isToday ? palette.brandSoft : palette.trayBg,
+                            in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                .strokeBorder(
+                                    isToday ? palette.brand.opacity(palette.isDark ? 0.45 : 0.30) : palette.line,
+                                    lineWidth: 0.9
+                                )
                         )
 
                     VStack(alignment: .leading, spacing: 0.5) {
@@ -1966,7 +2047,7 @@ public struct StickerRootView: View {
                         if !isToday {
                             Text("\(parsed.1)月 · 回今天")
                                 .font(.system(size: 8.8, weight: .semibold))
-                                .foregroundStyle(palette.statusJade)
+                                .foregroundStyle(palette.brand)
                                 .lineLimit(1)
                         }
                     }
@@ -1979,7 +2060,7 @@ public struct StickerRootView: View {
 
             Spacer(minLength: 2)
 
-            // 2. 中央「灵动岛」流光状态胶囊（Atlas / Lumina 核心交互）
+            // 2. 中央「灵动岛」温润流光状态胶囊
             DynamicIslandStatusPillView(
                 todayTasks: store.todayTasks,
                 overdueCount: store.overdueTriageQueue.count,
@@ -1990,7 +2071,7 @@ public struct StickerRootView: View {
                 isExpandedPopoverOpen: isDynamicIslandPopoverOpen || store.isIncenseCurtainOpen,
                 palette: palette
             ) {
-                withAnimation(reduceMotion ? nil : .timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.22)) {
+                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                     if isDynamicIslandPopoverOpen || store.isIncenseCurtainOpen {
                         isDynamicIslandPopoverOpen = false
                         store.isIncenseCurtainOpen = false
@@ -1998,6 +2079,12 @@ public struct StickerRootView: View {
                         isDynamicIslandPopoverOpen = true
                     }
                 }
+            }
+            .onChange(of: isDynamicIslandPopoverOpen) { _, open in
+                visibilityBox.isTopOverlayOpen = open || store.isIncenseCurtainOpen
+            }
+            .onChange(of: store.isIncenseCurtainOpen) { _, open in
+                visibilityBox.isTopOverlayOpen = open || isDynamicIslandPopoverOpen
             }
             .onHover { visibilityBox.updateInteractiveHover($0) }
 
@@ -2100,7 +2187,14 @@ public struct StickerRootView: View {
         Group {
             Button("") {
                 guard !store.isBirthdayCeremonyPresented else { return }
-                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.78)) {
+                captureFocusToken += 1
+            }
+            .keyboardShortcut("n", modifiers: .command)
+            .opacity(0)
+
+            Button("") {
+                guard !store.isBirthdayCeremonyPresented else { return }
+                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                     store.isCommandPaletteOpen.toggle()
                 }
             }
@@ -2260,37 +2354,103 @@ public struct StickerRootView: View {
     }
 
     private var defaultDayEmptyContent: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 8) {
             HStack(spacing: 8) {
                 ForEach(FruitKind.allCases) { fk in
                     FruitEmblemCanvas(kind: fk, size: 18, mode: .flat, solo: true, palette: palette)
                 }
             }
             .opacity(0.88)
-            Text(store.selectedDayYMD == store.todayYMD ? "今天暂无待办 · 在下方输入或点「＋」添加" : "这一天暂无安排 · 在下方输入即可添加到当天")
+            Text(store.selectedDayYMD == store.todayYMD ? "今天暂无待办安排" : "这一天暂无待办安排")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(palette.inkFaint)
+            Button {
+                HapticsEngine.tick()
+                captureFocusToken += 1
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text("添加一条待办")
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                .foregroundStyle(palette.brandDeep)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4.5)
+                .background(palette.brandSoft, in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.brand.opacity(0.32), lineWidth: 0.9))
+            }
+            .buttonStyle(OrchardPressScaleStyle())
+        }
+    }
+
+    private func scrollToNewlyCreatedTask(_ created: TaskItem, scrollProxy: ScrollViewProxy) {
+        highlightedTaskID = created.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+            withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                scrollProxy.scrollTo(created.id, anchor: .bottom)
+            }
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            if highlightedTaskID == created.id {
+                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                    highlightedTaskID = nil
+                }
+            }
         }
     }
 
     private func taskListScrollArea(items: [TaskItem]) -> some View {
         let visibleDoneCount = items.filter { $0.status == .done }.count
-        return Group {
+        let rowSignature = items.map { "\($0.id):\($0.status.rawValue):\($0.subtasks.done)/\($0.subtasks.total)" }
+
+        return VStack(spacing: 4) {
+            if !store.undoStack.isEmpty && !(isDynamicIslandPopoverOpen || store.isIncenseCurtainOpen) {
+                StackedUndoToastOverlay(
+                    tickets: store.undoStack,
+                    palette: palette,
+                    onUndo: { ticket in
+                        withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                            store.performUndo(ticket)
+                        }
+                    },
+                    onDismiss: { id in
+                        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                            store.dismissUndo(id)
+                        }
+                    }
+                )
+            }
+
             if items.isEmpty && store.foldedCompletedCountForSelectedDay == 0 {
                 contextualEmptyListCard
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if isCaptureDockActive {
+                            captureDismissToken += 1
+                        }
+                    }
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(spacing: 0) {
+                    VStack(spacing: 0) {
                         if isBatchSelecting {
                             batchActionBar(visibleItems: items)
                                 .padding(.bottom, 6)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
                         }
 
                         ForEach(items) { item in
                             buildTaskRow(for: item)
                                 .id(item.id)
+                                .transition(
+                                    .asymmetric(
+                                        insertion: .opacity.combined(with: .offset(y: 6)),
+                                        removal: .opacity.combined(with: .scale(scale: 0.98))
+                                    )
+                                )
                         }
 
                         if store.foldedCompletedCountForSelectedDay > 0 {
@@ -2305,7 +2465,7 @@ public struct StickerRootView: View {
                                 Spacer()
                                 Button(store.isShowingFoldedCompleted ? "收起" : "展开") {
                                     HapticsEngine.tick()
-                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                                    withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
                                         store.toggleShowFoldedCompleted()
                                     }
                                 }
@@ -2327,7 +2487,7 @@ public struct StickerRootView: View {
                                 Spacer()
                                 Button("收起") {
                                     HapticsEngine.tick()
-                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                                    withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
                                         store.sweepCompletedTodayWithEraser()
                                     }
                                 }
@@ -2338,12 +2498,25 @@ public struct StickerRootView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 7)
                         }
+
+                        Color.clear
+                            .frame(height: 12)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if isCaptureDockActive {
+                                    captureDismissToken += 1
+                                }
+                            }
                     }
                     .padding(.top, 2)
                     .padding(.bottom, 4)
+                    .animation(reduceMotion ? nil : OrchardMotion.listSpring, value: rowSignature)
+                    .animation(reduceMotion ? nil : OrchardMotion.snappy, value: isBatchSelecting)
+                    .animation(reduceMotion ? nil : OrchardMotion.listSpring, value: store.expandedSubtaskParentIDs)
                 }
             }
         }
+        .animation(reduceMotion ? nil : OrchardMotion.listSpring, value: store.undoStack.map(\.id))
     }
 
     private func buildTaskRow(
@@ -2449,60 +2622,77 @@ public struct StickerRootView: View {
                 _ = store.sliceLemonIcebreaker(item, startFiveMinFocus: startFiveMin)
             },
             onMoveToSomeday: {
-                store.moveTaskToSomeday(item)
+                withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                    store.moveTaskToSomeday(item)
+                }
             },
             onSaveDetailedEdit: { sub in
-                store.applyDetailedTaskEdit(
-                    item,
-                    title: sub.title,
-                    notes: sub.notes,
-                    priority: sub.priority,
-                    listID: sub.listID,
-                    hasDate: sub.hasDate,
-                    dateYMD: sub.dateYMD,
-                    dueDateYMD: sub.dueDateYMD,
-                    hasTime: sub.hasTime,
-                    hour: sub.hour,
-                    minute: sub.minute,
-                    hasReminder: sub.hasReminder,
-                    recurChoice: sub.recurChoice,
-                    tagNames: sub.tagNames
-                )
+                withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                    store.applyDetailedTaskEdit(
+                        item,
+                        title: sub.title,
+                        notes: sub.notes,
+                        priority: sub.priority,
+                        listID: sub.listID,
+                        hasDate: sub.hasDate,
+                        dateYMD: sub.dateYMD,
+                        dueDateYMD: sub.dueDateYMD,
+                        hasTime: sub.hasTime,
+                        hour: sub.hour,
+                        minute: sub.minute,
+                        hasReminder: sub.hasReminder,
+                        recurChoice: sub.recurChoice,
+                        tagNames: sub.tagNames
+                    )
+                }
             },
             onToggleComplete: { t, sx, sy in
                 store.toggleComplete(t, sourceNormX: sx, sourceNormY: sy)
             },
             onToggleExpandSubtasks: {
-                if store.expandedSubtaskParentIDs.contains(item.id) {
-                    store.expandedSubtaskParentIDs.remove(item.id)
-                } else {
-                    store.expandedSubtaskParentIDs.insert(item.id)
+                withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                    if store.expandedSubtaskParentIDs.contains(item.id) {
+                        store.expandedSubtaskParentIDs.remove(item.id)
+                    } else {
+                        store.expandedSubtaskParentIDs.insert(item.id)
+                    }
                 }
-                store.reloadAllFromActiveRepo(forceAteliers: false)
             },
             onAddSubtask: { subTitle in
-                _ = store.createTask(draft: TaskDraft(
-                    title: subTitle,
-                    list_id: item.list_id,
-                    parent_id: item.id
-                ))
+                withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                    _ = store.createTask(draft: TaskDraft(
+                        title: subTitle,
+                        list_id: item.list_id,
+                        parent_id: item.id
+                    ))
+                }
             },
             onReschedule: { offset in
-                store.rescheduleTask(item, dayOffsetFromToday: offset)
+                withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                    store.rescheduleTask(item, dayOffsetFromToday: offset)
+                }
             },
             onMoveList: { lid in
                 // 严守 `AGENTS.md`：移到原清单是空操作、不断延续链
                 guard item.list_id != lid else { return }
-                store.updateTask(item, listID: .some(lid))
+                withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                    store.updateTask(item, listID: .some(lid))
+                }
             },
             onSaveEdit: { nextTitle, nextNotes, nextPrio, nextListID in
-                store.updateTask(item, title: nextTitle, notes: nextNotes, listID: .some(nextListID), priority: nextPrio)
+                withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                    store.updateTask(item, title: nextTitle, notes: nextNotes, listID: .some(nextListID), priority: nextPrio)
+                }
             },
             onFocusTask: {
-                store.toggleFocusZipper(locked: true, taskTitle: item.title, taskID: rid)
+                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                    store.toggleFocusZipper(locked: true, taskTitle: item.title, taskID: rid)
+                }
             },
             onEraseDelete: {
-                store.deleteTaskWithEraser(item)
+                withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                    store.deleteTaskWithEraser(item)
+                }
             }
         )
     }
@@ -2513,14 +2703,15 @@ public struct StickerRootView: View {
     }
 
     private func switchStage(to next: WorkspaceCoordinator.CardStage) {
-        let anim: Animation? = reduceMotion ? nil : .timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.22)
-        withAnimation(anim) {
+        withAnimation(reduceMotion ? nil : OrchardMotion.stageMorph) {
             if isMenuBarPopover {
                 store.popoverStage = (next == .edgeRibbon || next == .focusPill) ? .compact : next
             } else {
                 store.desktopStage = next
             }
         }
-        onRequestStageResize?(next)
+        if isMenuBarPopover {
+            onRequestStageResize?(next)
+        }
     }
 }

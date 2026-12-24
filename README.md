@@ -32,20 +32,20 @@
 
 ## 一、双端界面与交互预览
 
-### 1. macOS 原生端（AppKit `NSPanel` + SwiftUI 现代极简界面）
-| 六套现代极简主题全景（纯净浅白 · 雾透冰灰 · 薄荷微光 · 暖砂微白 · 曜石暗夜 · 深空午夜） |
+### 1. macOS 原生端（AppKit `NSPanel` + SwiftUI 现代温润极简界面）
+| 六套 OKLCH 温润和谐主题全景（温润瓷白 · 雾透冰青 · 茗烟苔青 · 暖砂琥珀 · 灯下曜石 · 星夜黛蓝） |
 | :---: |
-| ![macOS 六套现代极简主题全景](docs/screenshots/six-themes-showcase.png) |
+| ![macOS 六套 OKLCH 温润和谐主题全景](docs/screenshots/six-themes-showcase.png) |
 
 | 现代极简日期选择器 · 24 小时时间选择器 · 任务右键快捷菜单 · 菜单栏快捷面板 |
 | :---: |
 | ![macOS 全定制选择器与菜单](docs/screenshots/bespoke-pickers-and-menus.png) |
 
-| 简洁小窗（灵动岛胶囊 + 无框周历 + 扁平待办） | 展开大窗（灵动岛专注计时 + 分类筛选） | 曜石暗夜深色模式（Lumina Dark） |
+| 简洁小窗（同色系灵动岛 + 无框周历 + 零遮挡新建坞） | 展开大窗（灵动岛专注计时 + 分类筛选） | 灯下曜石深色模式（Lumina Dark） |
 | :---: | :---: | :---: |
-| ![macOS 小窗口](docs/screenshots/compact-sticker.png) | ![macOS 展开大窗口](docs/screenshots/expanded-folio.png) | ![macOS 曜石暗夜](docs/screenshots/ember-night.png) |
+| ![macOS 小窗口](docs/screenshots/compact-sticker.png) | ![macOS 展开大窗口](docs/screenshots/expanded-folio.png) | ![macOS 灯下曜石](docs/screenshots/ember-night.png) |
 
-| 灵动岛下拉黑曜石四段进度与专注悬浮卡 | 四栏「设置」面板（外观 / 窗口 / 数据与同步 / AI与日历） |
+| 灵动岛下拉同色系四果进度与专注悬浮卡 | 四栏「设置」面板（外观 / 窗口 / 数据与同步 / AI与日历） |
 | :---: | :---: |
 | ![macOS 灵动岛悬浮控制卡](docs/screenshots/incense-zen.png) | ![macOS 设置面板](docs/screenshots/settings-studio-appearance.png) |
 
@@ -54,11 +54,11 @@
 | ![macOS AI 批量添加待办](docs/screenshots/ai-composer.png) | ![macOS 倒数日与四象限](docs/screenshots/quadrant-countdown.png) |
 
 ### 2. Windows 10 / 11 原生端（.NET 8 + WPF Vector + Win32 单文件便携版）
-| 简洁小窗（灵动岛胶囊 + 无框周历 + 扁平待办） | 展开大窗（无框月历 + 灵动岛专注计时 + 分类胶囊） | 曜石暗夜深色模式（Lumina Dark） |
+| 简洁小窗（同色系灵动岛 + 无框周历 + 零遮挡新建坞） | 展开大窗（无框月历 + 灵动岛专注计时 + 分类胶囊） | 灯下曜石深色模式（Lumina Dark） |
 | :---: | :---: | :---: |
-| ![Windows 小窗口](docs/screenshots/win-compact-sticker.png) | ![Windows 展开大窗口](docs/screenshots/win-expanded-folio.png) | ![Windows 曜石暗夜](docs/screenshots/win-ember-night.png) |
+| ![Windows 小窗口](docs/screenshots/win-compact-sticker.png) | ![Windows 展开大窗口](docs/screenshots/win-expanded-folio.png) | ![Windows 灯下曜石](docs/screenshots/win-ember-night.png) |
 
-| 灵动岛下拉黑曜石四段进度与专注悬浮卡（WPF） | 二十四节气纪念章（WPF） |
+| 灵动岛下拉同色系四果进度与专注悬浮卡（WPF） | 二十四节气纪念章（WPF） |
 | :---: | :---: |
 | ![Windows 灵动岛悬浮卡](docs/screenshots/win-incense-zen.png) | ![Windows 节气纪念章](docs/screenshots/win-seal-cabinet.png) |
 
@@ -201,9 +201,10 @@ GUOQIAN_JWT_SECRET="$(openssl rand -hex 32)" PORT=8787 npm start
    - **AI 批量识别与拆分子任务**：云同步模式自动复用服务端 AI，本地模式支持接入 DeepSeek / 通义千问 / Kimi / OpenAI / Claude / 本地 Ollama，未配 AI 时也可按行快速识别多条待办。
    - **时间轴与外部 `.ics` 日历同屏**：支持 `https://` / `webcal://` 飞书、iCloud、Outlook、课程表订阅与本地 `.ics` 文件导入，支持拖拽排期与调整时长。
    - **重要 × 紧急四象限**、**顶部倒数日/纪念日**、**自动安排今日空闲时间** 与 **今日小结 / 完成纪念卡导出**。
-4. **顶栏「灵动岛」流光胶囊与六套现代极简主题（零音效打扰）**
-   - 顶栏中央配备 **灵动岛流光状态胶囊**（左起平滑翠绿进度填充、`100%` 完成薄荷微粒光晕；点击下拉展开 **黑曜石四段分类进度与番茄专注悬浮控制卡**）；
-   - 内置 **纯净浅白、雾透冰灰、薄荷微光、暖砂微白、曜石暗夜、深空午夜** 六套高对比现代主题，全站无卡片套卡片冗余边框（自动适配系统「减弱动态效果」）。
+4. **顶栏同色系「灵动岛」胶囊、零遮挡内联新建坞与六套 OKLCH 温润主题（零音效打扰）**
+   - 顶栏中央配备 **同色系磨砂灵动岛状态胶囊**（青玉流光进度填充，点击平滑展开 **同色系四果本色分段进度与番茄专注悬浮控制卡**，告别刺眼的黑白撞色补丁）；
+   - 底部配备 **零遮挡两行内联新建待办坞**（整条点击即聚焦，聚焦后向下平滑展开 `日期 · 清单 · 优先级 · 详情` 属性栏，配备显式 **`[添加]`** 按钮与拼音输入法防误交保护，绝不向上弹出气泡遮挡待办列表）；
+   - 完成任务配备 **两拍物理弹簧动效**（先原位轻弹勾选与中划线，停顿 `175ms` 后丝滑归位），内置 **温润瓷白、雾透冰青、茗烟苔青、暖砂琥珀、灯下曜石、星夜黛蓝** 六套 OKLCH 色彩和谐主题（自动适配系统「减弱动态效果」）。
 
 ---
 
@@ -213,11 +214,12 @@ GUOQIAN_JWT_SECRET="$(openssl rand -hex 32)" PORT=8787 npm start
 | :--- | :--- | :--- |
 | 全局显示 / 隐藏桌面窗口（可在设置中开关） | `⌃ + ⌥ + G` | `Ctrl + Alt + G` |
 | 关闭当前弹窗，或将桌面窗口收起至菜单栏 / 托盘 | `⌘ + H` / `⌘ + W` | `Ctrl + H` / `Ctrl + W` / `Alt + F4` |
+| 主页面一键聚焦底部「添加待办」输入框 | `⌘ + N` | `Ctrl + N` |
 | 全局呼出「快速添加待办与搜索」 | `⌃ + ⌥ + K`（应用内 `⌘ + K`） | `Ctrl + Alt + K`（应用内 `Ctrl + K`） |
 | 在「小窗口」与「展开大窗口」之间切换 | `⌘ + E` | `Ctrl + E` |
 | 打开设置面板 | `⌘ + ,` | `Ctrl + ,` |
 
-**一句话快速输入示例（也可点输入框左侧 `+` 按钮直接点选日期、清单与优先级）：**
+**一句话快速输入示例（点击底部「＋ 添加待办…」任意位置即展开 `日期 · 清单 · 优先级 · 详情` 内联属性栏，点击右侧「添加」或按回车即可提交）：**
 ```text
 明早9点提交周会汇报 @项目 #工作 !! 45m     # 明天 09:00 · 项目 · #工作 · 紧急 · 预计 45 分钟
 今晚8点整理桌面文件 #日常                   # 自动识别晚上 20:00
@@ -235,13 +237,13 @@ GUOQIAN_JWT_SECRET="$(openssl rand -hex 32)" PORT=8787 npm start
 
 ```text
 GuoQianDesk/
-├── VERSION                          # 双平台统一版本号（当前 3.0.0）
+├── VERSION                          # 双平台统一版本号（当前 3.0.1）
 ├── CHANGELOG.md                     # 双平台版本演进日志
 ├── Package.swift                    # macOS Swift 6 工程清单
 ├── Sources/
 │   ├── GuoQianDeskCore/             # macOS 数据模型、SQLite 存储、Keychain、自然语言解析、日历订阅与云同步
-│   ├── GuoQianDesk/                 # macOS 六套主题、全定制选择器/菜单控件、四类专属视图与主界面
-│   └── GuoQianDeskTestRunner/       # macOS 16 套跨时区自动化回归测试（439 项断言）
+│   ├── GuoQianDesk/                 # macOS 六套 OKLCH 温润主题、弹簧动效、全定制选择器与主界面
+│   └── GuoQianDeskTestRunner/       # macOS 17 套跨时区自动化回归测试（510 项断言）
 ├── windows/
 │   ├── GuoQianDesk.sln              # Windows .NET 8 解决方案
 │   ├── GuoQianDesk.Core/            # C# 同构数据模型、SQLite、DPAPI 与增量同步
@@ -257,7 +259,7 @@ GuoQianDesk/
 
 推送 `vX.Y.Z` 标签后由 GitHub Actions 自动完成双端测试、构建并汇总发布：
 ```bash
-bash scripts/release.sh 3.0.0 "现代极简灵动岛流光胶囊重构版"
+bash scripts/release.sh 3.0.1 "OKLCH 温润和谐六色体系、零遮挡内联新建坞与全局丝滑弹簧动效"
 ```
 
 ## License

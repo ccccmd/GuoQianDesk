@@ -2145,6 +2145,106 @@ func runFullBespokeStationeryV242Suite() throws {
     expect(!store.trashItems.contains(where: { $0.id == timedTask.realTaskID }), "Single atomic undo restores batch-deleted task #2")
 }
 
+// MARK: - Suite 17: OKLCH Color Harmony, WCAG 2.1 Contrast Gate & Zero-Occlusion QuickCapture (v3.0.1)
+
+@MainActor
+private func runColorHarmonyAndZeroOcclusionV301Suite() throws {
+    print("--- [Suite 17] OKLCH Color Harmony, WCAG 2.1 Contrast Gate & Zero-Occlusion QuickCapture ---")
+
+    func srgbLuminance(_ hex: String) -> Double {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var val: UInt64 = 0
+        Scanner(string: cleaned).scanHexInt64(&val)
+        let r = Double((val >> 16) & 0xFF) / 255.0
+        let g = Double((val >> 8) & 0xFF) / 255.0
+        let b = Double(val & 0xFF) / 255.0
+        func lin(_ c: Double) -> Double {
+            c <= 0.03928 ? (c / 12.92) : Foundation.pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+
+    func contrast(_ fg: String, _ bg: String) -> Double {
+        let l1 = srgbLuminance(fg)
+        let l2 = srgbLuminance(bg)
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    struct ThemeAuditSpec {
+        let name: String
+        let bg: String
+        let card: String
+        let trayBg: String
+        let ink: String
+        let inkSoft: String
+        let inkFaint: String
+        let brand: String
+        let brandDeep: String
+        let brandSoft: String
+        let statusJade: String
+        let completedFill: String
+        let sealVermilion: String
+        let islandBg: String
+        let islandInk: String
+        let islandMuted: String
+    }
+
+    let specs: [ThemeAuditSpec] = [
+        .init(name: "solarPaper", bg: "#FAF8F5", card: "#FFFFFF", trayBg: "#F1ECE4", ink: "#1F1D1A", inkSoft: "#4A453E", inkFaint: "#686158", brand: "#BE4436", brandDeep: "#962F23", brandSoft: "#F9EAE7", statusJade: "#2A7D60", completedFill: "#DFEFE8", sealVermilion: "#C4382B", islandBg: "#EFECE6", islandInk: "#1F1D1A", islandMuted: "#5F5950"),
+        .init(name: "morningGlass", bg: "#F2F5F9", card: "#F9FBFD", trayBg: "#E6ECF3", ink: "#17212E", inkSoft: "#3E4E63", inkFaint: "#54657A", brand: "#356399", brandDeep: "#254A75", brandSoft: "#E5EEF9", statusJade: "#247A70", completedFill: "#DDF0ED", sealVermilion: "#C4382B", islandBg: "#E5ECF4", islandInk: "#17212E", islandMuted: "#526378"),
+        .init(name: "bambooGrove", bg: "#F2F6F3", card: "#FAFCFA", trayBg: "#E5EDE7", ink: "#18221C", inkSoft: "#3D4F44", inkFaint: "#53675A", brand: "#2F6F55", brandDeep: "#20523D", brandSoft: "#E2EFE8", statusJade: "#2F6F55", completedFill: "#DFEFE6", sealVermilion: "#C4382B", islandBg: "#E4EDE7", islandInk: "#18221C", islandMuted: "#516458"),
+        .init(name: "festiveGilded", bg: "#F6F3ED", card: "#FCFBF8", trayBg: "#ECE6DC", ink: "#221D17", inkSoft: "#4E453B", inkFaint: "#675C4F", brand: "#9E5A24", brandDeep: "#7A4317", brandSoft: "#F5E9D9", statusJade: "#2E785D", completedFill: "#E2EFE8", sealVermilion: "#C4382B", islandBg: "#EBE5DB", islandInk: "#221D17", islandMuted: "#63584C"),
+        .init(name: "emberNight", bg: "#161615", card: "#1F1E1C", trayBg: "#22211F", ink: "#EFECE6", inkSoft: "#BDB7AD", inkFaint: "#9A948A", brand: "#E2755E", brandDeep: "#F0927E", brandSoft: "#34211D", statusJade: "#58B895", completedFill: "#1F332B", sealVermilion: "#F0796B", islandBg: "#242320", islandInk: "#F2EFE9", islandMuted: "#A39D93"),
+        .init(name: "indigoStarlight", bg: "#121721", card: "#1A212E", trayBg: "#1D2534", ink: "#EBF0F7", inkSoft: "#B2BFD1", inkFaint: "#91A1B7", brand: "#6EA4E8", brandDeep: "#93BEF2", brandSoft: "#1C2D45", statusJade: "#58BFA0", completedFill: "#193232", sealVermilion: "#F0796B", islandBg: "#1E2736", islandInk: "#EDF2F8", islandMuted: "#96A6BC")
+    ]
+
+    for sp in specs {
+        expect(contrast(sp.ink, sp.bg) >= 12.5, "[\(sp.name)] ink vs bg >= 12.5:1")
+        expect(contrast(sp.ink, sp.card) >= 12.5, "[\(sp.name)] ink vs card >= 12.5:1")
+        expect(contrast(sp.inkSoft, sp.card) >= 7.0, "[\(sp.name)] inkSoft vs card >= 7.0:1")
+        expect(contrast(sp.inkFaint, sp.card) >= 4.8, "[\(sp.name)] inkFaint vs card >= 4.8:1")
+        expect(contrast(sp.inkFaint, sp.trayBg) >= 4.3, "[\(sp.name)] inkFaint vs trayBg >= 4.3:1")
+        expect(contrast(sp.statusJade, sp.card) >= 4.8, "[\(sp.name)] statusJade vs card >= 4.8:1 (fixes WCAG low-contrast emerald)")
+        expect(contrast(sp.statusJade, sp.completedFill) >= 3.5, "[\(sp.name)] statusJade checkmark vs completedFill >= 3.5:1")
+        expect(contrast(sp.brandDeep, sp.brandSoft) >= 5.5, "[\(sp.name)] brandDeep vs brandSoft >= 5.5:1 (harmonious non-black selection)")
+        expect(contrast(sp.islandInk, sp.islandBg) >= 12.0, "[\(sp.name)] islandInk vs islandBg >= 12.0:1")
+        expect(contrast(sp.islandMuted, sp.islandBg) >= 4.9, "[\(sp.name)] islandMuted vs islandBg >= 4.9:1")
+
+        // 语义警示色隔离：sealVermilion 必须属于朱砂红系（R 通道显著高于 G/B），严禁回退为绿或蓝
+        var rgb: UInt64 = 0
+        Scanner(string: sp.sealVermilion.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)).scanHexInt64(&rgb)
+        let r = Int((rgb >> 16) & 0xFF)
+        let g = Int((rgb >> 8) & 0xFF)
+        let b = Int(rgb & 0xFF)
+        expect(r > g + 60 && r > b + 70, "[\(sp.name)] sealVermilion strictly warm red/vermilion for destructive confirm & urgent priority")
+    }
+
+    // 连续录入 + Undo Toast 共存状态验证：新建待办不产生自遮挡 Toast，且含邮箱 @ 与显式清单覆盖项精确落库
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gq-v301-\(UUID().uuidString)")
+    let sName = "gq.test.v301.\(UUID().uuidString)"
+    let sDef = UserDefaults(suiteName: sName)!
+    defer {
+        sDef.removePersistentDomain(forName: sName)
+        try? FileManager.default.removeItem(at: dir)
+    }
+    let store = WorkspaceCoordinator(appSupportRoot: dir, defaults: sDef, appVersion: "3.0.1")
+    let beforeUndoCount = store.undoStack.count
+    let hawID = store.lists.first(where: { $0.kind == .tanghulu })!.id
+    let created = store.quickAdd(
+        rawInput: "给 wang@corp.com 发送方案终稿",
+        overrides: .init(
+            explicitDateYMD: TimeZoneHelper.shiftYMD(store.todayYMD, days: 1),
+            explicitListSelection: .listID(hawID),
+            explicitPriority: 2
+        )
+    )
+    expect(created != nil, "Structured quickAdd creates task with email intact")
+    expectEqual(created?.title, "给 wang@corp.com 发送方案终稿", "Email @corp.com preserved intact when explicit list override is selected")
+    expectEqual(created?.list_id, hawID, "Explicit list selection routes to Project list")
+    expectEqual(created?.priority, 2, "Explicit urgent priority applied")
+    expectEqual(store.undoStack.count, beforeUndoCount, "quickAdd does not push self-occluding undo toast during rapid continuous entry")
+}
+
 // MARK: - Entry (驱动主线程 RunLoop，确保 `@MainActor` 状态机测试不死锁)
 
 nonisolated(unsafe) var isFinished = false
@@ -2166,6 +2266,7 @@ Task { @MainActor in
         try runBirthdaySpecialEditionSuite()
         try runBoutiqueArchitectureV241Suite()
         try runFullBespokeStationeryV242Suite()
+        try runColorHarmonyAndZeroOcclusionV301Suite()
 
         if CommandLine.arguments.contains("--e2e"),
            let e2eURL = ProcessInfo.processInfo.environment["GUOQIAN_E2E_URL"],

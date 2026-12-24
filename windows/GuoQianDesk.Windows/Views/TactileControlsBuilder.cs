@@ -25,10 +25,13 @@ namespace GuoQianDesk.Windows.Views
     {
         public static string ThemeTitle(this WorkspaceCoordinator.ThemeStyle style) => style switch
         {
-            WorkspaceCoordinator.ThemeStyle.SolarPaper => "纯净浅白",
-            WorkspaceCoordinator.ThemeStyle.EmberNight => "曜石暗夜",
-            WorkspaceCoordinator.ThemeStyle.MorningGlass => "雾透冰灰",
-            _ => "纯净浅白"
+            WorkspaceCoordinator.ThemeStyle.SolarPaper => "温润瓷白",
+            WorkspaceCoordinator.ThemeStyle.MorningGlass => "雾透冰青",
+            WorkspaceCoordinator.ThemeStyle.BambooGrove => "茗烟苔青",
+            WorkspaceCoordinator.ThemeStyle.FestiveGilded => "暖砂琥珀",
+            WorkspaceCoordinator.ThemeStyle.EmberNight => "灯下曜石",
+            WorkspaceCoordinator.ThemeStyle.IndigoStarlight => "星夜黛蓝",
+            _ => "温润瓷白"
         };
 
         // =====================================================================
@@ -110,12 +113,13 @@ namespace GuoQianDesk.Windows.Views
                     ? $"{Math.Max(0, remainingSeconds) / 60:D2}:{Math.Max(0, remainingSeconds) % 60:D2}"
                     : (total == 0 ? "专注" : $"{(int)Math.Round(ratio * 100.0)}%");
 
+                Color accentInk = palette.IsDark ? palette.IslandGlowEnd : palette.IslandGlowStart;
                 var pillShell = new Border
                 {
                     CornerRadius = new CornerRadius(13.5),
                     Background = OrchardTheme.Brush(palette.IslandBg),
-                    BorderBrush = isPopoverOpen
-                        ? OrchardTheme.Brush(palette.IslandGlowEnd, 0.65)
+                    BorderBrush = (isPopoverOpen || isFocusLocked)
+                        ? OrchardTheme.Brush(palette.IslandGlowStart, palette.IsDark ? 0.55 : 0.42)
                         : OrchardTheme.Brush(palette.IslandRim),
                     BorderThickness = new Thickness(1),
                     ClipToBounds = true
@@ -125,19 +129,25 @@ namespace GuoQianDesk.Windows.Views
 
                 double clampedR = Math.Clamp(ratio, 0.04, 1.0);
                 bool fullGlow = ratio >= 0.995;
+                double baseStart = palette.IsDark ? 0.34 : 0.19;
+                double baseMid = palette.IsDark ? 0.40 : 0.23;
+                double baseEdge = palette.IsDark ? 0.17 : 0.10;
+                double fullStart = palette.IsDark ? 0.40 : 0.22;
+                double fullEnd = palette.IsDark ? 0.48 : 0.28;
+
                 _stopMid = new GradientStop(
-                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, fullGlow ? 0.54 : 0.44),
-                    fullGlow ? 0.55 : Math.Max(0.01, clampedR * 0.82));
+                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, fullGlow ? (fullStart + fullEnd) * 0.5 : baseMid),
+                    fullGlow ? 0.55 : Math.Max(0.01, clampedR * 0.80));
                 _stopEdge = new GradientStop(
-                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, fullGlow ? 0.58 : 0.20),
-                    fullGlow ? 1.0 : clampedR);
+                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, fullGlow ? fullEnd : baseEdge),
+                    fullGlow ? 0.98 : clampedR);
                 _stopFade = new GradientStop(
-                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, fullGlow ? 0.58 : 0.0),
+                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, fullGlow ? fullEnd : 0.0),
                     fullGlow ? 1.0 : Math.Min(1.0, clampedR + 0.18));
 
                 var glowStops = new GradientStopCollection
                 {
-                    new GradientStop(OrchardTheme.WithAlpha(palette.IslandGlowStart, fullGlow ? 0.48 : 0.38), 0.0),
+                    new GradientStop(OrchardTheme.WithAlpha(palette.IslandGlowStart, fullGlow ? fullStart : baseStart), 0.0),
                     _stopMid,
                     _stopEdge,
                     _stopFade
@@ -150,7 +160,7 @@ namespace GuoQianDesk.Windows.Views
                 };
                 layers.Children.Add(_glowLayer);
 
-                var row = new Grid { Margin = new Thickness(9, 0, 9, 0) };
+                var row = new Grid { Margin = new Thickness(9.5, 0, 9.5, 0) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -163,9 +173,9 @@ namespace GuoQianDesk.Windows.Views
                         Width = 14,
                         Height = 14,
                         CornerRadius = new CornerRadius(7),
-                        Background = OrchardTheme.Brush(palette.IslandGlowEnd),
+                        Background = OrchardTheme.Brush(palette.StatusJade),
                         Margin = new Thickness(0, 0, 6, 0),
-                        Child = OrchardTheme.CreateVectorIcon(VectorIconKind.Checkmark, 8.5, OrchardTheme.Hex("#052014"), 2.0)
+                        Child = OrchardTheme.CreateVectorIcon(VectorIconKind.Checkmark, 8.5, palette.OnStatusJade, 2.0)
                     };
                 }
                 else
@@ -175,7 +185,7 @@ namespace GuoQianDesk.Windows.Views
                         Width = 6.5,
                         Height = 6.5,
                         Fill = OrchardTheme.Brush(
-                            isFocusLocked ? palette.IslandGlowEnd : (overdueCount > 0 && total == 0 ? OrchardTheme.Hex("#FACC15") : palette.IslandGlowEnd)),
+                            isFocusLocked ? accentInk : (overdueCount > 0 && total == 0 ? palette.FruitFill(FruitKind.Lemon) : accentInk)),
                         VerticalAlignment = VerticalAlignment.Center,
                         Margin = new Thickness(2, 0, 6.5, 0)
                     };
@@ -203,7 +213,10 @@ namespace GuoQianDesk.Windows.Views
                     FontFamily = OrchardTheme.MonoFont,
                     FontSize = 10.5,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = OrchardTheme.Brush(allCleared && !isFocusLocked ? palette.IslandGlowEnd : palette.IslandInk, 0.92),
+                    Foreground = OrchardTheme.Brush(
+                        allCleared && !isFocusLocked
+                            ? palette.StatusJade
+                            : (isFocusLocked ? accentInk : palette.IslandMuted)),
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(6, 0, 0, 0)
                 };
@@ -315,10 +328,11 @@ namespace GuoQianDesk.Windows.Views
                 BorderThickness = new Thickness(1);
                 Padding = new Thickness(12);
                 Tag = "GQ_Interactive";
+                Color accentInk = palette.IsDark ? palette.IslandGlowEnd : palette.IslandGlowStart;
                 Effect = new DropShadowEffect
                 {
-                    Color = Colors.Black,
-                    Opacity = 0.36,
+                    Color = palette.IsDark ? Colors.Black : palette.Ink,
+                    Opacity = palette.IsDark ? 0.42 : 0.12,
                     BlurRadius = 18,
                     ShadowDepth = 6
                 };
@@ -342,14 +356,14 @@ namespace GuoQianDesk.Windows.Views
                 {
                     Width = 7,
                     Height = 7,
-                    Fill = OrchardTheme.Brush(isFocusLocked || (total > 0 && done == total) ? palette.IslandGlowEnd : palette.IslandMuted),
+                    Fill = OrchardTheme.Brush(isFocusLocked || (total > 0 && done == total) ? palette.StatusJade : palette.Brand),
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 6, 0)
                 });
 
                 var headTitle = new TextBlock
                 {
-                    Text = isFocusLocked ? "专注计时中" : (total > 0 && done == total ? "今日待办已全部完成" : "今日完成进度"),
+                    Text = isFocusLocked ? "专注计时中" : (total > 0 && done == total ? "今日待办已全部完成" : "今日分类进度与专注"),
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 11.5,
                     FontWeight = FontWeights.SemiBold,
@@ -364,7 +378,7 @@ namespace GuoQianDesk.Windows.Views
                     var miniChip = new Border
                     {
                         CornerRadius = new CornerRadius(10),
-                        Background = OrchardTheme.Brush(Colors.White, 0.10),
+                        Background = OrchardTheme.Brush(palette.IslandTrack, 0.78),
                         Padding = new Thickness(7, 2.5, 7, 2.5),
                         Child = new TextBlock
                         {
@@ -399,7 +413,7 @@ namespace GuoQianDesk.Windows.Views
                 }
                 col.Children.Add(topRow);
 
-                // 2. 四段分类进度轨（项目 · 习惯 · 日常 · 逾期）
+                // 2. 四段分类进度轨（项目 · 习惯 · 日常 · 逾期，各自采用四果本色）
                 var segGrid = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 10) };
                 foreach (var fk in FruitKindExtensions.All)
                 {
@@ -416,7 +430,7 @@ namespace GuoQianDesk.Windows.Views
                         segDone = lemons.Count(t => t.Status == GuoQianDesk.Core.Models.TaskStatus.Done);
                         segTotal = pendingOv + segDone;
                         isWarn = pendingOv > 0;
-                        segRatio = !isWarn ? 1.0 : Math.Max(0.20, segTotal > 0 ? (double)segDone / segTotal : 0.0);
+                        segRatio = !isWarn ? 1.0 : Math.Max(0.22, segTotal > 0 ? (double)segDone / segTotal : 0.0);
                     }
                     else
                     {
@@ -426,12 +440,16 @@ namespace GuoQianDesk.Windows.Views
                         segRatio = segTotal > 0 ? (double)segDone / segTotal : 0.0;
                     }
 
+                    Color segBarCol = capturedFk == FruitKind.Lemon
+                        ? (isWarn ? palette.FruitFill(FruitKind.Lemon) : palette.StatusJade)
+                        : palette.FruitFill(capturedFk);
+
                     var segStack = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(2, 0, 2, 0) };
-                    var track = new Grid { Height = 3, Margin = new Thickness(0, 0, 0, 5) };
+                    var track = new Grid { Height = 3.5, Margin = new Thickness(0, 0, 0, 5) };
                     track.Children.Add(new Border
                     {
-                        CornerRadius = new CornerRadius(1.5),
-                        Background = OrchardTheme.Brush(Colors.White, 0.12)
+                        CornerRadius = new CornerRadius(1.75),
+                        Background = OrchardTheme.Brush(palette.IslandTrack)
                     });
                     if (segRatio > 0.01)
                     {
@@ -440,8 +458,8 @@ namespace GuoQianDesk.Windows.Views
                         barSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001, 1.0 - segRatio), GridUnitType.Star) });
                         var fillBar = new Border
                         {
-                            CornerRadius = new CornerRadius(1.5),
-                            Background = OrchardTheme.Brush(isWarn ? OrchardTheme.Hex("#FACC15") : palette.IslandGlowEnd)
+                            CornerRadius = new CornerRadius(1.75),
+                            Background = OrchardTheme.Brush(segBarCol)
                         };
                         Grid.SetColumn(fillBar, 0);
                         barSplit.Children.Add(fillBar);
@@ -481,7 +499,7 @@ namespace GuoQianDesk.Windows.Views
                         FontSize = 9,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = OrchardTheme.Brush(
-                            statusStr == "✓" ? palette.IslandGlowEnd : (isWarn ? OrchardTheme.Hex("#FACC15") : palette.IslandMuted)),
+                            statusStr == "✓" ? palette.StatusJade : (isWarn ? palette.FruitCat(FruitKind.Lemon) : palette.IslandMuted)),
                         VerticalAlignment = VerticalAlignment.Center
                     };
                     Grid.SetColumn(statTb, 2);
@@ -499,7 +517,7 @@ namespace GuoQianDesk.Windows.Views
                 }
                 col.Children.Add(segGrid);
 
-                // 3. 中部黑曜石状态槽
+                // 3. 中部微凹番茄状态槽
                 var wellCol = new StackPanel { Orientation = Orientation.Vertical };
                 if (isFocusLocked)
                 {
@@ -526,18 +544,18 @@ namespace GuoQianDesk.Windows.Views
                         FontFamily = OrchardTheme.MonoFont,
                         FontSize = 12,
                         FontWeight = FontWeights.Bold,
-                        Foreground = OrchardTheme.Brush(palette.IslandGlowEnd),
+                        Foreground = OrchardTheme.Brush(accentInk),
                         Margin = new Thickness(6, 0, 0, 0)
                     };
                     Grid.SetColumn(_clockTb, 1);
                     r1.Children.Add(_clockTb);
                     wellCol.Children.Add(r1);
 
-                    var progTrack = new Grid { Height = 3, Margin = new Thickness(0, 0, 0, 6) };
+                    var progTrack = new Grid { Height = 3.5, Margin = new Thickness(0, 0, 0, 6) };
                     progTrack.Children.Add(new Border
                     {
-                        CornerRadius = new CornerRadius(1.5),
-                        Background = OrchardTheme.Brush(Colors.White, 0.10)
+                        CornerRadius = new CornerRadius(1.75),
+                        Background = OrchardTheme.Brush(palette.IslandTrack)
                     });
                     var progSplit = new Grid();
                     _focusFillCol = new ColumnDefinition { Width = new GridLength(elapsedRatio, GridUnitType.Star) };
@@ -589,12 +607,12 @@ namespace GuoQianDesk.Windows.Views
                         FontFamily = OrchardTheme.MonoFont,
                         FontSize = 11.5,
                         FontWeight = FontWeights.Bold,
-                        Foreground = OrchardTheme.Brush(palette.IslandGlowEnd),
+                        Foreground = OrchardTheme.Brush(palette.Brand),
                         Margin = new Thickness(0, 0, 5, 0)
                     });
                     string nextSummary = nextPending != null
                         ? (TimeZoneHelper.Hm(nextPending.EffectiveIso, timeZone) is string hm ? $"{hm} {nextPending.Title}" : nextPending.Title)
-                        : (total > 0 ? $"今日 {total} 项待办已全部清空" : "暂无今日待办，底部回车即可快速添加");
+                        : (total > 0 ? $"今日 {total} 项待办已全部清空" : "暂无今日待办，底部可一键添加");
                     nextRow.Children.Add(new TextBlock
                     {
                         Text = nextSummary,
@@ -627,7 +645,7 @@ namespace GuoQianDesk.Windows.Views
                         var chip = new Border
                         {
                             CornerRadius = new CornerRadius(9),
-                            Background = active ? OrchardTheme.Brush(palette.IslandGlowEnd) : OrchardTheme.Brush(Colors.White, 0.08),
+                            Background = active ? OrchardTheme.Brush(palette.Brand) : OrchardTheme.Brush(palette.IslandTrack, 0.75),
                             Padding = new Thickness(7, 2.5, 7, 2.5),
                             Margin = new Thickness(4, 0, 0, 0),
                             Child = new TextBlock
@@ -636,7 +654,7 @@ namespace GuoQianDesk.Windows.Views
                                 FontFamily = OrchardTheme.MonoFont,
                                 FontSize = 9.5,
                                 FontWeight = active ? FontWeights.Bold : FontWeights.Medium,
-                                Foreground = OrchardTheme.Brush(active ? OrchardTheme.Hex("#081C13") : palette.IslandMuted)
+                                Foreground = OrchardTheme.Brush(active ? palette.OnBrand : palette.IslandMuted)
                             }
                         };
                         chips.Children.Add(OrchardTheme.CreateBareButton(chip, $"设定番茄时长为 {capturedM} 分钟", onClick: () => onChangeFocusMinutes(capturedM)));
@@ -650,7 +668,7 @@ namespace GuoQianDesk.Windows.Views
                 {
                     CornerRadius = new CornerRadius(10),
                     Background = OrchardTheme.Brush(palette.IslandWellBg),
-                    BorderBrush = OrchardTheme.Brush(Colors.White, 0.08),
+                    BorderBrush = OrchardTheme.Brush(palette.IslandRim, 0.78),
                     BorderThickness = new Thickness(1),
                     Padding = new Thickness(10, 8.5, 10, 8.5),
                     Margin = new Thickness(0, 0, 0, 10),
@@ -669,14 +687,14 @@ namespace GuoQianDesk.Windows.Views
                     {
                         Height = 30,
                         CornerRadius = new CornerRadius(8),
-                        Background = OrchardTheme.Brush(activeBound != null ? palette.IslandGlowEnd : palette.IslandInk),
+                        Background = OrchardTheme.Brush(activeBound != null ? palette.StatusJade : palette.Brand),
                         Child = new TextBlock
                         {
                             Text = activeBound != null ? "✓ 完成任务" : "今日小结",
                             FontFamily = OrchardTheme.PrimaryFont,
                             FontSize = 11,
                             FontWeight = FontWeights.SemiBold,
-                            Foreground = OrchardTheme.HexBrush("#081A12"),
+                            Foreground = OrchardTheme.Brush(activeBound != null ? palette.OnStatusJade : palette.OnBrand),
                             HorizontalAlignment = HorizontalAlignment.Center,
                             VerticalAlignment = VerticalAlignment.Center
                         }
@@ -701,8 +719,8 @@ namespace GuoQianDesk.Windows.Views
                     {
                         Height = 30,
                         CornerRadius = new CornerRadius(8),
-                        Background = OrchardTheme.Brush(Colors.White, 0.10),
-                        BorderBrush = OrchardTheme.Brush(Colors.White, 0.10),
+                        Background = OrchardTheme.Brush(palette.IslandWellBg),
+                        BorderBrush = OrchardTheme.Brush(palette.IslandRim),
                         BorderThickness = new Thickness(1),
                         Child = new TextBlock
                         {
@@ -729,14 +747,14 @@ namespace GuoQianDesk.Windows.Views
                     {
                         Height = 30,
                         CornerRadius = new CornerRadius(8),
-                        Background = OrchardTheme.Brush(palette.IslandInk),
+                        Background = OrchardTheme.Brush(palette.Brand),
                         Child = new TextBlock
                         {
                             Text = $"开始 {focusDurationMinutes}分 专注",
                             FontFamily = OrchardTheme.PrimaryFont,
                             FontSize = 11,
                             FontWeight = FontWeights.SemiBold,
-                            Foreground = OrchardTheme.HexBrush("#111312"),
+                            Foreground = OrchardTheme.Brush(palette.OnBrand),
                             HorizontalAlignment = HorizontalAlignment.Center,
                             VerticalAlignment = VerticalAlignment.Center
                         }
@@ -749,8 +767,8 @@ namespace GuoQianDesk.Windows.Views
                     {
                         Height = 30,
                         CornerRadius = new CornerRadius(8),
-                        Background = OrchardTheme.Brush(Colors.White, 0.10),
-                        BorderBrush = OrchardTheme.Brush(Colors.White, 0.10),
+                        Background = OrchardTheme.Brush(palette.IslandWellBg),
+                        BorderBrush = OrchardTheme.Brush(palette.IslandRim),
                         BorderThickness = new Thickness(1),
                         Child = new TextBlock
                         {
@@ -2121,12 +2139,15 @@ namespace GuoQianDesk.Windows.Views
             Action<WorkspaceCoordinator.ThemeStyle> onSelect,
             Action<WorkspaceCoordinator.ThemeStyle, double>? onSelectWithOrigin = null)
         {
-            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            var row = new WrapPanel { Orientation = Orientation.Horizontal };
             WorkspaceCoordinator.ThemeStyle[] styles =
             {
                 WorkspaceCoordinator.ThemeStyle.SolarPaper,
+                WorkspaceCoordinator.ThemeStyle.MorningGlass,
+                WorkspaceCoordinator.ThemeStyle.BambooGrove,
+                WorkspaceCoordinator.ThemeStyle.FestiveGilded,
                 WorkspaceCoordinator.ThemeStyle.EmberNight,
-                WorkspaceCoordinator.ThemeStyle.MorningGlass
+                WorkspaceCoordinator.ThemeStyle.IndigoStarlight
             };
 
             for (int sIdx = 0; sIdx < styles.Length; sIdx++)

@@ -633,20 +633,27 @@ public struct TaskRowView: View {
         let srcX = Double(checkboxNormCenter.x)
         let srcY = Double(checkboxNormCenter.y)
 
-        let isDone = (task.status == .done)
-        if isDone {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+        if task.status == .done {
+            withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
                 onToggleComplete(task, srcX, srcY)
             }
             return
         }
 
-        pendingCompleteLock = true
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-            onToggleComplete(task, srcX, srcY)
+        // 第一拍（0–160ms）：原地弹亮静谧青玉勾 + 标题同步平滑划灰线，让眼睛清晰感知「做完了」
+        withAnimation(reduceMotion ? nil : OrchardMotion.checkBounce) {
+            pendingCompleteLock = true
         }
+
+        // 第二拍（175ms 呼吸停顿后）：带临界阻尼弹簧事务重排归位到底部已完成区
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 240_000_000)
+            if !reduceMotion {
+                try? await Task.sleep(nanoseconds: 175_000_000)
+            }
+            withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                onToggleComplete(task, srcX, srcY)
+            }
+            try? await Task.sleep(nanoseconds: 180_000_000)
             pendingCompleteLock = false
         }
     }
@@ -690,13 +697,14 @@ public struct TaskRowView: View {
 
     public var body: some View {
         let isDone = (task.status == .done)
+        let isVisuallyDone = isDone || pendingCompleteLock
         let isSyntheticLog = task.isSyntheticCompletionRow
         let customList = customListInfo
         let hasSecondMetaRow = !task.tags.isEmpty || task.recur != nil || isSyntheticLog || customList != nil
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                // 1. 左侧：多选框 或 16pt 现代圆环勾选框
+                // 1. 左侧：多选框 或 16pt 温润圆环勾选框
                 if isBatchMode && !isSyntheticLog {
                     OrchardCheckbox(
                         isOn: Binding(
@@ -711,23 +719,31 @@ public struct TaskRowView: View {
                         triggerTwoStageCompletion()
                     } label: {
                         ZStack {
-                            if isDone || pendingCompleteLock {
+                            if isVisuallyDone {
                                 Circle()
-                                    .fill(palette.statusJade.opacity(0.88))
+                                    .fill(palette.completedFill)
                                     .frame(width: 16, height: 16)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(palette.completedStroke, lineWidth: 1.0)
+                                    )
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 8.5, weight: .bold))
-                                    .foregroundStyle(Color.white)
+                                    .foregroundStyle(palette.statusJade)
                             } else {
                                 Circle()
                                     .strokeBorder(
-                                        isHovered ? palette.inkSoft : checkboxRingTint.opacity(0.85),
-                                        lineWidth: 1.5
+                                        checkboxRingTint.opacity(isHovered ? 0.88 : (palette.isDark ? 0.58 : 0.48)),
+                                        lineWidth: 1.45
                                     )
-                                    .background(Circle().fill(palette.card.opacity(0.45)))
+                                    .background(
+                                        Circle()
+                                            .fill(isHovered ? checkboxRingTint.opacity(0.10) : palette.card.opacity(0.45))
+                                    )
                                     .frame(width: 16, height: 16)
                             }
                         }
+                        .scaleEffect(pendingCompleteLock && !isDone ? 1.08 : 1.0)
                         .frame(width: 18, height: 18)
                         .opacity(task.virtualOccurrence ? 0.42 : 1.0)
                     }
@@ -764,13 +780,13 @@ public struct TaskRowView: View {
                                 tiny: true,
                                 palette: palette
                             )
-                            .opacity(isDone ? 0.45 : 0.95)
+                            .opacity(isVisuallyDone ? 0.42 : 0.96)
                         }
 
                         Text(task.title)
-                            .font(.system(size: 12.5, weight: isDone ? .regular : .medium))
-                            .foregroundStyle(isDone ? palette.inkFaint : palette.ink)
-                            .strikethrough(isDone, color: palette.inkFaint.opacity(0.75))
+                            .font(.system(size: 12.5, weight: isVisuallyDone ? .regular : .medium))
+                            .foregroundStyle(isVisuallyDone ? palette.inkFaint : palette.ink)
+                            .strikethrough(isVisuallyDone, color: palette.inkFaint.opacity(0.78))
                             .lineLimit(1)
                             .layoutPriority(1)
 
@@ -992,7 +1008,8 @@ public struct TaskRowView: View {
                             .foregroundStyle(info.overdueDays > 0 ? palette.fruitCat(.lemon) : palette.inkFaint)
                     }
 
-                    if (isHovered || showActionPopover) && !isBatchMode {
+                    if !isBatchMode {
+                        let showMore = isHovered || showActionPopover
                         Button {
                             HapticsEngine.tick()
                             showActionPopover.toggle()
@@ -1004,6 +1021,8 @@ public struct TaskRowView: View {
                                 .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         }
                         .buttonStyle(OrchardPressScaleStyle())
+                        .opacity(showMore ? 1.0 : 0.0)
+                        .allowsHitTesting(showMore)
                         .help("更多快捷操作（或右键点击）")
                         .popover(isPresented: $showActionPopover, arrowEdge: .trailing) {
                             buildActionPopoverContent {
@@ -1044,16 +1063,19 @@ public struct TaskRowView: View {
                                 HStack(spacing: 7) {
                                     Button {
                                         HapticsEngine.tick()
-                                        onToggleComplete(sub, nil, nil)
+                                        withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                                            onToggleComplete(sub, nil, nil)
+                                        }
                                     } label: {
                                         ZStack {
                                             if sub.status == .done {
                                                 Circle()
-                                                    .fill(palette.statusJade.opacity(0.85))
+                                                    .fill(palette.completedFill)
                                                     .frame(width: 13, height: 13)
+                                                    .overlay(Circle().strokeBorder(palette.completedStroke, lineWidth: 0.9))
                                                 Image(systemName: "checkmark")
                                                     .font(.system(size: 7, weight: .bold))
-                                                    .foregroundStyle(Color.white)
+                                                    .foregroundStyle(palette.statusJade)
                                             } else {
                                                 Circle()
                                                     .strokeBorder(palette.lineStrong, lineWidth: 1.3)
@@ -1178,7 +1200,8 @@ public struct TaskRowView: View {
                     .padding(.trailing, 6)
                     .padding(.bottom, 6)
                 }
-                .transition(.opacity)
+                .clipped()
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             // 扁平底部分割细线（与标题左缘对齐，彻底告别卡片套卡片）
@@ -1198,6 +1221,7 @@ public struct TaskRowView: View {
                 )
         )
         .opacity(dragSession?.draggingTask?.id == task.id ? 0.42 : 1.0)
+        .animation(reduceMotion ? nil : OrchardMotion.microHover, value: isHovered)
         .onHover { h in isHovered = h }
         .popover(isPresented: $showEditPopover, arrowEdge: .trailing) {
             TaskEditPopoverView(
@@ -1555,10 +1579,10 @@ public struct TaskEditPopoverView: View {
                     } label: {
                         Text("放弃修改")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(palette.onBrand)
+                            .foregroundStyle(palette.onSeal)
                             .padding(.horizontal, 7.5)
                             .padding(.vertical, 3)
-                            .background(palette.brand, in: Capsule())
+                            .background(palette.sealVermilion, in: Capsule())
                     }
                     .buttonStyle(OrchardPressScaleStyle())
                 } else {
@@ -1668,7 +1692,7 @@ public struct TaskEditPopoverView: View {
                     .foregroundStyle(palette.inkSoft)
                 ForEach([(0, "普通"), (1, "重要"), (2, "紧急")], id: \.0) { pVal, pLabel in
                     let sel = (priority == pVal)
-                    let pColor: Color = (pVal >= 2) ? palette.brand : (pVal == 1 ? palette.priorityImportantInk : palette.ink)
+                    let pColor: Color = (pVal >= 2) ? palette.sealVermilion : (pVal == 1 ? palette.priorityImportantInk : palette.ink)
                     Button {
                         HapticsEngine.tick()
                         priority = pVal
@@ -1680,7 +1704,7 @@ public struct TaskEditPopoverView: View {
                             .padding(.horizontal, 7.5)
                             .padding(.vertical, 3)
                             .background(
-                                sel ? (pVal > 0 ? palette.brandSoft : palette.cardRaised) : palette.trayBg,
+                                sel ? (pVal >= 2 ? palette.sealVermilion.opacity(0.14) : (pVal == 1 ? palette.priorityImportantInk.opacity(0.14) : palette.cardRaised)) : palette.trayBg,
                                 in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                             )
                             .overlay(
@@ -2139,10 +2163,10 @@ public struct TaskEditPopoverView: View {
                     } label: {
                         Text(confirmDelete ? "确认删除" : "删除任务")
                             .font(.system(size: 10.5, weight: confirmDelete ? .bold : .semibold))
-                            .foregroundStyle(confirmDelete ? palette.onBrand : palette.inkSoft)
+                            .foregroundStyle(confirmDelete ? palette.onSeal : palette.inkSoft)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4.5)
-                            .background(confirmDelete ? palette.brand : palette.card, in: Capsule())
+                            .background(confirmDelete ? palette.sealVermilion : palette.card, in: Capsule())
                             .overlay(
                                 Capsule().strokeBorder(confirmDelete ? Color.clear : palette.line, lineWidth: 1)
                             )

@@ -73,17 +73,17 @@ public struct MiniWeekRibbonView: View {
 
                     Button {
                         HapticsEngine.tick()
-                        withAnimation(reduceMotion ? nil : .timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.2)) {
+                        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                             onSelectDay(ymd)
                         }
                     } label: {
                         VStack(spacing: 2.5) {
                             HStack(spacing: 1.5) {
                                 Text(weekLabels[min(6, idx)])
-                                    .font(.system(size: 9.5, weight: .medium))
+                                    .font(.system(size: 9.5, weight: isSelected ? .semibold : .medium))
                                     .foregroundStyle(
                                         isSelected
-                                            ? (palette.isDark ? palette.ink.opacity(0.85) : palette.bg.opacity(0.78))
+                                            ? (palette.isDark ? palette.brandDeep : palette.brand)
                                             : palette.inkFaint
                                     )
                                 if let b = badge {
@@ -91,7 +91,7 @@ public struct MiniWeekRibbonView: View {
                                         .font(.system(size: 7.5, weight: .semibold))
                                         .foregroundStyle(
                                             isSelected
-                                                ? (palette.isDark ? palette.brand : palette.bg.opacity(0.85))
+                                                ? (palette.isDark ? palette.brandDeep : palette.brand)
                                                 : (b == .rest ? palette.statusJade : palette.inkFaint)
                                         )
                                 }
@@ -102,8 +102,8 @@ public struct MiniWeekRibbonView: View {
                                 .monospacedDigit()
                                 .foregroundStyle(
                                     isSelected
-                                        ? (palette.isDark ? palette.ink : palette.bg)
-                                        : (isToday ? palette.statusJade : palette.ink)
+                                        ? (palette.isDark ? palette.ink : palette.brandDeep)
+                                        : (isToday ? palette.brand : palette.ink)
                                 )
 
                             HStack(spacing: 2.5) {
@@ -113,7 +113,7 @@ public struct MiniWeekRibbonView: View {
                                 } else {
                                     ForEach(dots) { dot in
                                         Circle()
-                                            .fill(microDotColor(for: dot).opacity(dot.isDone ? 1.0 : 0.45))
+                                            .fill(microDotColor(for: dot).opacity(dot.isDone ? 1.0 : 0.46))
                                             .frame(width: 4.5, height: 4.5)
                                     }
                                 }
@@ -125,23 +125,27 @@ public struct MiniWeekRibbonView: View {
                         .background(
                             ZStack {
                                 if isSelected {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(palette.isDark ? palette.cardRaised : palette.ink)
+                                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                        .fill(palette.brandSoft)
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .strokeBorder(palette.isDark ? palette.brand.opacity(0.65) : Color.clear, lineWidth: 1)
+                                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                                .strokeBorder(palette.brand.opacity(palette.isDark ? 0.52 : 0.36), lineWidth: 1)
                                         )
                                         .matchedGeometryEffect(id: "selectedWeekDay", in: weekPillNS)
                                 } else if isToday {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
                                         .fill(palette.trayBg)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                                .strokeBorder(palette.line, lineWidth: 0.85)
+                                        )
                                 } else if isHovered {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
                                         .fill(palette.trayBg.opacity(0.75))
                                 }
 
                                 if isDropHovered {
-                                    MagneticDropTargetHalo(color: palette.statusJade, cornerRadius: 8)
+                                    MagneticDropTargetHalo(color: palette.statusJade, cornerRadius: 8.5)
                                 }
                             }
                         )

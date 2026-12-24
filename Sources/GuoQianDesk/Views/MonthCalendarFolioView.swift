@@ -67,14 +67,14 @@ public struct MonthCalendarFolioView: View {
 
     private func performMonthShift(_ delta: Int) {
         HapticsEngine.tick()
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
             onShiftMonth(delta)
         }
     }
 
     private func handleCellTap(_ ymd: String) {
         HapticsEngine.tick()
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
             onSelectDay(ymd)
         }
     }
@@ -137,7 +137,9 @@ public struct MonthCalendarFolioView: View {
                     let active = (activeFruitFilter == fk)
                     Button {
                         HapticsEngine.tick()
-                        activeFruitFilter = active ? nil : fk
+                        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                            activeFruitFilter = active ? nil : fk
+                        }
                     } label: {
                         HStack(spacing: 2) {
                             FruitEmblemCanvas(kind: fk, size: 10, mode: .flat, solo: true, tiny: true, palette: palette)
@@ -149,9 +151,9 @@ public struct MonthCalendarFolioView: View {
                         }
                         .padding(.horizontal, active ? 5.5 : 3.5)
                         .frame(height: 19)
-                        .background(active ? palette.cardRaised : palette.trayBg.opacity(0.65), in: Capsule())
+                        .background(active ? palette.fruitTone(fk) : palette.trayBg.opacity(0.65), in: Capsule(style: .circular))
                         .overlay(
-                            Capsule().strokeBorder(active ? palette.fruitCat(fk).opacity(0.75) : Color.clear, lineWidth: 0.9)
+                            Capsule(style: .circular).strokeBorder(active ? palette.fruitCat(fk).opacity(0.55) : Color.clear, lineWidth: 0.9)
                         )
                     }
                     .buttonStyle(.plain)
@@ -285,8 +287,8 @@ private struct MonthDayCellView: View {
                         .monospacedDigit()
                         .foregroundStyle(
                             isSelected
-                                ? (palette.isDark ? palette.ink : palette.bg)
-                                : (isToday ? palette.statusJade : palette.ink)
+                                ? (palette.isDark ? palette.ink : palette.brandDeep)
+                                : (isToday ? palette.brand : palette.ink)
                         )
                     Spacer(minLength: 0)
                     if doneCount > 0 {
@@ -294,7 +296,7 @@ private struct MonthDayCellView: View {
                             .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(
                                 isSelected
-                                    ? (palette.isDark ? palette.brand : palette.bg.opacity(0.82))
+                                    ? (palette.isDark ? palette.brandDeep : palette.brand)
                                     : palette.inkFaint
                             )
                     } else if let hb = holidayBadge {
@@ -302,7 +304,7 @@ private struct MonthDayCellView: View {
                             .font(.system(size: 8, weight: .semibold))
                             .foregroundStyle(
                                 isSelected
-                                    ? (palette.isDark ? palette.inkSoft : palette.bg.opacity(0.82))
+                                    ? (palette.isDark ? palette.brandDeep : palette.brand)
                                     : (hb == .rest ? palette.statusJade : palette.inkFaint)
                             )
                     }
@@ -313,7 +315,7 @@ private struct MonthDayCellView: View {
                         .font(.system(size: 8.5, weight: sub.isSolarTermOrFestival ? .semibold : .regular))
                         .foregroundStyle(
                             isSelected
-                                ? (palette.isDark ? palette.inkSoft : palette.bg.opacity(0.75))
+                                ? (palette.isDark ? palette.inkSoft : palette.brandDeep.opacity(0.85))
                                 : (sub.isSolarTermOrFestival ? palette.statusJade : palette.inkFaint)
                         )
                         .lineLimit(1)
@@ -331,11 +333,7 @@ private struct MonthDayCellView: View {
                     } else {
                         ForEach(dots) { dot in
                             Circle()
-                                .fill(
-                                    isSelected && !palette.isDark
-                                        ? Color.white.opacity(dot.isDone ? 0.95 : 0.45)
-                                        : dotColor(dot).opacity(dot.isDone ? 1.0 : 0.45)
-                                )
+                                .fill(dotColor(dot).opacity(dot.isDone ? 1.0 : 0.46))
                                 .frame(width: 4.5, height: 4.5)
                         }
                     }
@@ -349,7 +347,7 @@ private struct MonthDayCellView: View {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(
                         isSelected
-                            ? (palette.isDark ? palette.cardRaised : palette.ink)
+                            ? palette.brandSoft
                             : (isToday
                                 ? palette.trayBg
                                 : (isCellHovered ? palette.trayBg.opacity(0.75) : Color.clear))
@@ -357,9 +355,12 @@ private struct MonthDayCellView: View {
             )
             .overlay(
                 ZStack {
-                    if isSelected && palette.isDark {
+                    if isSelected {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(palette.brand.opacity(0.65), lineWidth: 1)
+                            .strokeBorder(palette.brand.opacity(palette.isDark ? 0.52 : 0.36), lineWidth: 1)
+                    } else if isToday {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(palette.line, lineWidth: 0.85)
                     }
                     if isDropHovered {
                         MagneticDropTargetHalo(color: palette.statusJade, cornerRadius: 7)

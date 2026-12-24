@@ -246,34 +246,12 @@ private struct EraserBlockKnob: View {
                 .fill(palette.eraserBodyBottom.opacity(0.85))
                 .offset(y: 1.8)
 
-            HStack(spacing: 0) {
-                UnevenRoundedRectangle(
-                    topLeadingRadius: 7,
-                    bottomLeadingRadius: 7,
-                    bottomTrailingRadius: 0,
-                    topTrailingRadius: 0
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(palette.cardRaised)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(palette.lineStrong, lineWidth: 0.9)
                 )
-                .fill(Color(hex: "#FAF4E8"))
-                .frame(width: width * 0.32)
-
-                UnevenRoundedRectangle(
-                    topLeadingRadius: 0,
-                    bottomLeadingRadius: 0,
-                    bottomTrailingRadius: 7,
-                    topTrailingRadius: 7
-                )
-                .fill(
-                    LinearGradient(
-                        colors: [palette.eraserBodyTop, palette.eraserBodyBottom],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.45), lineWidth: 0.9)
-            )
 
             Text(title)
                 .font(.system(size: 9.5, weight: .bold))

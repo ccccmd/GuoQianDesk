@@ -1093,7 +1093,7 @@ namespace GuoQianDesk.Tests
                 store.SetExpandedCalendarCollapsed(true);
                 ExpectEqual(store.IsExpandedCalendarCollapsed, true, "Expanded calendar folds to single-row week ribbon on demand");
 
-                // 2. 一键昼夜圆形帷幕换肤循环（宣纸昼光 -> 炉火夜读 -> 晴窗琉璃 -> 宣纸昼光）
+                // 2. 一键昼夜圆形帷幕换肤循环（全 6 套协调主题循环）
                 store.SetTheme(WorkspaceCoordinator.ThemeStyle.SolarPaper);
                 store.CycleThemeWithCurtain(0.93, 0.44);
                 ExpectEqual(store.CurrentTheme, WorkspaceCoordinator.ThemeStyle.EmberNight, "CycleThemeWithCurtain transitions SolarPaper -> EmberNight");
@@ -1102,7 +1102,13 @@ namespace GuoQianDesk.Tests
                 store.CycleThemeWithCurtain(0.93, 0.44);
                 ExpectEqual(store.CurrentTheme, WorkspaceCoordinator.ThemeStyle.MorningGlass, "CycleThemeWithCurtain transitions EmberNight -> MorningGlass");
                 store.CycleThemeWithCurtain(0.93, 0.44);
-                ExpectEqual(store.CurrentTheme, WorkspaceCoordinator.ThemeStyle.SolarPaper, "CycleThemeWithCurtain wraps MorningGlass -> SolarPaper");
+                ExpectEqual(store.CurrentTheme, WorkspaceCoordinator.ThemeStyle.BambooGrove, "CycleThemeWithCurtain transitions MorningGlass -> BambooGrove");
+                store.CycleThemeWithCurtain(0.93, 0.44);
+                ExpectEqual(store.CurrentTheme, WorkspaceCoordinator.ThemeStyle.FestiveGilded, "CycleThemeWithCurtain transitions BambooGrove -> FestiveGilded");
+                store.CycleThemeWithCurtain(0.93, 0.44);
+                ExpectEqual(store.CurrentTheme, WorkspaceCoordinator.ThemeStyle.IndigoStarlight, "CycleThemeWithCurtain transitions FestiveGilded -> IndigoStarlight");
+                store.CycleThemeWithCurtain(0.93, 0.44);
+                ExpectEqual(store.CurrentTheme, WorkspaceCoordinator.ThemeStyle.SolarPaper, "CycleThemeWithCurtain wraps IndigoStarlight -> SolarPaper");
 
                 // 3. 三拍真实空间坐标抛物线飞果入签（从被点勾选钮真实坐标飞向竹签空槽；子任务勾选不产生幽灵顶签飞果）
                 store.UpdateNextSkewerTailSlotNorm(0.71, 0.12);

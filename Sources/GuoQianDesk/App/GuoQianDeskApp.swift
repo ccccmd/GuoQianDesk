@@ -956,6 +956,25 @@ public final class GuoQianDeskAppDelegate: NSObject, NSApplicationDelegate {
                 isDark: false,
                 to: outRoot.appendingPathComponent("lists-signboard-showcase.png").path
             )
+
+            // 6. Snap-01 零遮挡专项验收快照：368pt 紧凑小窗 · 底部输入框聚焦展开态 + 自然语言分词 + 顶部 Undo Toast 同时在场（严禁清空 undoStack）
+            defaultStore.desktopStage = .compact
+            defaultStore.primaryTab = .today
+            defaultStore.basketFilter = .all
+            if let firstPending = defaultStore.todayTasks.first(where: { $0.status == .pending }) {
+                defaultStore.toggleComplete(firstPending)
+            }
+            let compactSize = FloatingStickerPanel.size(for: .compact)
+            saveViewPNG(
+                StickerRootView(
+                    store: defaultStore,
+                    forceExpandedCapturePreviewText: "明早 9 点和产品团队对齐方案 @项目 !"
+                )
+                .frame(width: compactSize.width, height: compactSize.height),
+                size: compactSize,
+                isDark: false,
+                to: outRoot.appendingPathComponent("compact-capture-zero-occlusion.png").path
+            )
         }
 
         NSApp.terminate(nil)

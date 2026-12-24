@@ -3,6 +3,13 @@ import Combine
 import GuoQianDeskCore
 import SwiftUI
 
+/// 支持首次非激活点击直通（`acceptsFirstMouse`）的 `NSHostingView`，确保从其他窗口单击底部输入框一次即可获得焦点与输入法响应。
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+}
+
 public enum SurfaceSheetRequest: String, Sendable {
     case settings
     case sealCabinet
@@ -28,6 +35,8 @@ public final class SurfaceVisibilityBox: ObservableObject {
     @Published public var isLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
     /// 当鼠标悬停在顶栏/竹签区内的可点击按钮或印章上时置为 >0，阻止窗口拖拽拦截点击手势
     public var interactiveHoverDepth: Int = 0
+    /// 顶栏灵动岛悬浮卡等全卡浮层开启时置为 true，防止底层窗口拖拽误劫持
+    public var isTopOverlayOpen: Bool = false
 
     public init(isSurfaceVisible: Bool, ownsGlobalSheets: Bool) {
         self.isSurfaceVisible = isSurfaceVisible
@@ -172,7 +181,7 @@ public final class FloatingStickerPanel: NSPanel {
                 self?.snapToNearestEdgeAndCollapse()
             }
         )
-        let hosting = NSHostingView(rootView: rootView)
+        let hosting = FirstMouseHostingView(rootView: rootView)
         hosting.frame = NSRect(origin: .zero, size: initialSize)
         self.contentView = hosting
 
@@ -358,41 +367,33 @@ public final class FloatingStickerPanel: NSPanel {
            (hitView is NSControl || hitView is NSTextView) {
             return false
         }
-        if store.isBirthdayCeremonyPresented || store.isCommandPaletteOpen || store.isOverdueTriageOpen || store.isIncenseCurtainOpen || store.activeSealCeremonyTitle != nil {
-            // 庆生开屏礼帖、焚香专注幕或弹层开启时，仅允许拖动顶部 40pt 空白边缘（按钮已通过 interactiveHoverDepth 排除）
-            return locInWindow.y >= self.frame.height - 40
+        if visibilityBox.isTopOverlayOpen || store.isBirthdayCeremonyPresented || store.isCommandPaletteOpen || store.isOverdueTriageOpen || store.isIncenseCurtainOpen || store.activeSealCeremonyTitle != nil {
+            return locInWindow.y >= self.frame.height - 38
         }
         switch store.desktopStage {
         case .focusPill, .edgeRibbon:
             return true
         case .compact, .expanded:
-            let inTopHeaderBlank = locInWindow.y >= self.frame.height - 50
+            let inTopHeaderBlank = locInWindow.y >= self.frame.height - 38
             let inOuterMargin = locInWindow.x <= 8 || locInWindow.x >= self.frame.width - 8
             return inTopHeaderBlank || inOuterMargin
         }
     }
 
-    /// 当贴纸内任意 `TextField` / `SecureField` / `TextEditor` 进入输入焦点时，自动激活应用并临时抬升窗口层级，保障中文输入法候选框与快捷键正常
+    /// 当贴纸内任意 `TextField` / `SecureField` / `TextEditor` 进入输入焦点时，自动激活应用并临时抬升窗口层级；
+    /// 保持 Key Window 期间点击面板内快捷胶囊或「添加」按钮绝不提前降回壁纸层，统一在 `resignKey()` 时安全恢复。
     public override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-        let ok = super.makeFirstResponder(responder)
-        if ok {
-            let isEditingText = (responder is NSTextView) || (responder is NSTextField)
-            if isEditingText {
-                if !isTextEditingElevated {
-                    isTextEditingElevated = true
-                    refreshEffectiveWindowLevel(activateIfNeeded: true)
-                }
-            } else if isTextEditingElevated {
-                isTextEditingElevated = false
-                refreshEffectiveWindowLevel(activateIfNeeded: false)
-            }
+        let isEditingText = (responder is NSTextView) || (responder is NSTextField)
+        if isEditingText && !isTextEditingElevated {
+            isTextEditingElevated = true
+            refreshEffectiveWindowLevel(activateIfNeeded: true)
         }
-        return ok
+        return super.makeFirstResponder(responder)
     }
 
     public override func resignKey() {
         super.resignKey()
-        if isTextEditingElevated {
+        if isTextEditingElevated && self.sheets.isEmpty && (self.childWindows?.isEmpty ?? true) {
             isTextEditingElevated = false
             refreshEffectiveWindowLevel(activateIfNeeded: false)
         }
@@ -674,14 +675,41 @@ public final class SpotlightQuickCapturePanel: NSPanel {
 
     public func togglePopup() {
         if isVisible {
-            orderOut(nil)
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                orderOut(nil)
+            } else {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.11
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                    self.animator().alphaValue = 0.0
+                } completionHandler: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        self?.orderOut(nil)
+                        self?.alphaValue = 1.0
+                    }
+                }
+            }
         } else {
             rebuildContent()
             let screen = Self.activeCursorScreenVisibleFrame()
-            let origin = NSPoint(x: screen.midX - frame.width / 2, y: screen.minY + screen.height * 0.64)
-            setFrameOrigin(origin)
-            NSApp.activate(ignoringOtherApps: true)
-            makeKeyAndOrderFront(nil)
+            let finalOrigin = NSPoint(x: screen.midX - frame.width / 2, y: screen.minY + screen.height * 0.64)
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                setFrameOrigin(finalOrigin)
+                alphaValue = 1.0
+                NSApp.activate(ignoringOtherApps: true)
+                makeKeyAndOrderFront(nil)
+            } else {
+                setFrameOrigin(NSPoint(x: finalOrigin.x, y: finalOrigin.y + 8))
+                alphaValue = 0.0
+                NSApp.activate(ignoringOtherApps: true)
+                makeKeyAndOrderFront(nil)
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.16
+                    ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.30, 1.0)
+                    self.animator().alphaValue = 1.0
+                    self.animator().setFrameOrigin(finalOrigin)
+                }
+            }
         }
     }
 

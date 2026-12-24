@@ -74,9 +74,9 @@ namespace GuoQianDesk.Windows.Views
                     Text = WeekLabels[idx],
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.5,
-                    FontWeight = FontWeights.Medium,
+                    FontWeight = isSelected ? FontWeights.SemiBold : FontWeights.Medium,
                     Foreground = isSelected
-                        ? OrchardTheme.Brush(palette.IsDark ? palette.Ink : palette.Bg, 0.78)
+                        ? OrchardTheme.Brush(palette.IsDark ? palette.BrandDeep : palette.Brand)
                         : OrchardTheme.Brush(palette.InkFaint)
                 });
                 if (badge.HasValue)
@@ -88,7 +88,7 @@ namespace GuoQianDesk.Windows.Views
                         FontSize = 7.8,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = isSelected
-                            ? OrchardTheme.Brush(palette.IsDark ? palette.Brand : palette.Bg, 0.85)
+                            ? OrchardTheme.Brush(palette.IsDark ? palette.BrandDeep : palette.Brand)
                             : OrchardTheme.Brush(badge.Value == CnHolidayCalendar.DayBadge.Rest ? palette.StatusJade : palette.InkFaint),
                         Margin = new Thickness(1.5, 0, 0, 0)
                     });
@@ -102,8 +102,8 @@ namespace GuoQianDesk.Windows.Views
                     FontSize = 12,
                     FontWeight = (isSelected || isToday) ? FontWeights.Bold : FontWeights.Medium,
                     Foreground = isSelected
-                        ? OrchardTheme.Brush(palette.IsDark ? palette.Ink : palette.Bg)
-                        : OrchardTheme.Brush(isToday ? palette.StatusJade : palette.Ink),
+                        ? OrchardTheme.Brush(palette.IsDark ? palette.Ink : palette.BrandDeep)
+                        : OrchardTheme.Brush(isToday ? palette.Brand : palette.Ink),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Margin = new Thickness(0, 1.5, 0, 2)
                 });
@@ -124,9 +124,7 @@ namespace GuoQianDesk.Windows.Views
                     {
                         Width = 4.5,
                         Height = 4.5,
-                        Fill = isSelected && !palette.IsDark
-                            ? OrchardTheme.Brush(Colors.White, dot.IsDone ? 0.95 : 0.45)
-                            : OrchardTheme.Brush(dotCol, dot.IsDone ? 1.0 : 0.45),
+                        Fill = OrchardTheme.Brush(dotCol, dot.IsDone ? 1.0 : 0.46),
                         Margin = new Thickness(1.2, 0, 1.2, 0)
                     });
                 }
@@ -134,13 +132,13 @@ namespace GuoQianDesk.Windows.Views
 
                 var cellBorder = new Border
                 {
-                    CornerRadius = new CornerRadius(8),
+                    CornerRadius = new CornerRadius(8.5),
                     Background = isSelected
-                        ? OrchardTheme.Brush(palette.IsDark ? palette.CardRaised : palette.Ink)
+                        ? OrchardTheme.Brush(palette.BrandSoft)
                         : (isToday ? OrchardTheme.Brush(palette.TrayBg) : Brushes.Transparent),
-                    BorderBrush = isSelected && palette.IsDark
-                        ? OrchardTheme.Brush(palette.Brand, 0.65)
-                        : Brushes.Transparent,
+                    BorderBrush = isSelected
+                        ? OrchardTheme.Brush(palette.Brand, palette.IsDark ? 0.52 : 0.36)
+                        : (isToday ? OrchardTheme.Brush(palette.Line) : Brushes.Transparent),
                     BorderThickness = new Thickness(1),
                     Padding = new Thickness(0, 4, 0, 4),
                     Margin = new Thickness(0, 0, 2.5, 0),
@@ -484,18 +482,18 @@ namespace GuoQianDesk.Windows.Views
                 cellCol.Children.Add(dotsRow);
 
                 Brush cellBg = isSelected
-                    ? OrchardTheme.Brush(palette.IsDark ? palette.CardRaised : palette.Ink)
+                    ? OrchardTheme.Brush(palette.BrandSoft)
                     : (isToday
                         ? OrchardTheme.Brush(palette.TrayBg)
                         : Brushes.Transparent);
 
-                Brush cellBorderBrush = isSelected && palette.IsDark
-                    ? OrchardTheme.Brush(palette.Brand, 0.65)
-                    : Brushes.Transparent;
+                Brush cellBorderBrush = isSelected
+                    ? OrchardTheme.Brush(palette.Brand, palette.IsDark ? 0.52 : 0.36)
+                    : (isToday ? OrchardTheme.Brush(palette.Line) : Brushes.Transparent);
 
                 dayNumTb.Foreground = isSelected
-                    ? OrchardTheme.Brush(palette.IsDark ? palette.Ink : palette.Bg)
-                    : OrchardTheme.Brush(isToday ? palette.StatusJade : palette.Ink);
+                    ? OrchardTheme.Brush(palette.IsDark ? palette.Ink : palette.BrandDeep)
+                    : OrchardTheme.Brush(isToday ? palette.Brand : palette.Ink);
 
                 var cellCard = new Border
                 {
@@ -608,26 +606,30 @@ namespace GuoQianDesk.Windows.Views
             chipsScroller.Content = chipsRow;
             rootStack.Children.Add(chipsScroller);
 
-            var inputGrid = new Grid { Height = 32 };
+            var inputGrid = new Grid { Height = 35 };
             inputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             inputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             inputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var pencilHolder = new Border
+            var plusBadge = new Border
             {
+                Width = 21,
+                Height = 21,
+                CornerRadius = new CornerRadius(6),
+                Background = OrchardTheme.Brush(palette.BrandSoft),
                 Margin = new Thickness(0, 0, 7, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = OrchardTheme.CreateVectorIcon(VectorIconKind.PencilTip, 12, palette.InkFaint)
+                Child = OrchardTheme.CreateVectorIcon(VectorIconKind.PlusCircle, 11.5, palette.Brand)
             };
-            Grid.SetColumn(pencilHolder, 0);
-            inputGrid.Children.Add(pencilHolder);
+            Grid.SetColumn(plusBadge, 0);
+            inputGrid.Children.Add(plusBadge);
 
-            var textHostGrid = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            var textHostGrid = new Grid { VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent };
             var placeholderTb = new TextBlock
             {
-                Text = "添加待办，回车创建（如 明早9点开会 @项目 !!）",
+                Text = "添加待办…",
                 FontFamily = OrchardTheme.PrimaryFont,
-                FontSize = 11.5,
+                FontSize = 11.8,
                 Foreground = OrchardTheme.Brush(palette.InkFaint),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false,
@@ -635,7 +637,7 @@ namespace GuoQianDesk.Windows.Views
             };
             textHostGrid.Children.Add(placeholderTb);
 
-                var inputBox = new TextBox
+            var inputBox = new TextBox
             {
                 Tag = "GQ_QuickCaptureInput",
                 FontFamily = OrchardTheme.PrimaryFont,
@@ -654,86 +656,52 @@ namespace GuoQianDesk.Windows.Views
 
             var rightActionHost = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
+            FrameworkElement? aiBtnEl = null;
             if (onOpenAiComposer != null)
             {
-                var aiInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                var aiIc = OrchardTheme.CreateVectorIcon(VectorIconKind.SparkleGlass, 9, palette.InkSoft);
-                aiIc.Margin = new Thickness(0, 0, 2.5, 0);
-                aiInner.Children.Add(aiIc);
-                var aiLabelTb = new TextBlock
-                {
-                    Text = "AI",
-                    FontFamily = OrchardTheme.PrimaryFont,
-                    FontSize = 9.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = OrchardTheme.Brush(palette.InkSoft)
-                };
-                aiInner.Children.Add(aiLabelTb);
-
                 var aiChip = new Border
                 {
-                    CornerRadius = new CornerRadius(5),
-                    Background = OrchardTheme.Brush(palette.Card, 0.88),
-                    BorderBrush = OrchardTheme.Brush(palette.Line),
-                    BorderThickness = new Thickness(0.9),
-                    Padding = new Thickness(6, 2, 6, 2),
-                    Margin = new Thickness(5, 0, 0, 0),
-                    Child = aiInner
+                    Width = 24,
+                    Height = 24,
+                    CornerRadius = new CornerRadius(6),
+                    Background = Brushes.Transparent,
+                    Margin = new Thickness(4, 0, 0, 0),
+                    Child = OrchardTheme.CreateVectorIcon(VectorIconKind.SparkleGlass, 11, palette.InkFaint)
                 };
                 aiChip.MouseEnter += (_, _) =>
                 {
-                    aiChip.Background = OrchardTheme.Brush(palette.BrandSoft, 0.85);
-                    aiChip.BorderBrush = OrchardTheme.Brush(palette.Brand, 0.55);
-                    aiLabelTb.Foreground = OrchardTheme.Brush(palette.Brand);
+                    aiChip.Background = OrchardTheme.Brush(palette.BrandSoft);
+                    aiChip.Child = OrchardTheme.CreateVectorIcon(VectorIconKind.SparkleGlass, 11, palette.Brand);
                 };
                 aiChip.MouseLeave += (_, _) =>
                 {
-                    aiChip.Background = OrchardTheme.Brush(palette.Card, 0.88);
-                    aiChip.BorderBrush = OrchardTheme.Brush(palette.Line);
-                    aiLabelTb.Foreground = OrchardTheme.Brush(palette.InkSoft);
+                    aiChip.Background = Brushes.Transparent;
+                    aiChip.Child = OrchardTheme.CreateVectorIcon(VectorIconKind.SparkleGlass, 11, palette.InkFaint);
                 };
-                rightActionHost.Children.Add(OrchardTheme.CreateBareButton(
+                aiBtnEl = OrchardTheme.CreateBareButton(
                     aiChip,
-                    "打开「AI 批量添加待办」：粘贴文字批量创建或拆分子任务",
-                    onClick: () =>
-                    {
-                        string seed = inputBox.Text;
-                        inputBox.Text = "";
-                        onOpenAiComposer(seed);
-                    }));
+                    "打开「AI 批量添加待办」：粘贴多行消息或计划自动拆成多条待办",
+                    onClick: () => onOpenAiComposer(""));
+                rightActionHost.Children.Add(aiBtnEl);
             }
-
-            var paletteChip = new Border
-            {
-                CornerRadius = new CornerRadius(4.5),
-                Background = OrchardTheme.Brush(palette.TrayBg),
-                Padding = new Thickness(5.5, 2, 5.5, 2),
-                Margin = new Thickness(6, 0, 0, 0),
-                Visibility = onOpenPalette != null ? Visibility.Visible : Visibility.Collapsed,
-                Child = new TextBlock
-                {
-                    Text = "Ctrl+K",
-                    FontFamily = OrchardTheme.MonoFont,
-                    FontSize = 9,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = OrchardTheme.Brush(palette.InkFaint)
-                }
-            };
-            var paletteBtn = OrchardTheme.CreateBareButton(
-                paletteChip,
-                "打开搜索与快速添加（Ctrl+K）",
-                onClick: () => onOpenPalette?.Invoke());
-            rightActionHost.Children.Add(paletteBtn);
 
             var submitCard = new Border
             {
-                Width = 22,
-                Height = 20,
-                CornerRadius = new CornerRadius(5),
+                Height = 23,
+                CornerRadius = new CornerRadius(6),
                 Background = OrchardTheme.Brush(palette.Brand),
+                Padding = new Thickness(10, 0, 10, 0),
                 Margin = new Thickness(6, 0, 0, 0),
                 Visibility = Visibility.Collapsed,
-                Child = OrchardTheme.CreateVectorIcon(VectorIconKind.ReturnEnter, 11, palette.OnBrand, 1.8)
+                Child = new TextBlock
+                {
+                    Text = "添加",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(palette.OnBrand),
+                    VerticalAlignment = VerticalAlignment.Center
+                }
             };
 
             void CommitNow()
@@ -744,32 +712,43 @@ namespace GuoQianDesk.Windows.Views
                 onSubmitText(trimmed);
             }
 
-            var submitBtn = OrchardTheme.CreateBareButton(submitCard, "回车入签", onClick: CommitNow);
+            var submitBtn = OrchardTheme.CreateBareButton(submitCard, "添加这条待办（回车）", onClick: CommitNow);
             rightActionHost.Children.Add(submitBtn);
             Grid.SetColumn(rightActionHost, 2);
             inputGrid.Children.Add(rightActionHost);
 
             var barBorder = new Border
             {
-                CornerRadius = new CornerRadius(9),
-                Background = OrchardTheme.Brush(palette.TrayBg),
-                BorderBrush = OrchardTheme.Brush(palette.Line, 0.68),
+                Tag = "GQ_Interactive",
+                CornerRadius = new CornerRadius(10),
+                Background = OrchardTheme.Brush(palette.Card),
+                BorderBrush = OrchardTheme.Brush(palette.LineStrong, 0.85),
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(9, 0, 8, 0),
+                Cursor = Cursors.IBeam,
                 Child = inputGrid
+            };
+            barBorder.MouseLeftButtonDown += (_, e) =>
+            {
+                if (!inputBox.IsKeyboardFocusWithin)
+                {
+                    inputBox.Focus();
+                    Keyboard.Focus(inputBox);
+                    e.Handled = true;
+                }
             };
 
             inputBox.GotFocus += (_, _) =>
             {
                 barBorder.Background = OrchardTheme.Brush(palette.CardRaised);
-                barBorder.BorderBrush = OrchardTheme.Brush(palette.LineStrong);
-                pencilHolder.Child = OrchardTheme.CreateVectorIcon(VectorIconKind.PencilTip, 12, palette.Ink);
+                barBorder.BorderBrush = OrchardTheme.Brush(palette.Brand, 0.52);
+                placeholderTb.Text = "输入待办内容，如：明早 9 点项目周会…";
             };
             inputBox.LostFocus += (_, _) =>
             {
-                barBorder.Background = OrchardTheme.Brush(palette.TrayBg);
-                barBorder.BorderBrush = OrchardTheme.Brush(palette.Line, 0.68);
-                pencilHolder.Child = OrchardTheme.CreateVectorIcon(VectorIconKind.PencilTip, 12, palette.InkFaint);
+                barBorder.Background = OrchardTheme.Brush(palette.Card);
+                barBorder.BorderBrush = OrchardTheme.Brush(palette.LineStrong, 0.85);
+                placeholderTb.Text = "添加待办…";
             };
 
             inputBox.TextChanged += (_, _) =>
@@ -779,7 +758,8 @@ namespace GuoQianDesk.Windows.Views
                 placeholderTb.Visibility = hasText ? Visibility.Collapsed : Visibility.Visible;
                 bool canSubmit = !string.IsNullOrWhiteSpace(raw);
                 submitCard.Visibility = canSubmit ? Visibility.Visible : Visibility.Collapsed;
-                paletteChip.Visibility = (!canSubmit && onOpenPalette != null) ? Visibility.Visible : Visibility.Collapsed;
+                if (aiBtnEl != null)
+                    aiBtnEl.Visibility = canSubmit ? Visibility.Collapsed : Visibility.Visible;
 
                 chipsRow.Children.Clear();
                 string trimmed = raw.Trim();
@@ -804,10 +784,13 @@ namespace GuoQianDesk.Windows.Views
                     e.Handled = true;
                     CommitNow();
                 }
-                else if (e.Key == Key.Escape && onCancelEscape != null)
+                else if (e.Key == Key.Escape && e.ImeProcessedKey == Key.None)
                 {
                     e.Handled = true;
-                    onCancelEscape();
+                    if (onCancelEscape != null)
+                        onCancelEscape();
+                    else
+                        Keyboard.ClearFocus();
                 }
             };
 
@@ -889,17 +872,17 @@ namespace GuoQianDesk.Windows.Views
 
             var host = new Grid
             {
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(14, 0, 14, 46)
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 0, 0, 0)
             };
 
-            var topThree = tickets.Take(3).ToList();
+            var topThree = tickets.Take(1).ToList();
             for (int idx = topThree.Count - 1; idx >= 0; idx--)
             {
                 var item = topThree[idx];
-                double scale = 1.0 - idx * 0.045;
-                double offsetY = -idx * 5.0;
-                double opacity = idx == 0 ? 1.0 : Math.Max(0.38, 0.85 - idx * 0.24);
+                double scale = 1.0;
+                double offsetY = 0.0;
+                double opacity = 1.0;
 
                 var rowGrid = new Grid();
                 rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

@@ -16,34 +16,34 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         public var title: String {
             switch self {
-            case .solarPaper: return "纯净浅白"
-            case .morningGlass: return "雾透冰灰"
-            case .bambooGrove: return "薄荷微光"
-            case .festiveGilded: return "暖砂微白"
-            case .emberNight: return "曜石暗夜"
-            case .indigoStarlight: return "深空午夜"
+            case .solarPaper: return "温润瓷白"
+            case .morningGlass: return "雾透冰青"
+            case .bambooGrove: return "茗烟苔青"
+            case .festiveGilded: return "暖砂琥珀"
+            case .emberNight: return "灯下曜石"
+            case .indigoStarlight: return "星夜黛蓝"
             }
         }
 
         public var shortTitle: String {
             switch self {
-            case .solarPaper: return "纯白"
-            case .morningGlass: return "冰灰"
-            case .bambooGrove: return "薄荷"
+            case .solarPaper: return "瓷白"
+            case .morningGlass: return "冰青"
+            case .bambooGrove: return "苔青"
             case .festiveGilded: return "暖砂"
             case .emberNight: return "曜石"
-            case .indigoStarlight: return "深空"
+            case .indigoStarlight: return "黛蓝"
             }
         }
 
         public var materialSubtitle: String {
             switch self {
-            case .solarPaper: return "高对比纯净白浅色（默认）"
-            case .morningGlass: return "冷调雾透冰灰浅色"
-            case .bambooGrove: return "清爽薄荷淡灰浅色"
-            case .festiveGilded: return "柔和暖砂微白浅色"
-            case .emberNight: return "低眩光曜石黑深色"
-            case .indigoStarlight: return "静谧深空灰蓝夜间"
+            case .solarPaper: return "温润瓷白与朱砂点睛（默认）"
+            case .morningGlass: return "清透冰青与霁蓝层次浅色"
+            case .bambooGrove: return "柔和茶绿与青玉护眼浅色"
+            case .festiveGilded: return "亚麻暖砂与琥珀棕浅色"
+            case .emberNight: return "微暖胡桃曜石低眩光深色"
+            case .indigoStarlight: return "静谧深空灰蓝星辉夜间"
             }
         }
 

@@ -269,6 +269,7 @@ public struct StationeryIconButtonStyle: ButtonStyle {
             )
             .scaleEffect(configuration.isPressed ? 0.93 : 1.0)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(OrchardMotion.microHover, value: isHovered)
             .onHover { isHovered = $0 }
     }
 }
@@ -277,10 +278,11 @@ public struct StationeryIconButtonStyle: ButtonStyle {
 
 public struct OrchardButton: View {
     public enum Variant: Equatable, Sendable {
-        case primaryVermilion // 朱砂主印胶囊
-        case secondaryPaper   // 宣纸细线次级钮
-        case subtleTint       // 淡朱砂功能钮
-        case goldKeepsake     // 泥金礼匣纪念钮
+        case primaryVermilion // 主强调色胶囊
+        case secondaryPaper   // 次级细线胶囊
+        case subtleTint       // 柔光淡色功能钮
+        case goldKeepsake     // 金色纪念钮
+        case dangerConfirm    // 二次确认警示朱砂钮
     }
 
     public let title: String
@@ -324,6 +326,8 @@ public struct OrchardButton: View {
             return palette.brand
         case .goldKeepsake:
             return palette.goldInk
+        case .dangerConfirm:
+            return palette.onSeal
         }
     }
 
@@ -337,12 +341,14 @@ public struct OrchardButton: View {
             return isHovered ? palette.brandSoft : palette.brandSoft.opacity(0.68)
         case .goldKeepsake:
             return palette.goldSoft
+        case .dangerConfirm:
+            return palette.sealVermilion
         }
     }
 
     private var strokeColor: Color {
         switch variant {
-        case .primaryVermilion:
+        case .primaryVermilion, .dangerConfirm:
             return Color.clear
         case .secondaryPaper:
             return isHovered ? palette.lineStrong : palette.line
@@ -384,6 +390,7 @@ public struct OrchardButton: View {
         }
         .buttonStyle(OrchardPressScaleStyle())
         .disabled(isDisabled || isLoading)
+        .animation(OrchardMotion.microHover, value: isHovered)
         .onHover { isHovered = $0 }
     }
 }
@@ -1968,13 +1975,13 @@ public struct OrchardMenuRow: View {
             }
         } label: {
             let fg: Color = isConfirmingDestructive
-                ? palette.onBrand
+                ? palette.onSeal
                 : (accentTint ?? (isHovered ? palette.ink : palette.inkSoft))
             HStack(spacing: 6.5) {
                 if let icon = systemImage {
                     Image(systemName: icon)
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(isConfirmingDestructive ? palette.onBrand : (accentTint ?? palette.brand))
+                        .foregroundStyle(isConfirmingDestructive ? palette.onSeal : (accentTint ?? palette.brand))
                         .frame(width: 15)
                 }
                 Text(isConfirmingDestructive ? (confirmTitle ?? "再点确认 · \(title)") : title)
@@ -1994,7 +2001,7 @@ public struct OrchardMenuRow: View {
             .padding(.vertical, 5)
             .background(
                 isConfirmingDestructive
-                    ? palette.brand
+                    ? palette.sealVermilion
                     : (isHovered ? palette.cardRaised : Color.clear),
                 in: RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
             )
@@ -2008,6 +2015,7 @@ public struct OrchardMenuRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(OrchardPressScaleStyle())
+        .animation(OrchardMotion.microHover, value: isHovered)
         .onHover { isHovered = $0 }
     }
 }

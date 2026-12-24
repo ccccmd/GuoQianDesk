@@ -1008,6 +1008,10 @@ namespace GuoQianDesk.Windows
         // 卡片主界面渲染树构建（桌面运行态与 2x Retina 离屏快照 100% 同源复用）
         // =====================================================================
 
+        private readonly HashSet<int> _knownTaskIds = new();
+        private bool _hasRenderedTaskListOnce;
+        private string _lastAnimatedDayFilterKey = "";
+
         public void RebuildCardSurface(bool includeDropShadow = true)
         {
             CardMountContainer.Children.Clear();
@@ -1385,12 +1389,13 @@ namespace GuoQianDesk.Windows
             overlayRoot.Children.Add(bodyGrid);
             overlayRoot.Children.Add(ghostDragCanvas);
 
-            // 灵动岛黑曜石四段分类进度与专注悬浮控制卡
+            // 灵动岛同源浮瓷/曜石四段分类进度与专注悬浮控制卡
             if (_isDynamicIslandPopoverOpen || _store.IsIncenseCurtainOpen)
             {
                 var islandBackdrop = new Grid
                 {
-                    Background = OrchardTheme.Brush(Colors.Black, palette.IsDark ? 0.34 : 0.08)
+                    Background = OrchardTheme.Brush(palette.Ink, palette.IsDark ? 0.36 : 0.06),
+                    Margin = new Thickness(0, 0, 0, 48)
                 };
                 islandBackdrop.MouseLeftButtonDown += (_, e) =>
                 {
@@ -1460,6 +1465,21 @@ namespace GuoQianDesk.Windows
                     });
                 _activeIslandPopoverVisual = islandPopover as IFocusTickUpdatable;
                 islandPopover.Margin = new Thickness(0, 42, 0, 0);
+                if (!_headlessMode && !OrchardTheme.ReduceMotion)
+                {
+                    var popTg = new TransformGroup();
+                    var popScale = new ScaleTransform(0.95, 0.95);
+                    var popSlide = new TranslateTransform(0, -6);
+                    popTg.Children.Add(popScale);
+                    popTg.Children.Add(popSlide);
+                    islandPopover.RenderTransformOrigin = new Point(0.5, 0.0);
+                    islandPopover.RenderTransform = popTg;
+                    var popEase = new CubicEase { EasingMode = EasingMode.EaseOut };
+                    islandPopover.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(165)) { EasingFunction = popEase });
+                    popScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.95, 1.0, TimeSpan.FromMilliseconds(175)) { EasingFunction = popEase });
+                    popScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.95, 1.0, TimeSpan.FromMilliseconds(175)) { EasingFunction = popEase });
+                    popSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-6.0, 0.0, TimeSpan.FromMilliseconds(175)) { EasingFunction = popEase });
+                }
                 islandBackdrop.Children.Add(islandPopover);
                 overlayRoot.Children.Add(islandBackdrop);
             }
@@ -1509,15 +1529,6 @@ namespace GuoQianDesk.Windows
                 overlayRoot.Children.Add(paletteBackdrop);
             }
 
-            if (_store.UndoStack.Count > 0)
-            {
-                overlayRoot.Children.Add(CalendarAndCaptureBuilder.CreateStackedUndoToast(
-                    _store.UndoStack,
-                    palette,
-                    ticket => _store.PerformUndo(ticket),
-                    id => _store.DismissUndo(id)));
-            }
-
             if (_store.ActiveThemeReveal != null)
             {
                 overlayRoot.Children.Add(new CircularThemeRevealControl(_store.ActiveThemeReveal, palette));
@@ -1549,7 +1560,9 @@ namespace GuoQianDesk.Windows
             var allPill = new Border
             {
                 CornerRadius = new CornerRadius(11),
-                Background = allSel ? OrchardTheme.Brush(palette.Brand) : OrchardTheme.Brush(palette.TrayBg),
+                Background = allSel ? OrchardTheme.Brush(palette.BrandSoft) : OrchardTheme.Brush(palette.TrayBg),
+                BorderBrush = allSel ? OrchardTheme.Brush(palette.Brand, 0.42) : Brushes.Transparent,
+                BorderThickness = new Thickness(1),
                 Padding = new Thickness(8.5, 3.5, 8.5, 3.5),
                 Margin = new Thickness(0, 0, 4, 0),
                 Child = new TextBlock
@@ -1558,7 +1571,7 @@ namespace GuoQianDesk.Windows
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 10,
                     FontWeight = allSel ? FontWeights.SemiBold : FontWeights.Medium,
-                    Foreground = OrchardTheme.Brush(allSel ? palette.OnBrand : palette.InkSoft)
+                    Foreground = OrchardTheme.Brush(allSel ? (palette.IsDark ? palette.Ink : palette.BrandDeep) : palette.InkSoft)
                 }
             };
             pillsRow.Children.Add(OrchardTheme.CreateBareButton(allPill, "查看今日全部待办", onClick: () =>
@@ -1591,8 +1604,8 @@ namespace GuoQianDesk.Windows
                 var fkPill = new Border
                 {
                     CornerRadius = new CornerRadius(11),
-                    Background = sel ? OrchardTheme.Brush(palette.CardRaised) : OrchardTheme.Brush(palette.TrayBg),
-                    BorderBrush = sel ? OrchardTheme.Brush(palette.FruitCat(capturedFk), 0.75) : Brushes.Transparent,
+                    Background = sel ? OrchardTheme.Brush(palette.FruitTone(capturedFk)) : OrchardTheme.Brush(palette.TrayBg),
+                    BorderBrush = sel ? OrchardTheme.Brush(palette.FruitCat(capturedFk), 0.55) : Brushes.Transparent,
                     BorderThickness = new Thickness(1),
                     Padding = new Thickness(7.5, 3.5, 7.5, 3.5),
                     Margin = new Thickness(0, 0, 4, 0),
@@ -1704,14 +1717,16 @@ namespace GuoQianDesk.Windows
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            // 1. 左侧极简日期锚点
+            // 1. 左侧温润同色系日期锚点（告别死黑/纯白刺眼块）
             var dateRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             dateRow.Children.Add(new Border
             {
-                Width = 22,
-                Height = 22,
-                CornerRadius = new CornerRadius(6),
-                Background = isToday ? OrchardTheme.Brush(palette.Ink) : OrchardTheme.Brush(palette.TrayBg),
+                Width = 23,
+                Height = 23,
+                CornerRadius = new CornerRadius(6.5),
+                Background = isToday ? OrchardTheme.Brush(palette.BrandSoft) : OrchardTheme.Brush(palette.TrayBg),
+                BorderBrush = isToday ? OrchardTheme.Brush(palette.Brand, palette.IsDark ? 0.45 : 0.30) : OrchardTheme.Brush(palette.Line),
+                BorderThickness = new Thickness(0.9),
                 Margin = new Thickness(0, 0, 6, 0),
                 Child = new TextBlock
                 {
@@ -1719,7 +1734,7 @@ namespace GuoQianDesk.Windows
                     FontFamily = OrchardTheme.MonoFont,
                     FontSize = 11.5,
                     FontWeight = FontWeights.Bold,
-                    Foreground = isToday ? OrchardTheme.Brush(palette.Bg) : OrchardTheme.Brush(palette.Ink),
+                    Foreground = isToday ? OrchardTheme.Brush(palette.BrandDeep) : OrchardTheme.Brush(palette.InkSoft),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 }
@@ -1742,7 +1757,7 @@ namespace GuoQianDesk.Windows
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 8.8,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = OrchardTheme.Brush(palette.StatusJade)
+                    Foreground = OrchardTheme.Brush(palette.Brand)
                 });
             }
             dateRow.Children.Add(dateTextCol);
@@ -1857,7 +1872,7 @@ namespace GuoQianDesk.Windows
                     Header = captured.ThemeTitle(),
                     IsChecked = _store.CurrentTheme == captured
                 };
-                mi.Click += (_, _) => _store.SetTheme(captured);
+                mi.Click += (_, _) => _store.SwitchThemeWithCurtain(captured, 0.90, 0.08);
                 themeHeader.Items.Add(mi);
             }
             menu.Items.Add(themeHeader);
@@ -1957,6 +1972,19 @@ namespace GuoQianDesk.Windows
         {
             if (items.Count == 0 && _store.FoldedCompletedCountForSelectedDay == 0)
             {
+                var emptyOuter = new DockPanel { LastChildFill = true };
+                if (_store.UndoStack.Count > 0 && !(_isDynamicIslandPopoverOpen || _store.IsIncenseCurtainOpen))
+                {
+                    var inlineToast = CalendarAndCaptureBuilder.CreateStackedUndoToast(
+                        _store.UndoStack,
+                        palette,
+                        ticket => _store.PerformUndo(ticket),
+                        id => _store.DismissUndo(id));
+                    inlineToast.Margin = new Thickness(0, 0, 4, 6);
+                    DockPanel.SetDock(inlineToast, Dock.Top);
+                    emptyOuter.Children.Add(inlineToast);
+                }
+
                 var emptyStack = new StackPanel
                 {
                     Orientation = Orientation.Vertical,
@@ -1989,21 +2017,36 @@ namespace GuoQianDesk.Windows
                     HorizontalAlignment = HorizontalAlignment.Center
                 });
 
-                return new Border
+                emptyOuter.Children.Add(new Border
                 {
                     Padding = new Thickness(12),
                     Child = emptyStack
-                };
+                });
+                return emptyOuter;
             }
 
             var listStack = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 0, 4, 0) };
+            if (_store.UndoStack.Count > 0 && !(_isDynamicIslandPopoverOpen || _store.IsIncenseCurtainOpen))
+            {
+                var inlineToast = CalendarAndCaptureBuilder.CreateStackedUndoToast(
+                    _store.UndoStack,
+                    palette,
+                    ticket => _store.PerformUndo(ticket),
+                    id => _store.DismissUndo(id));
+                inlineToast.Margin = new Thickness(0, 0, 0, 5);
+                listStack.Children.Add(inlineToast);
+            }
+            string currentDayFilterKey = $"{_store.SelectedDayYmd}|{_store.ActiveFilter.IsAll}|{_store.ActiveFilter.Fruit}|{_store.ActiveFilter.CustomListId}";
+            bool isDayOrFilterSwitch = _hasRenderedTaskListOnce && !string.Equals(_lastAnimatedDayFilterKey, currentDayFilterKey, StringComparison.Ordinal);
+            bool animateRows = !_headlessMode && !OrchardTheme.ReduceMotion && _hasRenderedTaskListOnce;
+
             foreach (var item in items)
             {
                 var captured = item;
                 _store.SubtasksByParent.TryGetValue(captured.Id, out var subs);
                 bool subExpanded = _store.ExpandedSubtaskParentIds.Contains(captured.Id);
 
-                listStack.Children.Add(TaskAndDialogsBuilder.CreateTaskRow(
+                var rowEl = TaskAndDialogsBuilder.CreateTaskRow(
                     captured,
                     subs ?? (IReadOnlyList<TaskItem>)Array.Empty<TaskItem>(),
                     subExpanded,
@@ -2045,8 +2088,34 @@ namespace GuoQianDesk.Windows
                     onReorderSubtasks: orderedIds => _store.ReorderSubtasks(captured.RealTaskId, orderedIds),
                     onSealProject: () => _store.SealTanghuluProject(captured),
                     onApplyServePreset: preset => _store.ApplyTennisServePreset(captured, preset),
-                    onSliceLemonIcebreaker: startFocus => _store.SliceLemonIcebreaker(captured, startFiveMinFocus: startFocus)));
+                    onSliceLemonIcebreaker: startFocus => _store.SliceLemonIcebreaker(captured, startFiveMinFocus: startFocus));
+
+                if (animateRows && !isDayOrFilterSwitch && !_knownTaskIds.Contains(captured.Id))
+                {
+                    var rowSlide = new TranslateTransform(0, 7.0);
+                    rowEl.RenderTransform = rowSlide;
+                    var rowEase = new QuarticEase { EasingMode = EasingMode.EaseOut };
+                    rowEl.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(155)) { EasingFunction = rowEase });
+                    rowSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(7.0, 0.0, TimeSpan.FromMilliseconds(175)) { EasingFunction = rowEase });
+                }
+
+                listStack.Children.Add(rowEl);
             }
+
+            if (animateRows && isDayOrFilterSwitch)
+            {
+                var switchSlide = new TranslateTransform(0, 4.5);
+                listStack.RenderTransform = switchSlide;
+                var switchEase = new QuarticEase { EasingMode = EasingMode.EaseOut };
+                listStack.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.45, 1.0, TimeSpan.FromMilliseconds(145)) { EasingFunction = switchEase });
+                switchSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(4.5, 0.0, TimeSpan.FromMilliseconds(155)) { EasingFunction = switchEase });
+            }
+
+            _knownTaskIds.Clear();
+            foreach (var it in items)
+                _knownTaskIds.Add(it.Id);
+            _lastAnimatedDayFilterKey = currentDayFilterKey;
+            _hasRenderedTaskListOnce = true;
 
             if (_store.FoldedCompletedCountForSelectedDay > 0)
             {

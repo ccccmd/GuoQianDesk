@@ -89,31 +89,37 @@ namespace GuoQianDesk.Windows.Views
             mainRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             mainRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            // 1. 左侧 16px 现代圆环勾选框（完成态填充翠绿勾，未完成态分类色细圆环）
+            // 1. 左侧 16px 温润圆环勾选框（完成态静谧青玉浅底，两拍原地弹亮 -> 沉底过渡）
             Color ringTint = task.FruitKind is FruitKind rfk
                 ? palette.FruitFill(rfk)
                 : (!string.IsNullOrEmpty(task.List?.Color) ? OrchardTheme.Hex(task.List!.Color) : palette.LineStrong);
 
+            Border BuildCompletedCircle() => new Border
+            {
+                Width = 16,
+                Height = 16,
+                CornerRadius = new CornerRadius(8),
+                Background = OrchardTheme.Brush(palette.CompletedFill),
+                BorderBrush = OrchardTheme.Brush(palette.CompletedStroke),
+                BorderThickness = new Thickness(1),
+                Child = OrchardTheme.CreateVectorIcon(VectorIconKind.Checkmark, 8.5, palette.StatusJade, 2.0)
+            };
+
+            var checkHost = new Grid { Width = 16, Height = 16 };
             FrameworkElement checkVisual = isDone
-                ? new Border
-                {
-                    Width = 16,
-                    Height = 16,
-                    CornerRadius = new CornerRadius(8),
-                    Background = OrchardTheme.Brush(palette.StatusJade, 0.88),
-                    Child = OrchardTheme.CreateVectorIcon(VectorIconKind.Checkmark, 8.5, Colors.White, 2.0)
-                }
+                ? BuildCompletedCircle()
                 : new Border
                 {
                     Width = 16,
                     Height = 16,
                     CornerRadius = new CornerRadius(8),
                     Background = OrchardTheme.Brush(palette.Card, 0.45),
-                    BorderBrush = OrchardTheme.Brush(ringTint, 0.86),
-                    BorderThickness = new Thickness(1.5)
+                    BorderBrush = OrchardTheme.Brush(ringTint, palette.IsDark ? 0.58 : 0.48),
+                    BorderThickness = new Thickness(1.45)
                 };
 
-            checkVisual.Opacity = task.VirtualOccurrence ? 0.42 : 1.0;
+            checkHost.Opacity = task.VirtualOccurrence ? 0.42 : 1.0;
+            checkHost.Children.Add(checkVisual);
 
             static (double Nx, double Ny) ComputeCheckboxNormOrigin(FrameworkElement sourceEl, FrameworkElement? root)
             {
@@ -131,17 +137,40 @@ namespace GuoQianDesk.Windows.Views
                 return (0.10, 0.64);
             }
 
+            TextBlock? titleTbRef = null;
             Button? checkBtnRef = null;
             var checkBtn = OrchardTheme.CreateBareButton(
-                checkVisual,
+                checkHost,
                 task.VirtualOccurrence
                     ? "未到日期的循环任务不可提前完成"
                     : (isDone ? "点击取消完成" : "点击标记完成"),
-                onClick: () =>
+                onClick: async () =>
                 {
                     if (task.VirtualOccurrence || completeLocked) return;
                     completeLocked = true;
                     var (nx, ny) = checkBtnRef != null ? ComputeCheckboxNormOrigin(checkBtnRef, dragCardRoot) : (0.10, 0.64);
+
+                    if (!isDone && !OrchardTheme.ReduceMotion)
+                    {
+                        checkHost.Children.Clear();
+                        var litCircle = BuildCompletedCircle();
+                        var st = new ScaleTransform(0.65, 0.65);
+                        litCircle.RenderTransformOrigin = new Point(0.5, 0.5);
+                        litCircle.RenderTransform = st;
+                        checkHost.Children.Add(litCircle);
+                        var bounce = new System.Windows.Media.Animation.DoubleAnimation(0.65, 1.0, TimeSpan.FromMilliseconds(150))
+                        {
+                            EasingFunction = new System.Windows.Media.Animation.BackEase { Amplitude = 0.28, EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
+                        };
+                        st.BeginAnimation(ScaleTransform.ScaleXProperty, bounce);
+                        st.BeginAnimation(ScaleTransform.ScaleYProperty, bounce);
+                        if (titleTbRef != null)
+                        {
+                            titleTbRef.TextDecorations = TextDecorations.Strikethrough;
+                            titleTbRef.Foreground = OrchardTheme.Brush(palette.InkFaint);
+                        }
+                        await Task.Delay(160);
+                    }
                     onToggleComplete(task, nx, ny);
                 });
             checkBtnRef = checkBtn;
@@ -167,7 +196,7 @@ namespace GuoQianDesk.Windows.Views
             if (task.FruitKind is FruitKind mfk)
             {
                 var microFruit = FruitVectorRenderer.CreateFruitEmblem(mfk, 11, FruitVisualMode.Flat, palette, solo: true, tiny: true);
-                microFruit.Opacity = isDone ? 0.45 : 0.95;
+                microFruit.Opacity = isDone ? 0.42 : 0.96;
                 microFruit.Margin = new Thickness(0, 0, 5, 0);
                 leadTitleGroup.Children.Add(microFruit);
             }
@@ -184,6 +213,7 @@ namespace GuoQianDesk.Windows.Views
             };
             if (isDone)
                 titleTb.TextDecorations = TextDecorations.Strikethrough;
+            titleTbRef = titleTb;
             leadTitleGroup.Children.Add(titleTb);
             titleWrap.Children.Add(leadTitleGroup);
 
@@ -1683,7 +1713,28 @@ namespace GuoQianDesk.Windows.Views
                 Orientation = Orientation.Horizontal,
                 HorizontalAlignment = HorizontalAlignment.Right
             };
-            footerRow.Children.Add(CreateSmallOutlineAction(_confirmDiscard ? "确认放弃" : "取消", _palette, RequestSafeClose));
+            if (_confirmDiscard)
+            {
+                var discardCard = new Border
+                {
+                    CornerRadius = new CornerRadius(5),
+                    Background = OrchardTheme.Brush(_palette.SealVermilion),
+                    Padding = new Thickness(9, 4, 9, 4),
+                    Child = new TextBlock
+                    {
+                        Text = "确认放弃",
+                        FontFamily = OrchardTheme.PrimaryFont,
+                        FontSize = 10.5,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = OrchardTheme.Brush(_palette.OnSeal)
+                    }
+                };
+                footerRow.Children.Add(OrchardTheme.CreateBareButton(discardCard, "放弃未保存修改", onClick: RequestSafeClose));
+            }
+            else
+            {
+                footerRow.Children.Add(CreateSmallOutlineAction("取消", _palette, RequestSafeClose));
+            }
 
             var saveCard = new Border
             {

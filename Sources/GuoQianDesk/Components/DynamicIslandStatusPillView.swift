@@ -2,10 +2,10 @@ import Foundation
 import GuoQianDeskCore
 import SwiftUI
 
-/// `Atlas / Lumina` 现代极简顶栏中央「灵动岛」流光状态胶囊（折叠态）与黑曜石悬浮控制卡（展开态）：
-/// - 折叠态（`height: 27pt`）：深曜石胶囊基底 + 左起翠绿流光平滑进度层 + 百分比圆环；专注开启时无缝切换为实时倒计时，仅此局部视图订阅 `1Hz` `FocusSessionStore`；
-/// - `100%` 达成瞬间：在胶囊四周触发 `0.75s` 轻量薄荷星尘微粒扩散光晕；
-/// - 点击展开黑曜石悬浮面板（`width: 324pt`）：顶部四段水平分类进度轨（`项目 · 习惯 · 日常 · 逾期`）+ 中部深色状态槽 + 底部等宽双操作按钮。
+/// 顶栏中央「灵动岛」温润流光状态胶囊（折叠态）与同源浮瓷/曜石悬浮控制卡（展开态）：
+/// - 折叠态（`height: 27pt`）：与当前主题色调浑然一体的磨砂胶囊基底 + 丝绸水彩流光进度层 + 百分比微环；专注开启时无缝切换为实时倒计时，仅此局部视图订阅 `1Hz` `FocusSessionStore`；
+/// - `100%` 达成瞬间：在胶囊四周触发 `0.75s` 轻量青玉微粒扩散光晕；
+/// - 点击展开同源悬浮控制卡（`width: 324pt`，浅色为温润浮白瓷卡、暗色为抬升曜石卡）：顶部四段四果本色进度轨（`项目 · 习惯 · 日常 · 逾期`）+ 中部微凹番茄状态槽 + 底部等宽双操作按钮。
 public struct DynamicIslandStatusPillView: View {
     public let todayTasks: [TaskItem]
     public let overdueCount: Int
@@ -72,6 +72,10 @@ public struct DynamicIslandStatusPillView: View {
         isFocusLocked ? focusElapsedRatio : completionRatio
     }
 
+    private var accentInk: Color {
+        palette.isDark ? palette.islandGlowEnd : palette.islandGlowStart
+    }
+
     private var centerLabel: String {
         if isFocusLocked {
             if let title = boundTaskTitle, !title.isEmpty {
@@ -100,9 +104,8 @@ public struct DynamicIslandStatusPillView: View {
 
     public var body: some View {
         ZStack {
-            // 100% 完成瞬间的薄荷微粒扩散光晕（0.75s，遵循 Reduce Motion）
             if let start = burstStartDate, !reduceMotion {
-                DynamicIslandCompletionBurstCanvas(startDate: start)
+                DynamicIslandCompletionBurstCanvas(startDate: start, primaryColor: palette.statusJade)
                     .frame(width: 210, height: 54)
                     .allowsHitTesting(false)
             }
@@ -120,6 +123,7 @@ public struct DynamicIslandStatusPillView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: 108, alignment: .leading)
+                        .contentTransition(reduceMotion ? .identity : .opacity)
 
                     Spacer(minLength: 2)
 
@@ -129,48 +133,67 @@ public struct DynamicIslandStatusPillView: View {
                             .monospacedDigit()
                             .foregroundStyle(
                                 isAllCleared && !isFocusLocked
-                                    ? palette.islandGlowEnd
-                                    : palette.islandInk.opacity(0.92)
+                                    ? palette.statusJade
+                                    : (isFocusLocked ? accentInk : palette.islandMuted)
                             )
                             .contentTransition(reduceMotion ? .identity : .numericText())
 
                         progressMiniRing(ratio: activeFillRatio)
                     }
                 }
-                .padding(.horizontal, 9)
-                .frame(minWidth: 146, maxWidth: 176)
+                .padding(.horizontal, 9.5)
+                .frame(minWidth: 148, maxWidth: 178)
                 .frame(height: 27)
                 .background {
                     ZStack {
-                        Capsule()
+                        Capsule(style: .circular)
                             .fill(palette.islandBg)
 
+                        if isFocusLocked {
+                            Capsule(style: .circular)
+                                .fill(palette.islandGlowStart.opacity(palette.isDark ? 0.14 : 0.08))
+                        }
+
                         if activeFillRatio > 0.005 {
-                            Capsule()
+                            Capsule(style: .circular)
                                 .fill(pillAmbientProgressGradient(ratio: activeFillRatio))
-                                .animation(
-                                    reduceMotion ? nil : .timingCurve(0.16, 1.0, 0.30, 1.0, duration: 0.28),
-                                    value: activeFillRatio
-                                )
                         }
                     }
+                    .animation(reduceMotion ? nil : OrchardMotion.snappy, value: activeFillRatio)
+                    .animation(reduceMotion ? nil : OrchardMotion.snappy, value: isFocusLocked)
+                }
+                .overlay(alignment: .top) {
+                    Capsule(style: .circular)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(palette.isDark ? 0.09 : 0.62),
+                                    Color.clear
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.9
+                        )
+                        .padding(0.5)
                 }
                 .overlay(
-                    Capsule()
+                    Capsule(style: .circular)
                         .strokeBorder(
-                            isExpandedPopoverOpen
-                                ? palette.islandGlowEnd.opacity(0.65)
-                                : (isHovered ? Color.white.opacity(0.22) : palette.islandRim),
+                            isExpandedPopoverOpen || isFocusLocked
+                                ? palette.islandGlowStart.opacity(palette.isDark ? 0.55 : 0.42)
+                                : (isHovered ? palette.lineStrong : palette.islandRim),
                             lineWidth: 1
                         )
                 )
                 .shadow(
-                    color: Color.black.opacity(palette.isDark ? 0.34 : 0.14),
-                    radius: isHovered ? 6 : 4,
-                    y: 2
+                    color: palette.isDark ? Color.black.opacity(0.28) : palette.ink.opacity(isHovered ? 0.08 : 0.045),
+                    radius: isHovered ? 5 : 3.5,
+                    y: 1.5
                 )
             }
             .buttonStyle(OrchardPressScaleStyle())
+            .animation(reduceMotion ? nil : OrchardMotion.microHover, value: isHovered)
             .onHover { isHovered = $0 }
             .help("点击展开今日分类进度与番茄专注控制卡")
         }
@@ -200,56 +223,66 @@ public struct DynamicIslandStatusPillView: View {
         if isFocusLocked {
             ZStack {
                 Circle()
-                    .fill(palette.islandGlowEnd.opacity(0.22))
+                    .fill(accentInk.opacity(0.20))
                     .frame(width: 15, height: 15)
                 Circle()
-                    .fill(palette.islandGlowEnd)
+                    .fill(accentInk)
                     .frame(width: 6.5, height: 6.5)
             }
         } else if isAllCleared {
             ZStack {
                 Circle()
-                    .fill(palette.islandGlowEnd)
+                    .fill(palette.statusJade)
                     .frame(width: 15, height: 15)
                 Image(systemName: "checkmark")
                     .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(Color(hex: "#052014"))
+                    .foregroundStyle(palette.onStatusJade)
             }
         } else if overdueCount > 0 && totalCount == 0 {
             Circle()
-                .fill(Color(hex: "#FACC15"))
-                .frame(width: 7, height: 7)
+                .fill(palette.fruitFill(.lemon))
+                .frame(width: 7.5, height: 7.5)
         } else {
             ZStack {
                 Circle()
-                    .fill(Color.white.opacity(0.12))
+                    .fill(palette.islandTrack.opacity(0.85))
                     .frame(width: 15, height: 15)
                 Image(systemName: totalCount == 0 ? "timer" : "arrow.up.right")
                     .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(palette.islandGlowEnd)
+                    .foregroundStyle(accentInk)
             }
         }
     }
 
+    /// 恒定 4 个 `Gradient.Stop`，确保 `0% -> 100%` 任意变化均平滑插值无跳变
     private func pillAmbientProgressGradient(ratio: Double) -> LinearGradient {
+        let baseStart = palette.isDark ? 0.34 : 0.19
+        let baseMid = palette.isDark ? 0.40 : 0.23
+        let baseEdge = palette.isDark ? 0.17 : 0.10
+
         if ratio >= 0.995 || isAllCleared {
+            let fullStart = palette.isDark ? 0.40 : 0.22
+            let fullEnd = palette.isDark ? 0.48 : 0.28
             return LinearGradient(
-                colors: [
-                    palette.islandGlowStart.opacity(0.48),
-                    palette.islandGlowEnd.opacity(0.58)
+                stops: [
+                    .init(color: palette.islandGlowStart.opacity(fullStart), location: 0.0),
+                    .init(color: palette.islandGlowEnd.opacity((fullStart + fullEnd) * 0.5), location: 0.55),
+                    .init(color: palette.islandGlowEnd.opacity(fullEnd), location: 0.98),
+                    .init(color: palette.islandGlowEnd.opacity(fullEnd), location: 1.0)
                 ],
                 startPoint: .leading,
                 endPoint: .trailing
             )
         }
-        let r = CGFloat(min(max(ratio, 0.04), 0.98))
+
+        let r = CGFloat(min(max(ratio, 0.04), 0.97))
         let mid = max(0.01, r * 0.80)
         let fadeEnd = min(1.0, r + 0.18)
         return LinearGradient(
             stops: [
-                .init(color: palette.islandGlowStart.opacity(0.38), location: 0.0),
-                .init(color: palette.islandGlowEnd.opacity(0.44), location: mid),
-                .init(color: palette.islandGlowEnd.opacity(0.20), location: r),
+                .init(color: palette.islandGlowStart.opacity(baseStart), location: 0.0),
+                .init(color: palette.islandGlowEnd.opacity(baseMid), location: mid),
+                .init(color: palette.islandGlowEnd.opacity(baseEdge), location: r),
                 .init(color: .clear, location: fadeEnd)
             ],
             startPoint: .leading,
@@ -260,22 +293,24 @@ public struct DynamicIslandStatusPillView: View {
     private func progressMiniRing(ratio: Double) -> some View {
         ZStack {
             Circle()
-                .stroke(Color.white.opacity(0.18), lineWidth: 1.6)
+                .stroke(palette.islandTrack, lineWidth: 1.6)
             Circle()
                 .trim(from: 0, to: CGFloat(min(1.0, max(0.0, ratio))))
                 .stroke(
-                    palette.islandGlowEnd,
+                    isAllCleared && !isFocusLocked ? palette.statusJade : accentInk,
                     style: StrokeStyle(lineWidth: 1.6, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
+                .animation(reduceMotion ? nil : OrchardMotion.snappy, value: ratio)
         }
         .frame(width: 10.5, height: 10.5)
     }
 }
 
-/// `100%` 完成瞬间的薄荷微粒扩散层（复刻 `Atlas` 胶囊满格星尘光效）
+/// `100%` 完成瞬间的青玉微粒扩散层
 private struct DynamicIslandCompletionBurstCanvas: View {
     let startDate: Date
+    let primaryColor: Color
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 45.0)) { tl in
@@ -292,17 +327,15 @@ private struct DynamicIslandCompletionBurstCanvas: View {
                 let pillRx: Double = 74.0
                 let pillRy: Double = 13.5
 
-                for i in 0..<32 {
-                    let angle = (Double(i) / 32.0) * (2.0 * .pi) + Double(i % 3) * 0.11
-                    let speed = 12.0 + Double((i * 17) % 16)
+                for i in 0..<28 {
+                    let angle = (Double(i) / 28.0) * (2.0 * .pi) + Double(i % 3) * 0.11
+                    let speed = 11.0 + Double((i * 17) % 15)
                     let sx = cx + CGFloat(Foundation.cos(angle) * pillRx)
                     let sy = cy + CGFloat(Foundation.sin(angle) * pillRy)
                     let px = sx + CGFloat(Foundation.cos(angle) * speed * ease)
                     let py = sy + CGFloat(Foundation.sin(angle) * (speed * 0.68) * ease)
-                    let rad = CGFloat((i.isMultiple(of: 3) ? 2.3 : 1.6) * (1.0 - t * 0.45))
-                    let color = i.isMultiple(of: 2)
-                        ? Color(hex: "#34D399").opacity(fade * 0.88)
-                        : Color(hex: "#A7F3D0").opacity(fade * 0.78)
+                    let rad = CGFloat((i.isMultiple(of: 3) ? 2.2 : 1.5) * (1.0 - t * 0.45))
+                    let color = primaryColor.opacity(fade * (i.isMultiple(of: 2) ? 0.82 : 0.52))
                     ctx.fill(
                         Path(ellipseIn: CGRect(x: px - rad, y: py - rad, width: rad * 2, height: rad * 2)),
                         with: .color(color)
@@ -313,7 +346,7 @@ private struct DynamicIslandCompletionBurstCanvas: View {
     }
 }
 
-/// 点击顶栏灵动岛展开的 **黑曜石悬浮控制卡**（复刻参考视频 `Build / Sign / Notarize / Upload` 四段轨 + 深色状态槽 + 等宽双按钮）：
+/// 点击顶栏灵动岛展开的 **同源浮瓷/曜石四段进度与番茄专注控制卡**：
 public struct DynamicIslandPopoverCardView: View {
     public let todayTasks: [TaskItem]
     public let overdueCount: Int
@@ -395,6 +428,10 @@ public struct DynamicIslandPopoverCardView: View {
         return min(1.0, max(0.04, elapsed / totalSecs))
     }
 
+    private var accentInk: Color {
+        palette.isDark ? palette.islandGlowEnd : palette.islandGlowStart
+    }
+
     private func categoryStats(for kind: FruitKind) -> (done: Int, total: Int, ratio: Double, isWarning: Bool) {
         if kind == .lemon {
             let lemonToday = todayTasks.filter { $0.fruitKind == .lemon }
@@ -405,7 +442,7 @@ public struct DynamicIslandPopoverCardView: View {
                 return (doneOverdue, total, 1.0, false)
             }
             let ratio = total > 0 ? Double(doneOverdue) / Double(total) : 0.0
-            return (doneOverdue, total, max(0.18, ratio), true)
+            return (doneOverdue, total, max(0.22, ratio), true)
         }
         let matching = todayTasks.filter { $0.fruitKind == kind }
         let d = matching.filter { $0.status == .done }.count
@@ -414,15 +451,22 @@ public struct DynamicIslandPopoverCardView: View {
         return (d, t, r, false)
     }
 
+    private func segmentBarColor(for kind: FruitKind, isWarning: Bool) -> Color {
+        if kind == .lemon {
+            return isWarning ? palette.fruitFill(.lemon) : palette.statusJade
+        }
+        return palette.fruitFill(kind)
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             // 1. 顶栏状态摘要
             HStack(spacing: 6) {
                 Circle()
-                    .fill(isFocusLocked || (totalCount > 0 && doneCount == totalCount) ? palette.islandGlowEnd : Color.white.opacity(0.45))
+                    .fill(isFocusLocked || (totalCount > 0 && doneCount == totalCount) ? palette.statusJade : palette.brand)
                     .frame(width: 7, height: 7)
 
-                Text(isFocusLocked ? "专注计时中" : (totalCount > 0 && doneCount == totalCount ? "今日待办已全部完成" : "今日完成进度"))
+                Text(isFocusLocked ? "专注计时中" : (totalCount > 0 && doneCount == totalCount ? "今日待办已全部完成" : "今日分类进度与专注"))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(palette.islandInk)
 
@@ -440,10 +484,10 @@ public struct DynamicIslandPopoverCardView: View {
                             Text("小窗")
                                 .font(.system(size: 9.5, weight: .semibold))
                         }
-                        .foregroundStyle(palette.islandInk.opacity(0.88))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(Color.white.opacity(0.10), in: Capsule())
+                        .foregroundStyle(palette.islandInk)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3)
+                        .background(palette.islandTrack.opacity(0.75), in: Capsule())
                     }
                     .buttonStyle(OrchardPressScaleStyle())
                 } else {
@@ -454,11 +498,12 @@ public struct DynamicIslandPopoverCardView: View {
                 }
             }
 
-            // 2. 四段式分类进度轨（项目 · 习惯 · 日常 · 逾期）
+            // 2. 四段式分类进度轨（项目 · 习惯 · 日常 · 逾期，各自采用对应四果本色）
             HStack(spacing: 7) {
                 ForEach(FruitKind.allCases) { fk in
                     let st = categoryStats(for: fk)
                     let isHov = (hoveredSegment == fk)
+                    let barCol = segmentBarColor(for: fk, isWarning: st.isWarning)
                     Button {
                         HapticsEngine.tick()
                         onClose()
@@ -469,16 +514,17 @@ public struct DynamicIslandPopoverCardView: View {
                                 let w = max(10, geo.size.width)
                                 ZStack(alignment: .leading) {
                                     Capsule()
-                                        .fill(Color.white.opacity(0.12))
-                                        .frame(height: 3)
+                                        .fill(palette.islandTrack)
+                                        .frame(height: 3.5)
                                     if st.ratio > 0.01 {
                                         Capsule()
-                                            .fill(st.isWarning ? Color(hex: "#FACC15") : palette.islandGlowEnd)
-                                            .frame(width: max(5, w * CGFloat(st.ratio)), height: 3)
+                                            .fill(barCol)
+                                            .frame(width: max(5, w * CGFloat(st.ratio)), height: 3.5)
+                                            .animation(reduceMotion ? nil : OrchardMotion.snappy, value: st.ratio)
                                     }
                                 }
                             }
-                            .frame(height: 3)
+                            .frame(height: 3.5)
 
                             HStack(spacing: 3.5) {
                                 FruitEmblemCanvas(kind: fk, size: 10, mode: .flat, solo: true, tiny: true, palette: palette)
@@ -490,35 +536,36 @@ public struct DynamicIslandPopoverCardView: View {
                                 if fk == .lemon {
                                     Text(st.isWarning ? "\(overdueCount)" : "✓")
                                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(st.isWarning ? Color(hex: "#FACC15") : palette.islandGlowEnd)
+                                        .foregroundStyle(st.isWarning ? palette.fruitCat(.lemon) : palette.statusJade)
                                 } else if st.total > 0 && st.done == st.total {
                                     Text("✓")
                                         .font(.system(size: 9.5, weight: .bold))
-                                        .foregroundStyle(palette.islandGlowEnd)
+                                        .foregroundStyle(palette.statusJade)
                                 } else {
                                     Text("\(st.done)/\(st.total)")
                                         .font(.system(size: 9, weight: .medium, design: .monospaced))
                                         .monospacedDigit()
-                                        .foregroundStyle(palette.islandMuted.opacity(0.85))
+                                        .foregroundStyle(palette.islandMuted)
                                 }
                             }
                         }
                         .padding(.horizontal, 5)
                         .padding(.vertical, 4)
                         .background(
-                            isHov ? Color.white.opacity(0.06) : Color.clear,
+                            isHov ? palette.islandTrack.opacity(0.55) : Color.clear,
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                         )
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .animation(reduceMotion ? nil : OrchardMotion.microHover, value: isHov)
                     .onHover { h in
                         if h { hoveredSegment = fk } else if hoveredSegment == fk { hoveredSegment = nil }
                     }
                 }
             }
 
-            // 3. 中部黑曜石状态暗槽
+            // 3. 中部微凹番茄状态槽
             VStack(alignment: .leading, spacing: 7) {
                 if isFocusLocked {
                     HStack(spacing: 6) {
@@ -530,7 +577,7 @@ public struct DynamicIslandPopoverCardView: View {
                         Text(focusSession.formattedClock)
                             .font(.system(size: 12, weight: .bold, design: .monospaced))
                             .monospacedDigit()
-                            .foregroundStyle(palette.islandGlowEnd)
+                            .foregroundStyle(accentInk)
                             .contentTransition(reduceMotion ? .identity : .numericText())
                     }
 
@@ -538,8 +585,8 @@ public struct DynamicIslandPopoverCardView: View {
                         let w = max(12, geo.size.width)
                         ZStack(alignment: .leading) {
                             Capsule()
-                                .fill(Color.white.opacity(0.10))
-                                .frame(height: 3)
+                                .fill(palette.islandTrack)
+                                .frame(height: 3.5)
                             Capsule()
                                 .fill(
                                     LinearGradient(
@@ -548,10 +595,11 @@ public struct DynamicIslandPopoverCardView: View {
                                         endPoint: .trailing
                                     )
                                 )
-                                .frame(width: max(6, w * CGFloat(focusElapsedRatio)), height: 3)
+                                .frame(width: max(6, w * CGFloat(focusElapsedRatio)), height: 3.5)
+                                .animation(reduceMotion ? nil : OrchardMotion.snappy, value: focusElapsedRatio)
                         }
                     }
-                    .frame(height: 3)
+                    .frame(height: 3.5)
 
                     HStack {
                         let minsLeft = max(1, (focusSession.remainingSeconds + 59) / 60)
@@ -568,13 +616,13 @@ public struct DynamicIslandPopoverCardView: View {
                     HStack(spacing: 5) {
                         Text("›")
                             .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(palette.islandGlowEnd)
+                            .foregroundStyle(palette.brand)
 
                         if let next = nextPendingTask {
                             if let hm = TimeZoneHelper.hm(of: next.effectiveISO, in: timeZone) {
                                 Text(hm)
                                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(palette.islandGlowEnd)
+                                    .foregroundStyle(palette.brand)
                             }
                             Text(next.title)
                                 .font(.system(size: 10.5, weight: .medium))
@@ -586,7 +634,7 @@ public struct DynamicIslandPopoverCardView: View {
                                 .foregroundStyle(palette.islandInk)
                                 .lineLimit(1)
                         } else {
-                            Text("暂无今日待办，底部回车即可快速添加")
+                            Text("暂无今日待办，底部可一键添加")
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(palette.islandMuted)
                                 .lineLimit(1)
@@ -603,15 +651,17 @@ public struct DynamicIslandPopoverCardView: View {
                             let active = (focusDurationMinutes == mins)
                             Button {
                                 HapticsEngine.tick()
-                                onChangeFocusMinutes(mins)
+                                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                                    onChangeFocusMinutes(mins)
+                                }
                             } label: {
                                 Text("\(mins)分")
                                     .font(.system(size: 9.5, weight: active ? .bold : .medium, design: .monospaced))
-                                    .foregroundStyle(active ? Color(hex: "#081C13") : palette.islandMuted)
-                                    .padding(.horizontal, 7)
+                                    .foregroundStyle(active ? palette.onBrand : palette.islandMuted)
+                                    .padding(.horizontal, 7.5)
                                     .padding(.vertical, 2.5)
                                     .background(
-                                        active ? palette.islandGlowEnd : Color.white.opacity(0.08),
+                                        active ? palette.brand : palette.islandTrack.opacity(0.75),
                                         in: Capsule()
                                     )
                             }
@@ -628,7 +678,7 @@ public struct DynamicIslandPopoverCardView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                    .strokeBorder(palette.islandRim.opacity(0.75), lineWidth: 1)
             )
 
             // 4. 底部等宽双操作按钮
@@ -646,10 +696,10 @@ public struct DynamicIslandPopoverCardView: View {
                                 Text("完成任务")
                                     .font(.system(size: 11, weight: .semibold))
                             }
-                            .foregroundStyle(Color(hex: "#061E14"))
+                            .foregroundStyle(palette.onStatusJade)
                             .frame(maxWidth: .infinity)
                             .frame(height: 30)
-                            .background(palette.islandGlowEnd, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(palette.statusJade, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(OrchardPressScaleStyle())
                     } else {
@@ -660,10 +710,10 @@ public struct DynamicIslandPopoverCardView: View {
                         } label: {
                             Text("今日小结")
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Color(hex: "#111312"))
+                                .foregroundStyle(palette.onBrand)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 30)
-                                .background(palette.islandInk, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .background(palette.brand, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(OrchardPressScaleStyle())
                     }
@@ -678,10 +728,10 @@ public struct DynamicIslandPopoverCardView: View {
                             .foregroundStyle(palette.islandInk)
                             .frame(maxWidth: .infinity)
                             .frame(height: 30)
-                            .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(palette.islandWellBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                                    .strokeBorder(palette.islandRim, lineWidth: 1)
                             )
                     }
                     .buttonStyle(OrchardPressScaleStyle())
@@ -696,10 +746,10 @@ public struct DynamicIslandPopoverCardView: View {
                             Text("开始 \(focusDurationMinutes)分 专注")
                                 .font(.system(size: 11, weight: .semibold))
                         }
-                        .foregroundStyle(Color(hex: "#111312"))
+                        .foregroundStyle(palette.onBrand)
                         .frame(maxWidth: .infinity)
                         .frame(height: 30)
-                        .background(palette.islandInk, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .background(palette.brand, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(OrchardPressScaleStyle())
 
@@ -713,10 +763,10 @@ public struct DynamicIslandPopoverCardView: View {
                             .foregroundStyle(palette.islandInk)
                             .frame(maxWidth: .infinity)
                             .frame(height: 30)
-                            .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(palette.islandWellBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                                    .strokeBorder(palette.islandRim, lineWidth: 1)
                             )
                     }
                     .buttonStyle(OrchardPressScaleStyle())
@@ -733,6 +783,15 @@ public struct DynamicIslandPopoverCardView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(palette.islandRim, lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.32), radius: 14, y: 6)
+        .shadow(
+            color: palette.isDark ? Color.black.opacity(0.45) : palette.ink.opacity(0.11),
+            radius: 15,
+            y: 6
+        )
+        .shadow(
+            color: palette.ink.opacity(palette.isDark ? 0.16 : 0.04),
+            radius: 3,
+            y: 1
+        )
     }
 }

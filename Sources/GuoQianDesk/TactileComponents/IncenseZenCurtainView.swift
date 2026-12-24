@@ -515,24 +515,29 @@ public struct FocusIncensePillStageView: View {
     }
 
     private var pillGlowGradient: LinearGradient {
+        let sAlpha = palette.isDark ? 0.34 : 0.20
+        let mAlpha = palette.isDark ? 0.42 : 0.24
+        let eAlpha = palette.isDark ? 0.18 : 0.10
         if elapsedRatio >= 0.995 {
             return LinearGradient(
-                colors: [
-                    palette.islandGlowStart.opacity(0.46),
-                    palette.islandGlowEnd.opacity(0.56)
+                stops: [
+                    .init(color: palette.islandGlowStart.opacity(sAlpha + 0.06), location: 0.0),
+                    .init(color: palette.islandGlowEnd.opacity(mAlpha + 0.06), location: 0.55),
+                    .init(color: palette.islandGlowEnd.opacity(mAlpha + 0.08), location: 0.98),
+                    .init(color: palette.islandGlowEnd.opacity(mAlpha + 0.08), location: 1.0)
                 ],
                 startPoint: .leading,
                 endPoint: .trailing
             )
         }
-        let r = min(max(elapsedRatio, 0.04), 0.98)
+        let r = min(max(elapsedRatio, 0.04), 0.97)
         let mid = max(0.01, r * 0.80)
         let fadeEnd = min(1.0, r + 0.18)
         return LinearGradient(
             stops: [
-                .init(color: palette.islandGlowStart.opacity(0.38), location: 0.0),
-                .init(color: palette.islandGlowEnd.opacity(0.46), location: mid),
-                .init(color: palette.islandGlowEnd.opacity(0.20), location: r),
+                .init(color: palette.islandGlowStart.opacity(sAlpha), location: 0.0),
+                .init(color: palette.islandGlowEnd.opacity(mAlpha), location: mid),
+                .init(color: palette.islandGlowEnd.opacity(eAlpha), location: r),
                 .init(color: .clear, location: fadeEnd)
             ],
             startPoint: .leading,
@@ -542,15 +547,15 @@ public struct FocusIncensePillStageView: View {
 
     public var body: some View {
         ZStack {
-            Capsule()
+            Capsule(style: .circular)
                 .fill(palette.islandBg)
 
-            Capsule()
+            Capsule(style: .circular)
                 .fill(pillGlowGradient)
 
             HStack(spacing: 6) {
                 Circle()
-                    .fill(palette.islandGlowEnd)
+                    .fill(palette.isDark ? palette.islandGlowEnd : palette.islandGlowStart)
                     .frame(width: 6.5, height: 6.5)
 
                 Text(boundTaskTitle?.isEmpty == false ? boundTaskTitle! : "专注中")
@@ -563,7 +568,7 @@ public struct FocusIncensePillStageView: View {
                 Text(countdownText)
                     .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(palette.islandGlowEnd)
+                    .foregroundStyle(palette.isDark ? palette.islandGlowEnd : palette.islandGlowStart)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .contentTransition(reduceMotion ? .identity : .numericText())
@@ -575,12 +580,12 @@ public struct FocusIncensePillStageView: View {
                     } label: {
                         Text("展开")
                             .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: "#111312"))
+                            .foregroundStyle(palette.onBrand)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 6.5)
                             .padding(.vertical, 2.5)
-                            .background(palette.islandInk, in: Capsule())
+                            .background(palette.brand, in: Capsule())
                     }
                     .buttonStyle(OrchardPressScaleStyle())
                 }

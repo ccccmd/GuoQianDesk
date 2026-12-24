@@ -654,7 +654,7 @@ public struct OrchardMenuBarQuickPopoverView: View {
                 OrchardButton(
                     confirmQuit ? "确认退出" : "退出",
                     systemImage: "power",
-                    variant: confirmQuit ? .primaryVermilion : .secondaryPaper,
+                    variant: confirmQuit ? .dangerConfirm : .secondaryPaper,
                     compact: true,
                     palette: palette
                 ) {
