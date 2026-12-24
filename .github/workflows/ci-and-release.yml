@@ -29,6 +29,7 @@ jobs:
       - name: Download Windows & macOS artifacts from source run and upload to Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.release_tag }}
           RUN_ID: ${{ inputs.source_run_id }}
         run: |
