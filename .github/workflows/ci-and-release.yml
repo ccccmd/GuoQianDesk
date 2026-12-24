@@ -7,17 +7,53 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag (e.g. v3.0.1) to attach existing run artifacts to'
+        required: false
+        type: string
+      source_run_id:
+        description: 'Optional existing workflow run ID containing built artifacts'
+        required: false
+        type: string
 
 jobs:
+  attach-existing-artifacts:
+    name: Attach Existing CI Artifacts to Release
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && inputs.source_run_id != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download Windows & macOS artifacts from source run and upload to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+          RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          mkdir -p release-assets
+          gh run download "$RUN_ID" -n GuoQianDesk-Windows-x64 -D release-assets
+          gh run download "$RUN_ID" -n GuoQianDesk-macOS-arm64 -D release-assets || true
+          ls -lh release-assets
+          gh release upload "$TAG" release-assets/GuoQianDesk-* --clobber
+
   build-macos:
     name: Build, Test & Package macOS (arm64)
-    runs-on: macos-15
+    if: !(github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && inputs.source_run_id != '')
+    runs-on: macos-14
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check Swift toolchain
-        run: swift --version
+      - name: Select Xcode 16 (Swift 6)
+        run: |
+          if [ -d "/Applications/Xcode_16.2.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_16.2.app
+          elif [ -d "/Applications/Xcode_16.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_16.app
+          fi
+          swift --version
 
       - name: Run macOS domain & SQLite test suite
         run: swift run GuoQianDeskTestRunner
@@ -35,6 +71,7 @@ jobs:
 
   build-windows:
     name: Build, Test, Snapshot & Package Windows (x64)
+    if: !(github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && inputs.source_run_id != '')
     runs-on: windows-latest
     steps:
       - name: Checkout repository
