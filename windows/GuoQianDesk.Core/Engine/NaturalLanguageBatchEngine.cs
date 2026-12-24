@@ -433,12 +433,12 @@ namespace GuoQianDesk.Core.Engine
 
                 int od = OverdueDays(task, todayYmd, tz);
                 string reason = od > 0
-                    ? $"积压 {od} 天优先清酸，避开已有会议空窗"
+                    ? $"已逾期 {od} 天优先安排，避开已有日程"
                     : (task.Priority >= 2
-                        ? "急件优先卡位最近整块空闲时段"
+                        ? "紧急事项优先排入最近整块空闲时段"
                         : (task.FruitKind == FruitKind.Tanghulu
-                            ? "项目主线任务，安排完整专注时间盒"
-                            : "穿插填入日程空隙，节奏张弛有度"));
+                            ? "项目重点任务，预留完整专注时间"
+                            : "安排在日程空隙，节奏从容"));
 
                 proposed.Add(new DailyPlanSlot
                 {

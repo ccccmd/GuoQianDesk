@@ -591,21 +591,40 @@ public struct ChainSkewerBadgeView: View {
     }
 
     public var body: some View {
+        let count = min(max(1, chain.total), 4)
+        let litUpTo = min(count, max(1, chain.pos))
         Button {
             HapticsEngine.tick()
             showChainPopover.toggle()
         } label: {
-            HStack(spacing: 3) {
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 7.5, weight: .bold))
+            // 严守 `AGENTS.md`：延续链徽标画成竹签穿果 `◎●○ 2/3`（走到第几颗就亮几颗、当前这颗加朱砂圈，不垫灰胶囊底）
+            HStack(spacing: 3.5) {
+                ZStack {
+                    Capsule()
+                        .fill(palette.stickCore)
+                        .frame(width: CGFloat(count) * 9 + 4, height: 1.7)
+                    HStack(spacing: 2) {
+                        ForEach(1...count, id: \.self) { idx in
+                            let isLit = (idx <= litUpTo)
+                            let isCurrent = (idx == litUpTo)
+                            Circle()
+                                .fill(isLit ? palette.fruitFill(fruit) : palette.fruitLineFill(fruit))
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        isCurrent ? palette.brand : (isLit ? palette.fruitDeep(fruit) : palette.fruitCat(fruit)),
+                                        lineWidth: isCurrent ? 1.5 : 1.1
+                                    )
+                                )
+                                .frame(width: 7.2, height: 7.2)
+                        }
+                    }
+                }
                 Text("\(chain.pos)/\(chain.total)")
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
+                    .foregroundStyle(palette.inkSoft)
             }
-            .foregroundStyle(palette.inkSoft)
-            .padding(.horizontal, 5.5)
-            .padding(.vertical, 1.5)
-            .background(palette.trayBg, in: Capsule())
+            .padding(.horizontal, 2)
         }
         .buttonStyle(.plain)
         .help("顺序任务 第 \(chain.pos)/\(chain.total) 步（点击查看全部或添加下一步）")
@@ -746,9 +765,10 @@ public struct ChainSkewerBadgeView: View {
                     }
 
                     OrchardButton(
-                        isAtTail ? "添加下一步" : "加到最后一步",
+                        isAtTail ? "添加下一步" : "接到链尾",
                         variant: .primaryVermilion,
                         compact: true,
+                        isDisabled: nextTailTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                         palette: palette
                     ) {
                         let t = nextTailTitle.trimmingCharacters(in: .whitespacesAndNewlines)

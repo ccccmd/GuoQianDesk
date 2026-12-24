@@ -3,7 +3,7 @@ import Foundation
 import GuoQianDeskCore
 import SwiftUI
 
-/// AppKit 原生 `NSVisualEffectView` 毛玻璃桥接：提供纯净现代桌面磨砂透射。
+/// AppKit 原生 `NSVisualEffectView` 毛玻璃桥接（带幂等更新守卫，避免窗口缩放期间重复脏化 `CABackdropLayer`）。
 public struct NativeVisualEffectBlur: NSViewRepresentable {
     public var material: NSVisualEffectView.Material
     public var blendingMode: NSVisualEffectView.BlendingMode
@@ -29,16 +29,26 @@ public struct NativeVisualEffectBlur: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-        nsView.state = .followsWindowActiveState
-        nsView.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        if nsView.material != material {
+            nsView.material = material
+        }
+        if nsView.blendingMode != blendingMode {
+            nsView.blendingMode = blendingMode
+        }
+        if nsView.state != .followsWindowActiveState {
+            nsView.state = .followsWindowActiveState
+        }
+        let targetAppearance: NSAppearance.Name = isDark ? .darkAqua : .aqua
+        if nsView.appearance?.name != targetAppearance {
+            nsView.appearance = NSAppearance(named: targetAppearance)
+        }
     }
 }
 
-/// 现代极简纯粹磨砂卡片基底（`Atlas` 浅色 / `Lumina` 深色）：
-/// - 去除宣纸短纤、汝窑开片、竹帘纹、洒金曲尺、窗棂竹影与飘雪粒子，零持续 GPU 开销；
-/// - 仅保留原生毛玻璃 + 纯净低彩度表面 + `1pt` 极细边框。
+/// 三层精密光学桌面卡片基底（`Orchard Precision Matte & Glass Surface`）：
+/// - 真实响应 `72%–98%` 窗口不透明度滑轨（无死区钳制）；
+/// - 顶缘温润天光微渐变（开启「丰富光影」时注入柔和主题色微晕，「纯净省电」时保持纯粹哑光瓷面）；
+/// - 双线精密光学包边（外层 `0.8pt` 收轮廓细边 + 内层 `1pt` 顶部受光高光唇线）。
 public struct XuanGlassCardSurface: View {
     public let palette: OrchardPalette
     public let themeStyle: WorkspaceCoordinator.ThemeStyle
@@ -73,13 +83,14 @@ public struct XuanGlassCardSurface: View {
     }
 
     private var effectiveSurfaceAlpha: Double {
+        let clamped = min(0.99, max(0.70, paperOpacity))
         switch themeStyle {
         case .morningGlass:
-            return max(0.76, paperOpacity - 0.08)
+            return max(0.68, clamped - 0.04)
         case .emberNight, .indigoStarlight:
-            return max(0.90, paperOpacity)
+            return max(0.76, clamped)
         case .solarPaper, .bambooGrove, .festiveGilded:
-            return max(0.88, paperOpacity)
+            return max(0.72, clamped)
         }
     }
 
@@ -97,34 +108,57 @@ public struct XuanGlassCardSurface: View {
             )
 
             palette.bg.opacity(effectiveSurfaceAlpha)
+
+            // 顶部器物受光微梯度（「丰富光影」态叠加柔和天光色晕，赋予桌面卡片细腻层次感而不花哨）
+            LinearGradient(
+                stops: [
+                    .init(
+                        color: (visualIntensity == .full
+                            ? palette.brandSoft.opacity(palette.isDark ? 0.22 : 0.34)
+                            : palette.cardRaised.opacity(palette.isDark ? 0.08 : 0.38)),
+                        location: 0.0
+                    ),
+                    .init(
+                        color: palette.cardRaised.opacity(palette.isDark ? 0.02 : 0.14),
+                        location: 0.24
+                    ),
+                    .init(color: .clear, location: 0.56)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .allowsHitTesting(false)
         }
         .clipShape(shape)
+        // 外层精密轮廓收边
         .overlay(
             shape.strokeBorder(
-                palette.isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.075),
-                lineWidth: 1
+                palette.isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.085),
+                lineWidth: 0.9
             )
             .allowsHitTesting(false)
         )
+        // 内层顶部光学受光高光唇线
         .overlay(
             shape.strokeBorder(
                 LinearGradient(
-                    colors: [
-                        Color.white.opacity(palette.isDark ? 0.07 : 0.72),
-                        .clear
+                    stops: [
+                        .init(color: Color.white.opacity(palette.isDark ? 0.11 : 0.86), location: 0.0),
+                        .init(color: Color.white.opacity(palette.isDark ? 0.03 : 0.22), location: 0.35),
+                        .init(color: Color.clear, location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 ),
-                lineWidth: 0.75
+                lineWidth: 0.85
             )
-            .padding(0.5)
+            .padding(0.55)
             .allowsHitTesting(false)
         )
     }
 }
 
-/// 现代极简空表面占位层（兼容二级弹窗调用，不再叠加任何古风纹理或曲尺框线）
+/// 二级弹窗顶缘柔和光晕修饰层
 public struct OrchardMaterialMotifOverlay: View {
     public let palette: OrchardPalette
     public var showCornerFrame: Bool = false
@@ -141,7 +175,15 @@ public struct OrchardMaterialMotifOverlay: View {
     }
 
     public var body: some View {
-        EmptyView()
+        LinearGradient(
+            colors: [
+                palette.cardRaised.opacity(palette.isDark ? 0.06 : 0.32),
+                .clear
+            ],
+            startPoint: .top,
+            endPoint: .center
+        )
+        .allowsHitTesting(false)
     }
 }
 

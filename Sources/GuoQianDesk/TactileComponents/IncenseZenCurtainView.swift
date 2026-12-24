@@ -180,9 +180,9 @@ public struct IncenseZenCurtainView: View {
 
     public var body: some View {
         ZStack {
-            // 1. 六色东方文房器物沉静底幕（附纸/釉/漆专属肌理）
+            // 1. 六色东方文房器物沉静底幕（100% 不透明遮蔽底层文字透影，附纸/釉/漆专属肌理）
             RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous)
-                .fill(palette.bg.opacity(0.96))
+                .fill(palette.bg)
             OrchardMaterialMotifOverlay(palette: palette, showCornerFrame: true, cornerRadius: OrchardRadius.l)
                 .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous))
 
@@ -361,10 +361,11 @@ public struct IncenseZenCurtainView: View {
                     OrchardButton(
                         confirmStop ? "再点结束本次专注" : "结束专注",
                         systemImage: confirmStop ? "stop.fill" : nil,
-                        variant: confirmStop ? .primaryVermilion : .secondaryPaper,
+                        variant: confirmStop ? .dangerConfirm : .secondaryPaper,
                         compact: true,
                         palette: palette
                     ) {
+                        if NSApp.currentEvent?.type == .keyDown && NSApp.currentEvent?.isARepeat == true { return }
                         if !confirmStop {
                             confirmStop = true
                             Task { @MainActor in
@@ -548,7 +549,7 @@ public struct FocusIncensePillStageView: View {
     public var body: some View {
         ZStack {
             Capsule(style: .circular)
-                .fill(palette.islandBg)
+                .fill(palette.islandBg.opacity(max(0.76, paperOpacity)))
 
             Capsule(style: .circular)
                 .fill(pillGlowGradient)
@@ -563,31 +564,39 @@ public struct FocusIncensePillStageView: View {
                     .foregroundStyle(palette.islandInk)
                     .lineLimit(1)
 
-                Spacer(minLength: 2)
+                Spacer(minLength: 4)
 
-                Text(countdownText)
-                    .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(palette.isDark ? palette.islandGlowEnd : palette.islandGlowStart)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .contentTransition(reduceMotion ? .identity : .numericText())
+                // 悬停时原位将倒计时平滑切换为「展开」胶囊，零水平文字挤压跳变
+                ZStack(alignment: .trailing) {
+                    Text(countdownText)
+                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.isDark ? palette.islandGlowEnd : palette.islandGlowStart)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .contentTransition(reduceMotion ? .identity : .numericText())
+                        .opacity(isHovered ? 0.0 : 1.0)
 
-                if isHovered {
                     Button {
                         HapticsEngine.snap()
                         onExpandBack()
                     } label: {
-                        Text("展开")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(palette.onBrand)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2.5)
-                            .background(palette.brand, in: Capsule())
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 8.5, weight: .bold))
+                            Text("展开")
+                                .font(.system(size: 9.5, weight: .bold))
+                        }
+                        .foregroundStyle(palette.onBrand)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3)
+                        .background(palette.brand, in: Capsule())
                     }
                     .buttonStyle(OrchardPressScaleStyle())
+                    .opacity(isHovered ? 1.0 : 0.0)
+                    .allowsHitTesting(isHovered)
                 }
             }
             .padding(.horizontal, 12)
@@ -595,7 +604,7 @@ public struct FocusIncensePillStageView: View {
         .frame(width: 186, height: 38)
         .overlay(
             Capsule()
-                .strokeBorder(palette.islandRim, lineWidth: 1)
+                .strokeBorder(isHovered ? palette.brand.opacity(0.65) : palette.islandRim, lineWidth: 1)
         )
         .onHover { h in
             withAnimation(.easeInOut(duration: 0.16)) {

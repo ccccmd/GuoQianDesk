@@ -722,6 +722,20 @@ namespace GuoQianDesk.Core.Models
         [JsonPropertyName("updated_at")] public string UpdatedAt { get; set; } = "";
     }
 
+    public enum PrimaryWorkspaceTab
+    {
+        Today,
+        Schedule,
+        Lists
+    }
+
+    public enum ScheduleLens
+    {
+        MonthSplit,
+        Timeline,
+        Upcoming14
+    }
+
     public enum EisenhowerQuadrant
     {
         UrgentImportant,
@@ -742,18 +756,18 @@ namespace GuoQianDesk.Core.Models
 
         public static string Title(this EisenhowerQuadrant q) => q switch
         {
-            EisenhowerQuadrant.UrgentImportant => "要务急办",
-            EisenhowerQuadrant.NotUrgentImportant => "笃行蓄力",
-            EisenhowerQuadrant.UrgentNotImportant => "速决杂务",
-            _ => "从容日常"
+            EisenhowerQuadrant.UrgentImportant => "重要且紧急",
+            EisenhowerQuadrant.NotUrgentImportant => "重要不紧急",
+            EisenhowerQuadrant.UrgentNotImportant => "紧急不重要",
+            _ => "常规小事"
         };
 
         public static string Subtitle(this EisenhowerQuadrant q) => q switch
         {
-            EisenhowerQuadrant.UrgentImportant => "重要且紧急",
-            EisenhowerQuadrant.NotUrgentImportant => "重要不紧急",
-            EisenhowerQuadrant.UrgentNotImportant => "紧急不重要",
-            _ => "不重要不紧急"
+            EisenhowerQuadrant.UrgentImportant => "优先处理",
+            EisenhowerQuadrant.NotUrgentImportant => "安排整块时间",
+            EisenhowerQuadrant.UrgentNotImportant => "尽快顺手做完",
+            _ => "空闲时批量处理"
         };
 
         public static FruitKind RepresentativeFruit(this EisenhowerQuadrant q) => q switch

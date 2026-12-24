@@ -89,37 +89,27 @@ namespace GuoQianDesk.Windows.Views
             mainRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             mainRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            // 1. 左侧 16px 温润圆环勾选框（完成态静谧青玉浅底，两拍原地弹亮 -> 沉底过渡）
-            Color ringTint = task.FruitKind is FruitKind rfk
-                ? palette.FruitFill(rfk)
-                : (!string.IsNullOrEmpty(task.List?.Color) ? OrchardTheme.Hex(task.List!.Color) : palette.LineStrong);
+            // 1. 左侧单果即勾选框（严守 AGENTS.md：四果用 18px 线稿未做 / 实色已完成，收集箱与自建清单用带色环 / -3.5° 墨印，绝不出现圆圈+小果双重圆）
+            FruitKind? rowFruit = (!isDone && overdueDays > 0 && task.FruitKind == null)
+                ? FruitKind.Lemon
+                : task.FruitKind;
 
-            Border BuildCompletedCircle() => new Border
-            {
-                Width = 16,
-                Height = 16,
-                CornerRadius = new CornerRadius(8),
-                Background = OrchardTheme.Brush(palette.CompletedFill),
-                BorderBrush = OrchardTheme.Brush(palette.CompletedStroke),
-                BorderThickness = new Thickness(1),
-                Child = OrchardTheme.CreateVectorIcon(VectorIconKind.Checkmark, 8.5, palette.StatusJade, 2.0)
-            };
+            FrameworkElement BuildCheckVisual(bool doneState) => rowFruit is FruitKind rfk
+                ? FruitVectorRenderer.CreateFruitEmblem(
+                    rfk,
+                    18.0,
+                    doneState ? FruitVisualMode.Flat : FruitVisualMode.Line,
+                    palette,
+                    solo: true)
+                : FruitVectorRenderer.CreatePlainRingOrStamp(
+                    16.5,
+                    doneState,
+                    task.List?.Color,
+                    palette);
 
-            var checkHost = new Grid { Width = 16, Height = 16 };
-            FrameworkElement checkVisual = isDone
-                ? BuildCompletedCircle()
-                : new Border
-                {
-                    Width = 16,
-                    Height = 16,
-                    CornerRadius = new CornerRadius(8),
-                    Background = OrchardTheme.Brush(palette.Card, 0.45),
-                    BorderBrush = OrchardTheme.Brush(ringTint, palette.IsDark ? 0.58 : 0.48),
-                    BorderThickness = new Thickness(1.45)
-                };
-
+            var checkHost = new Grid { Width = 19, Height = 19 };
             checkHost.Opacity = task.VirtualOccurrence ? 0.42 : 1.0;
-            checkHost.Children.Add(checkVisual);
+            checkHost.Children.Add(BuildCheckVisual(isDone));
 
             static (double Nx, double Ny) ComputeCheckboxNormOrigin(FrameworkElement sourceEl, FrameworkElement? root)
             {
@@ -153,12 +143,12 @@ namespace GuoQianDesk.Windows.Views
                     if (!isDone && !OrchardTheme.ReduceMotion)
                     {
                         checkHost.Children.Clear();
-                        var litCircle = BuildCompletedCircle();
-                        var st = new ScaleTransform(0.65, 0.65);
-                        litCircle.RenderTransformOrigin = new Point(0.5, 0.5);
-                        litCircle.RenderTransform = st;
-                        checkHost.Children.Add(litCircle);
-                        var bounce = new System.Windows.Media.Animation.DoubleAnimation(0.65, 1.0, TimeSpan.FromMilliseconds(150))
+                        var litEmblem = BuildCheckVisual(true);
+                        var st = new ScaleTransform(0.68, 0.68);
+                        litEmblem.RenderTransformOrigin = new Point(0.5, 0.5);
+                        litEmblem.RenderTransform = st;
+                        checkHost.Children.Add(litEmblem);
+                        var bounce = new System.Windows.Media.Animation.DoubleAnimation(0.68, 1.0, TimeSpan.FromMilliseconds(155))
                         {
                             EasingFunction = new System.Windows.Media.Animation.BackEase { Amplitude = 0.28, EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
                         };
@@ -180,7 +170,7 @@ namespace GuoQianDesk.Windows.Views
             Grid.SetColumn(checkBtn, 0);
             mainRow.Children.Add(checkBtn);
 
-            // 2. 11px 四果微标 + 标题 + 扁平子任务进度胶囊
+            // 2. 标题 + 紧跟标题末尾的竹签子任务进度与顺序链徽标（直接将 TextBlock 作为 InlineTrailingPanel 首元素，确保有限宽度下省略号生效！）
             var centerCol = new StackPanel
             {
                 Tag = isSyntheticLog ? null : "GQ_Interactive",
@@ -191,15 +181,6 @@ namespace GuoQianDesk.Windows.Views
             };
 
             var titleWrap = new InlineTrailingPanel();
-
-            var leadTitleGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            if (task.FruitKind is FruitKind mfk)
-            {
-                var microFruit = FruitVectorRenderer.CreateFruitEmblem(mfk, 11, FruitVisualMode.Flat, palette, solo: true, tiny: true);
-                microFruit.Opacity = isDone ? 0.42 : 0.96;
-                microFruit.Margin = new Thickness(0, 0, 5, 0);
-                leadTitleGroup.Children.Add(microFruit);
-            }
 
             var titleTb = new TextBlock
             {
@@ -214,29 +195,19 @@ namespace GuoQianDesk.Windows.Views
             if (isDone)
                 titleTb.TextDecorations = TextDecorations.Strikethrough;
             titleTbRef = titleTb;
-            leadTitleGroup.Children.Add(titleTb);
-            titleWrap.Children.Add(leadTitleGroup);
+            titleWrap.Children.Add(titleTb);
 
             var inlineBadges = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             if (task.Subtasks.Total > 0 && !isSyntheticLog)
             {
-                var miniPill = new Border
-                {
-                    CornerRadius = new CornerRadius(8),
-                    Background = OrchardTheme.Brush(palette.TrayBg),
-                    Padding = new Thickness(5.5, 1, 5.5, 1),
-                    Child = new TextBlock
-                    {
-                        Text = $"{task.Subtasks.Done}/{task.Subtasks.Total}",
-                        FontFamily = OrchardTheme.MonoFont,
-                        FontSize = 9.5,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = OrchardTheme.Brush(allSubtasksCleared ? palette.StatusJade : palette.InkSoft)
-                    }
-                };
+                var miniSkewer = FruitVectorRenderer.CreateMiniSubtaskSkewerBadge(
+                    task.Subtasks.Done,
+                    task.Subtasks.Total,
+                    task.FruitKind ?? FruitKind.Tanghulu,
+                    palette);
                 var subToggleBtn = OrchardTheme.CreateBareButton(
-                    miniPill,
-                    "展开/收起子任务",
+                    miniSkewer,
+                    "展开 / 收起子任务串",
                     onClick: onToggleExpandSubtasks);
                 subToggleBtn.Margin = new Thickness(5, 0, 0, 0);
                 inlineBadges.Children.Add(subToggleBtn);
@@ -333,7 +304,7 @@ namespace GuoQianDesk.Windows.Views
                 };
                 serveRow.Children.Add(new TextBlock
                 {
-                    Text = isPendingServeSetup ? "发球定拍：" : "发球：",
+                    Text = isPendingServeSetup ? "设置周期：" : "重复：",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.2,
                     FontWeight = isPendingServeSetup ? FontWeights.Bold : FontWeights.Medium,
@@ -363,7 +334,7 @@ namespace GuoQianDesk.Windows.Views
                     };
                     serveRow.Children.Add(OrchardTheme.CreateBareButton(
                         spPill,
-                        $"赋予「{capturedPreset.Label()}」循环发球节奏",
+                        $"设为「{capturedPreset.Label()}」重复习惯",
                         onClick: () => onApplyServePreset(capturedPreset)));
                 }
                 centerCol.Children.Add(serveRow);
@@ -397,21 +368,29 @@ namespace GuoQianDesk.Windows.Views
             };
             if (!isSyntheticLog)
             {
+                var focusToolBtn = CreateRowQuickToolButton(
+                    VectorIconKind.PlayFilled,
+                    "以此任务开始番茄专注",
+                    palette,
+                    onFocusTask);
+                hoverTools.Children.Add(focusToolBtn);
+
                 if (task.Subtasks.Total == 0)
                 {
-                    hoverTools.Children.Add(CreateRowQuickToolButton(
+                    var subBtn = CreateRowQuickToolButton(
                         VectorIconKind.SubtaskIndent,
-                        "添加子任务竹签串",
+                        "添加子任务",
                         palette,
-                        onToggleExpandSubtasks));
+                        onToggleExpandSubtasks);
+                    subBtn.Margin = new Thickness(3, 0, 0, 0);
+                    hoverTools.Children.Add(subBtn);
                 }
                 var editToolBtn = CreateRowQuickToolButton(
-                    VectorIconKind.SlidersEdit,
-                    "编辑或用软胶橡皮擦抹去",
+                    VectorIconKind.Ellipsis,
+                    "编辑任务详情与更多操作",
                     palette,
                     onOpenEditor);
-                if (task.Subtasks.Total == 0)
-                    editToolBtn.Margin = new Thickness(3, 0, 0, 0);
+                editToolBtn.Margin = new Thickness(3, 0, 0, 0);
                 hoverTools.Children.Add(editToolBtn);
             }
             rightHost.Children.Add(hoverTools);
@@ -523,13 +502,15 @@ namespace GuoQianDesk.Windows.Views
                     Margin = new Thickness(0, 0, 8, 6)
                 };
 
+                // 竖竹签脊线贯穿子任务果标（严守 AGENTS.md）
                 var spineGrid = new Grid();
                 spineGrid.Children.Add(new Border
                 {
-                    Width = 1,
-                    Background = OrchardTheme.Brush(palette.LineStrong, 0.65),
+                    Width = 2.0,
+                    CornerRadius = new CornerRadius(1.0),
+                    Background = OrchardTheme.Brush(palette.StickCore),
                     HorizontalAlignment = HorizontalAlignment.Left,
-                    Margin = new Thickness(14, 2, 0, 2)
+                    Margin = new Thickness(18, 3, 0, 3)
                 });
 
                 var subListStack = new StackPanel { Orientation = Orientation.Vertical };
@@ -799,47 +780,47 @@ namespace GuoQianDesk.Windows.Views
                     li.Click += (_, _) => onMoveList(capturedList.Id);
                     moveSubMenu.Items.Add(li);
                 }
-                var toInbox = new MenuItem { Header = "移回收集箱（无果篮）" };
+                var toInbox = new MenuItem { Header = "移回收集箱" };
                 toInbox.Click += (_, _) => onMoveList(null);
                 moveSubMenu.Items.Add(toInbox);
                 ctxMenu.Items.Add(moveSubMenu);
 
-                var expSub = new MenuItem { Header = isSubtasksExpanded ? "收起子任务串" : "展开子任务串" };
+                var expSub = new MenuItem { Header = isSubtasksExpanded ? "收起子任务" : "展开子任务" };
                 expSub.Click += (_, _) => onToggleExpandSubtasks();
                 ctxMenu.Items.Add(expSub);
 
-                var focusItem = new MenuItem { Header = "设为此轮番茄专注目标" };
+                var focusItem = new MenuItem { Header = "开始专注计时" };
                 focusItem.Click += (_, _) => onFocusTask();
                 ctxMenu.Items.Add(focusItem);
 
                 if (onPinAsCountdown != null)
                 {
-                    var pinCd = new MenuItem { Header = "设为置顶吉日倒数签" };
+                    var pinCd = new MenuItem { Header = "设为倒数日" };
                     pinCd.Click += (_, _) => onPinAsCountdown();
                     ctxMenu.Items.Add(pinCd);
                 }
 
                 if (readyToSealTanghulu && onSealProject != null)
                 {
-                    var sealMi = new MenuItem { Header = "拔签盖「收」印 · 挂入陈列架" };
+                    var sealMi = new MenuItem { Header = "完成并归档项目" };
                     sealMi.Click += (_, _) => onSealProject();
                     ctxMenu.Items.Add(sealMi);
                 }
 
                 if (!isDone && !task.ParentId.HasValue && onSliceLemonIcebreaker != null)
                 {
-                    var sliceMi = new MenuItem { Header = "切一刀 · 5m 破冰首步" };
+                    var sliceMi = new MenuItem { Header = "拆出 5 分钟第一步" };
                     sliceMi.Click += (_, _) => onSliceLemonIcebreaker(false);
                     ctxMenu.Items.Add(sliceMi);
                 }
 
-                var editItem = new MenuItem { Header = "编辑详情…" };
+                var editItem = new MenuItem { Header = "编辑任务详情…" };
                 editItem.Click += (_, _) => onOpenEditor();
                 ctxMenu.Items.Add(editItem);
 
                 ctxMenu.Items.Add(new Separator());
 
-                var delItem = new MenuItem { Header = "抹去任务（可摘回）" };
+                var delItem = new MenuItem { Header = "删除任务（可撤销）" };
                 delItem.Click += (_, _) => onEraseDelete();
                 ctxMenu.Items.Add(delItem);
             }
@@ -946,32 +927,37 @@ namespace GuoQianDesk.Windows.Views
             {
                 Text = $"{(isShowingFolded ? "▾" : "▸")} 已完成 {foldedCount} 项",
                 FontFamily = OrchardTheme.PrimaryFont,
-                FontSize = 10.5,
-                FontWeight = FontWeights.Medium,
-                Foreground = OrchardTheme.Brush(palette.InkFaint),
+                FontSize = 10.2,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = OrchardTheme.Brush(palette.InkSoft),
                 VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(labelTb, 0);
             row.Children.Add(labelTb);
 
-            var toggleBtn = OrchardTheme.CreateBareButton(
-                new TextBlock
-                {
-                    Text = isShowingFolded ? "收起" : "展开",
-                    FontFamily = OrchardTheme.PrimaryFont,
-                    FontSize = 10,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = OrchardTheme.Brush(palette.InkSoft)
-                },
-                onClick: onToggleShow);
-            Grid.SetColumn(toggleBtn, 1);
-            row.Children.Add(toggleBtn);
-
-            return new Border
+            var hintTb = new TextBlock
             {
-                Padding = new Thickness(6, 7, 6, 7),
+                Text = isShowingFolded ? "收起" : "展开",
+                FontFamily = OrchardTheme.PrimaryFont,
+                FontSize = 9.6,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = OrchardTheme.Brush(palette.InkFaint),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(hintTb, 1);
+            row.Children.Add(hintTb);
+
+            var bar = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Background = Brushes.Transparent,
+                Padding = new Thickness(6, 5, 6, 5),
+                Margin = new Thickness(0, 4, 0, 1),
                 Child = row
             };
+            bar.MouseEnter += (_, _) => bar.Background = OrchardTheme.Brush(palette.WellBg);
+            bar.MouseLeave += (_, _) => bar.Background = Brushes.Transparent;
+            return OrchardTheme.CreateBareButton(bar, isShowingFolded ? "收起已完成事项" : "展开查看已完成事项", onClick: onToggleShow);
         }
     }
 
@@ -1058,7 +1044,7 @@ namespace GuoQianDesk.Windows.Views
             };
             Closed += (_, _) => _discardResetTimer.Stop();
 
-            Title = "编辑果签";
+            Title = "编辑任务";
             Width = 316;
             SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None;
@@ -1150,7 +1136,7 @@ namespace GuoQianDesk.Windows.Views
 
             var headTb = new TextBlock
             {
-                Text = "编辑果签",
+                Text = "编辑任务",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 12.5,
                 FontWeight = FontWeights.Bold,
@@ -1189,59 +1175,30 @@ namespace GuoQianDesk.Windows.Views
             topGrid.Children.Add(closeBtn);
             col.Children.Add(topGrid);
 
-            // 标题框
-            var titleBox = new TextBox
-            {
-                Text = _titleValue,
-                FontFamily = OrchardTheme.PrimaryFont,
-                FontSize = 12,
-                Foreground = OrchardTheme.Brush(_palette.Ink),
-                CaretBrush = OrchardTheme.Brush(_palette.Brand),
-                Background = OrchardTheme.Brush(_palette.CardRaised),
-                BorderBrush = OrchardTheme.Brush(_palette.LineStrong),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(7, 5, 7, 5)
-            };
+            // 标题框（圆角容器零直角穿刺）
+            var (titleHost, titleBox) = OrchardTheme.CreateRoundedTextBoxHost(_titleValue, _palette, "任务标题");
+            titleBox.FontSize = 12;
+            titleBox.FontWeight = FontWeights.SemiBold;
             titleBox.TextChanged += (_, _) =>
             {
                 _titleValue = titleBox.Text;
                 if (_confirmDiscard) _confirmDiscard = false;
             };
-            col.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(6),
-                Margin = new Thickness(0, 0, 0, 6),
-                Child = titleBox
-            });
+            titleHost.Margin = new Thickness(0, 0, 0, 6);
+            col.Children.Add(titleHost);
 
-            // 备注框
-            var notesBox = new TextBox
-            {
-                Text = _notesValue,
-                FontFamily = OrchardTheme.PrimaryFont,
-                FontSize = 11,
-                Foreground = OrchardTheme.Brush(_palette.InkSoft),
-                CaretBrush = OrchardTheme.Brush(_palette.Brand),
-                Background = OrchardTheme.Brush(_palette.CardRaised),
-                BorderBrush = OrchardTheme.Brush(_palette.Line),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(7, 4, 7, 4),
-                AcceptsReturn = true,
-                TextWrapping = TextWrapping.Wrap,
-                MinLines = 2,
-                MaxLines = 3
-            };
+            // 备注框（圆角容器零直角穿刺）
+            var (notesHost, notesBox) = OrchardTheme.CreateRoundedTextBoxHost(_notesValue, _palette, "备注（可选）", multiline: true, fixedHeight: 54);
+            notesBox.FontSize = 11;
+            notesBox.Foreground = OrchardTheme.Brush(_palette.InkSoft);
             notesBox.TextChanged += (_, _) =>
             {
                 _notesValue = notesBox.Text;
                 if (_confirmDiscard) _confirmDiscard = false;
             };
-            col.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(6),
-                Margin = new Thickness(0, 0, 0, 8),
-                Child = notesBox
-            });
+            notesHost.BorderBrush = OrchardTheme.Brush(_palette.Line);
+            notesHost.Margin = new Thickness(0, 0, 0, 8);
+            col.Children.Add(notesHost);
 
             // 清单选择（收集箱 + 四果实色 Flat + 全体自建清单）
             var listScroller = new ScrollViewer
@@ -2054,13 +2011,13 @@ namespace GuoQianDesk.Windows.Views
                     RebuildUi();
                 }));
 
-            // 光影意境浓度档位切换
+            // 界面光影与微动效切换
             var intensityRow = new Grid { Margin = new Thickness(0, 8, 0, 0) };
             intensityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             intensityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             intensityRow.Children.Add(new TextBlock
             {
-                Text = "光影意境浓度（晴窗竹影 · 节气微粒 · 水墨洇染）",
+                Text = "界面光影与微动效",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 11,
                 FontWeight = FontWeights.Medium,
@@ -2069,12 +2026,12 @@ namespace GuoQianDesk.Windows.Views
             });
             var intPills = new StackPanel { Orientation = Orientation.Horizontal };
             intPills.Children.Add(BuildMiniActionPill(
-                "灵动满血",
+                "丰富光影",
                 palette,
                 _store.VisualIntensity == WorkspaceCoordinator.AmbientVisualIntensity.Full,
                 () => { _store.SetVisualIntensity(WorkspaceCoordinator.AmbientVisualIntensity.Full); RebuildUi(); }));
             var subtleBtn = BuildMiniActionPill(
-                "静谧微光",
+                "纯净省电",
                 palette,
                 _store.VisualIntensity == WorkspaceCoordinator.AmbientVisualIntensity.Subtle,
                 () => { _store.SetVisualIntensity(WorkspaceCoordinator.AmbientVisualIntensity.Subtle); RebuildUi(); });
@@ -2091,7 +2048,7 @@ namespace GuoQianDesk.Windows.Views
 
             var opLabel = new TextBlock
             {
-                Text = "壁纸透景",
+                Text = "窗口不透明度",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 11,
                 FontWeight = FontWeights.Medium,
@@ -2103,11 +2060,12 @@ namespace GuoQianDesk.Windows.Views
 
             var opValueTb = new TextBlock
             {
-                Text = $"{(int)Math.Round((1.0 - _store.PaperOpacity) * 100)}% 透",
+                Text = $"{(int)Math.Round(Math.Clamp(_store.PaperOpacity, 0.72, 0.98) * 100)}%",
                 FontFamily = OrchardTheme.MonoFont,
                 FontSize = 10.5,
-                Foreground = OrchardTheme.Brush(palette.InkFaint),
-                Width = 48,
+                FontWeight = FontWeights.Bold,
+                Foreground = OrchardTheme.Brush(palette.Ink),
+                Width = 42,
                 TextAlignment = TextAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -2116,16 +2074,16 @@ namespace GuoQianDesk.Windows.Views
 
             var slider = new Slider
             {
-                Minimum = 0.60,
+                Minimum = 0.72,
                 Maximum = 0.98,
-                Value = _store.PaperOpacity,
+                Value = Math.Clamp(_store.PaperOpacity, 0.72, 0.98),
                 Margin = new Thickness(10, 0, 8, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
             slider.ValueChanged += (_, e) =>
             {
                 _store.SetPaperOpacity(e.NewValue);
-                opValueTb.Text = $"{(int)Math.Round((1.0 - _store.PaperOpacity) * 100)}% 透";
+                opValueTb.Text = $"{(int)Math.Round(Math.Clamp(_store.PaperOpacity, 0.72, 0.98) * 100)}%";
             };
             Grid.SetColumn(slider, 1);
             opacityGrid.Children.Add(slider);
@@ -2136,7 +2094,7 @@ namespace GuoQianDesk.Windows.Views
             dialRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var dialText = new TextBlock
             {
-                Text = "专注默认时长（拨动或滚轮调节棘轮）",
+                Text = "默认专注时长",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 11,
                 FontWeight = FontWeights.Medium,
@@ -2146,15 +2104,43 @@ namespace GuoQianDesk.Windows.Views
             Grid.SetColumn(dialText, 0);
             dialRow.Children.Add(dialText);
 
-            var dialCtrl = TactileControlsBuilder.CreateHapticTimeDial(
-                _store.FocusDurationMinutes,
-                palette,
-                mins => _store.SetFocusDurationMinutes(mins));
-            Grid.SetColumn(dialCtrl, 1);
-            dialRow.Children.Add(dialCtrl);
+            var durControls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            foreach (int presetM in new[] { 15, 25, 45 })
+            {
+                int capM = presetM;
+                var pBtn = BuildMiniActionPill($"{capM}分", palette, _store.FocusDurationMinutes == capM, () =>
+                {
+                    _store.SetFocusDurationMinutes(capM);
+                    RebuildUi();
+                });
+                pBtn.Margin = new Thickness(0, 0, 4, 0);
+                durControls.Children.Add(pBtn);
+            }
+            durControls.Children.Add(BuildMiniActionPill("−", palette, false, () =>
+            {
+                _store.SetFocusDurationMinutes(Math.Max(5, _store.FocusDurationMinutes - 5));
+                RebuildUi();
+            }));
+            durControls.Children.Add(new TextBlock
+            {
+                Text = $"{_store.FocusDurationMinutes}分钟",
+                FontFamily = OrchardTheme.MonoFont,
+                FontSize = 10,
+                FontWeight = FontWeights.Bold,
+                Foreground = OrchardTheme.Brush(palette.Ink),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 6, 0)
+            });
+            durControls.Children.Add(BuildMiniActionPill("+", palette, false, () =>
+            {
+                _store.SetFocusDurationMinutes(Math.Min(90, _store.FocusDurationMinutes + 5));
+                RebuildUi();
+            }));
+            Grid.SetColumn(durControls, 1);
+            dialRow.Children.Add(durControls);
             sec1.Children.Add(dialRow);
 
-            bodyCol.Children.Add(WrapSectionBox("宣纸琉璃氛围与专注棘轮", sec1, palette));
+            bodyCol.Children.Add(WrapSectionBox("外观主题与窗口质感", sec1, palette));
 
             // Section 2: 数据存储模式双轨切换
             var sec2 = new StackPanel { Orientation = Orientation.Vertical };
@@ -2378,30 +2364,57 @@ namespace GuoQianDesk.Windows.Views
                     });
                 }
 
-                // 3D 鎏金果币入槽合并单机数据上云
-                onlineConnected.Children.Add(TactileControlsBuilder.CreateCoinSlotActionPill(
-                    "推动果币入匣 · 将单机数据合并上云",
-                    "单机果签已并入云匣",
-                    palette,
-                    _store.IsSyncing,
-                    async () =>
+                // 合并本机单机数据到云端（现代干净卡片 + 防连点保护）
+                var mergeRow = new Grid();
+                mergeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                mergeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var mergeInfo = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center };
+                mergeInfo.Children.Add(new TextBlock
+                {
+                    Text = "将本机单机数据合并到云端",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = OrchardTheme.Brush(palette.Ink)
+                });
+                mergeInfo.Children.Add(new TextBlock
+                {
+                    Text = "保留云端记录，仅上传本机尚未同步的任务与清单",
+                    FontFamily = OrchardTheme.PrimaryFont,
+                    FontSize = 9.2,
+                    Foreground = OrchardTheme.Brush(palette.InkFaint)
+                });
+                mergeRow.Children.Add(mergeInfo);
+
+                var mergeBtn = BuildMiniActionPill("合并到云端", palette, isPrimary: false, async () =>
+                {
+                    if (_store.IsSyncing) return;
+                    try
                     {
-                        try
-                        {
-                            var report = await _store.MergeLocalDataToCloudAsync();
-                            _mergeReportMessage = report.FailedCount > 0
-                                ? $"合并完成：上传 {report.PushedTasks} 项、新建 {report.CreatedLists} 清单，{report.FailedCount} 项未通过（{report.FirstError ?? ""}）"
-                                : $"合并完成：上传 {report.PushedTasks} 项任务、新建 {report.CreatedLists} 个清单（跳过已存在 {report.SkippedAlreadyMerged} 项）";
-                            RebuildUi();
-                            return true;
-                        }
-                        catch (Exception ex)
-                        {
-                            _mergeReportMessage = $"合并失败：{ex.Message}";
-                            RebuildUi();
-                            return false;
-                        }
-                    }));
+                        var report = await _store.MergeLocalDataToCloudAsync();
+                        _mergeReportMessage = report.FailedCount > 0
+                            ? $"合并完成：上传 {report.PushedTasks} 项、新建 {report.CreatedLists} 清单，{report.FailedCount} 项未通过（{report.FirstError ?? ""}）"
+                            : $"✓ 合并完成：上传 {report.PushedTasks} 项任务、新建 {report.CreatedLists} 个清单（跳过已存在 {report.SkippedAlreadyMerged} 项）";
+                    }
+                    catch (Exception ex)
+                    {
+                        _mergeReportMessage = $"合并失败：{ex.Message}";
+                    }
+                    RebuildUi();
+                });
+                Grid.SetColumn(mergeBtn, 1);
+                mergeRow.Children.Add(mergeBtn);
+
+                onlineConnected.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(OrchardRadius.S),
+                    Background = OrchardTheme.Brush(palette.WellBg),
+                    BorderBrush = OrchardTheme.Brush(palette.Line),
+                    BorderThickness = new Thickness(0.9),
+                    Padding = new Thickness(8, 6, 8, 6),
+                    Child = mergeRow
+                });
 
                 if (!string.IsNullOrEmpty(_mergeReportMessage))
                 {
@@ -2457,12 +2470,12 @@ namespace GuoQianDesk.Windows.Views
                 urlGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 urlGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var urlBox = CreateStyledTextBox(_serverUrlInput, palette);
+                var (urlHost, urlBox) = OrchardTheme.CreateRoundedTextBoxHost(_serverUrlInput, palette, "https://todo.example.com 或 http://100.64.x.x:8787", cornerRadius: 5.5);
                 urlBox.TextChanged += (_, _) => _serverUrlInput = urlBox.Text;
-                Grid.SetColumn(urlBox, 0);
-                urlGrid.Children.Add(urlBox);
+                Grid.SetColumn(urlHost, 0);
+                urlGrid.Children.Add(urlHost);
 
-                var probeBtn = BuildMiniActionPill("探活", palette, isPrimary: false, ProbeServerHealthAsync);
+                var probeBtn = BuildMiniActionPill("测试连接", palette, isPrimary: false, ProbeServerHealthAsync);
                 probeBtn.Margin = new Thickness(6, 0, 0, 0);
                 Grid.SetColumn(probeBtn, 1);
                 urlGrid.Children.Add(probeBtn);
@@ -2470,7 +2483,7 @@ namespace GuoQianDesk.Windows.Views
 
                 var lanCheck = new CheckBox
                 {
-                    Content = "允许局域网 / Tailscale 自托管 HTTP",
+                    Content = "允许局域网或内网连接（HTTP）",
                     IsChecked = _allowPrivateHttp,
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 10.5,
@@ -2500,20 +2513,20 @@ namespace GuoQianDesk.Windows.Views
                 credGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 credGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var userBox = CreateStyledTextBox(_usernameInput, palette, "用户名");
+                var (userHost, userBox) = OrchardTheme.CreateRoundedTextBoxHost(_usernameInput, palette, "用户名", cornerRadius: 5.5);
                 userBox.TextChanged += (_, _) => _usernameInput = userBox.Text;
-                userBox.Margin = new Thickness(0, 0, 5, 0);
-                Grid.SetColumn(userBox, 0);
-                credGrid.Children.Add(userBox);
+                userHost.Margin = new Thickness(0, 0, 5, 0);
+                Grid.SetColumn(userHost, 0);
+                credGrid.Children.Add(userHost);
 
-                var passHost = new Grid { Margin = new Thickness(0, 0, 6, 0) };
+                var passHost = new Grid();
                 var passHint = new TextBlock
                 {
                     Text = _isRegisterTab ? "密码（≥8位）" : "密码",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 10.5,
                     Foreground = OrchardTheme.Brush(palette.InkFaint),
-                    Margin = new Thickness(7, 0, 0, 0),
+                    Margin = new Thickness(1, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     IsHitTestVisible = false,
                     Visibility = string.IsNullOrEmpty(_passwordInput) ? Visibility.Visible : Visibility.Collapsed
@@ -2524,10 +2537,9 @@ namespace GuoQianDesk.Windows.Views
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 11,
                     Foreground = OrchardTheme.Brush(palette.Ink),
-                    Background = OrchardTheme.Brush(palette.CardRaised),
-                    BorderBrush = OrchardTheme.Brush(palette.LineStrong),
-                    BorderThickness = new Thickness(1),
-                    Padding = new Thickness(6, 4, 6, 4)
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Padding = new Thickness(0)
                 };
                 passBox.PasswordChanged += (_, _) =>
                 {
@@ -2536,8 +2548,20 @@ namespace GuoQianDesk.Windows.Views
                 };
                 passHost.Children.Add(passBox);
                 passHost.Children.Add(passHint);
-                Grid.SetColumn(passHost, 1);
-                credGrid.Children.Add(passHost);
+                var passBorder = new Border
+                {
+                    CornerRadius = new CornerRadius(5.5),
+                    Background = OrchardTheme.Brush(palette.CardRaised),
+                    BorderBrush = OrchardTheme.Brush(palette.LineStrong),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(6, 4, 6, 4),
+                    Margin = new Thickness(0, 0, 6, 0),
+                    Child = passHost
+                };
+                passBox.GotFocus += (_, _) => passBorder.BorderBrush = OrchardTheme.Brush(palette.Brand, 0.72);
+                passBox.LostFocus += (_, _) => passBorder.BorderBrush = OrchardTheme.Brush(palette.LineStrong);
+                Grid.SetColumn(passBorder, 1);
+                credGrid.Children.Add(passBorder);
 
                 var connBtn = BuildMiniActionPill(
                     _isAuthenticating ? "连接中…" : (_isRegisterTab ? "注册并连接" : "登录并同步"),
@@ -2604,29 +2628,29 @@ namespace GuoQianDesk.Windows.Views
             }
             secAi.Children.Add(presetWrap);
 
-            var aiUrlBox = CreateStyledTextBox(_aiBaseUrl, palette, "API Base URL（如 https://api.deepseek.com/v1 或 http://127.0.0.1:11434/v1）");
+            var (aiUrlHost, aiUrlBox) = OrchardTheme.CreateRoundedTextBoxHost(_aiBaseUrl, palette, "接口地址（如 https://api.deepseek.com/v1）", cornerRadius: 5.5);
             aiUrlBox.TextChanged += (_, _) => _aiBaseUrl = aiUrlBox.Text;
-            aiUrlBox.Margin = new Thickness(0, 0, 0, 5);
-            secAi.Children.Add(aiUrlBox);
+            aiUrlHost.Margin = new Thickness(0, 0, 0, 5);
+            secAi.Children.Add(aiUrlHost);
 
             var aiRow2 = new Grid { Margin = new Thickness(0, 0, 0, 6) };
             aiRow2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             aiRow2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) });
 
-            var aiModelBox = CreateStyledTextBox(_aiModel, palette, "模型名（如 deepseek-chat / qwen-plus / qwen2.5:7b）");
+            var (aiModelHost, aiModelBox) = OrchardTheme.CreateRoundedTextBoxHost(_aiModel, palette, "模型名称（如 deepseek-chat）", cornerRadius: 5.5);
             aiModelBox.TextChanged += (_, _) => _aiModel = aiModelBox.Text;
-            aiModelBox.Margin = new Thickness(0, 0, 5, 0);
-            Grid.SetColumn(aiModelBox, 0);
-            aiRow2.Children.Add(aiModelBox);
+            aiModelHost.Margin = new Thickness(0, 0, 5, 0);
+            Grid.SetColumn(aiModelHost, 0);
+            aiRow2.Children.Add(aiModelHost);
 
             var aiKeyHost = new Grid();
             var aiKeyHint = new TextBlock
             {
-                Text = _aiPreset == AiProviderPreset.LocalOllama ? "本地 Ollama 可留空" : "API Key（Windows DPAPI 加密存储）",
+                Text = _aiPreset == AiProviderPreset.LocalOllama ? "本地 Ollama 可留空" : "API 密钥（DPAPI 本地加密保存）",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 9.5,
                 Foreground = OrchardTheme.Brush(palette.InkFaint),
-                Margin = new Thickness(7, 0, 0, 0),
+                Margin = new Thickness(1, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false,
                 Visibility = string.IsNullOrEmpty(_aiApiKeyInput) ? Visibility.Visible : Visibility.Collapsed
@@ -2637,10 +2661,9 @@ namespace GuoQianDesk.Windows.Views
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 11,
                 Foreground = OrchardTheme.Brush(palette.Ink),
-                Background = OrchardTheme.Brush(palette.CardRaised),
-                BorderBrush = OrchardTheme.Brush(palette.LineStrong),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(6, 4, 6, 4)
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(0)
             };
             aiKeyBox.PasswordChanged += (_, _) =>
             {
@@ -2649,8 +2672,19 @@ namespace GuoQianDesk.Windows.Views
             };
             aiKeyHost.Children.Add(aiKeyBox);
             aiKeyHost.Children.Add(aiKeyHint);
-            Grid.SetColumn(aiKeyHost, 1);
-            aiRow2.Children.Add(aiKeyHost);
+            var aiKeyBorder = new Border
+            {
+                CornerRadius = new CornerRadius(5.5),
+                Background = OrchardTheme.Brush(palette.CardRaised),
+                BorderBrush = OrchardTheme.Brush(palette.LineStrong),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(6, 4, 6, 4),
+                Child = aiKeyHost
+            };
+            aiKeyBox.GotFocus += (_, _) => aiKeyBorder.BorderBrush = OrchardTheme.Brush(palette.Brand, 0.72);
+            aiKeyBox.LostFocus += (_, _) => aiKeyBorder.BorderBrush = OrchardTheme.Brush(palette.LineStrong);
+            Grid.SetColumn(aiKeyBorder, 1);
+            aiRow2.Children.Add(aiKeyBorder);
             secAi.Children.Add(aiRow2);
 
             var aiBtnRow = new StackPanel { Orientation = Orientation.Horizontal };
@@ -2672,7 +2706,7 @@ namespace GuoQianDesk.Windows.Views
                     Margin = new Thickness(0, 5, 0, 0)
                 });
             }
-            bodyCol.Children.Add(WrapSectionBox("灵犀 AI 自然语言引擎（DeepSeek / 千问 / OpenAI / Ollama）", secAi, palette));
+            bodyCol.Children.Add(WrapSectionBox("AI 智能助手（DeepSeek / 千问 / OpenAI / Ollama）", secAi, palette));
 
             // Section 2c: 外部日历 ICS 订阅与本地导入（飞书 / Outlook / iCloud / 课表）
             var secIcs = new StackPanel { Orientation = Orientation.Vertical };
@@ -2680,16 +2714,16 @@ namespace GuoQianDesk.Windows.Views
             icsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.6, GridUnitType.Star) });
             icsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
 
-            var icsUrlBox = CreateStyledTextBox(_icsUrlInput, palette, "粘贴 https:// 或 webcal:// 日历订阅地址");
+            var (icsUrlHost, icsUrlBox) = OrchardTheme.CreateRoundedTextBoxHost(_icsUrlInput, palette, "粘贴 https:// 或 webcal:// 日历订阅地址", cornerRadius: 5.5);
             icsUrlBox.TextChanged += (_, _) => _icsUrlInput = icsUrlBox.Text;
-            icsUrlBox.Margin = new Thickness(0, 0, 5, 0);
-            Grid.SetColumn(icsUrlBox, 0);
-            icsGrid.Children.Add(icsUrlBox);
+            icsUrlHost.Margin = new Thickness(0, 0, 5, 0);
+            Grid.SetColumn(icsUrlHost, 0);
+            icsGrid.Children.Add(icsUrlHost);
 
-            var icsNameBox = CreateStyledTextBox(_icsNameInput, palette, "日历备注名（如：飞书会议 / 课表）");
+            var (icsNameHost, icsNameBox) = OrchardTheme.CreateRoundedTextBoxHost(_icsNameInput, palette, "日历名（如：飞书会议 / 课表）", cornerRadius: 5.5);
             icsNameBox.TextChanged += (_, _) => _icsNameInput = icsNameBox.Text;
-            Grid.SetColumn(icsNameBox, 1);
-            icsGrid.Children.Add(icsNameBox);
+            Grid.SetColumn(icsNameHost, 1);
+            icsGrid.Children.Add(icsNameHost);
             secIcs.Children.Add(icsGrid);
 
             var icsBtns = new StackPanel { Orientation = Orientation.Horizontal };

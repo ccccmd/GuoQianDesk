@@ -10,6 +10,7 @@ public struct TrashCabinetSheetView: View {
 
     @ViewState private var confirmEmptyAll: Bool = false
     @ViewState private var confirmPermDeleteID: Int? = nil
+    @ViewState private var hoveredDeleteID: Int? = nil
 
     public init(store: WorkspaceCoordinator, palette: OrchardPalette, onClose: @escaping () -> Void) {
         self.store = store
@@ -139,6 +140,7 @@ public struct TrashCabinetSheetView: View {
                                     store.restoreTrashItem(item)
                                 }
 
+                                let isDelHov = (hoveredDeleteID == item.id)
                                 Button {
                                     if NSApp.currentEvent?.type == .keyDown && NSApp.currentEvent?.isARepeat == true { return }
                                     if !confirmingPerm {
@@ -160,19 +162,22 @@ public struct TrashCabinetSheetView: View {
                                     if confirmingPerm {
                                         Text("彻底删除")
                                             .font(.system(size: 9.2, weight: .bold))
-                                            .foregroundStyle(palette.onBrand)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 3)
-                                            .background(palette.brand, in: Capsule())
+                                            .foregroundStyle(palette.onSeal)
+                                            .padding(.horizontal, 6.5)
+                                            .frame(height: 22)
+                                            .background(palette.sealVermilion, in: Capsule())
                                     } else {
                                         Image(systemName: "xmark")
                                             .font(.system(size: 9, weight: .bold))
-                                            .foregroundStyle(palette.inkSoft)
-                                            .frame(width: 20, height: 20)
-                                            .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                                            .foregroundStyle(isDelHov ? palette.brand : palette.inkSoft)
+                                            .frame(width: 22, height: 22)
+                                            .background(isDelHov ? palette.brandSoft : palette.wellBg, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                                     }
                                 }
                                 .buttonStyle(OrchardPressScaleStyle())
+                                .onHover { h in
+                                    if h { hoveredDeleteID = item.id } else if hoveredDeleteID == item.id { hoveredDeleteID = nil }
+                                }
                                 .help("两步确认彻底删除此项")
                             }
                             .padding(.horizontal, 9)
@@ -291,7 +296,14 @@ public struct CustomListEditorPopoverView: View {
 
             OrchardHairline(palette: palette, opacity: 0.72)
 
-            HStack {
+            if confirmDelete {
+                Text("删除清单后，其中的待办不会丢失，将自动移回收集箱")
+                    .font(.system(size: 9.2, weight: .medium))
+                    .foregroundStyle(palette.brand)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 6) {
                 if existingList != nil, let del = onDelete {
                     Button {
                         if NSApp.currentEvent?.type == .keyDown && NSApp.currentEvent?.isARepeat == true { return }
@@ -308,22 +320,22 @@ public struct CustomListEditorPopoverView: View {
                             del()
                         }
                     } label: {
-                        Text(confirmDelete ? "确认删除" : "删除清单")
+                        Text(confirmDelete ? "确认删除" : "删除")
                             .font(.system(size: 10, weight: confirmDelete ? .bold : .semibold))
-                            .foregroundStyle(confirmDelete ? palette.onBrand : palette.inkSoft)
-                            .padding(.horizontal, 8.5)
+                            .foregroundStyle(confirmDelete ? palette.onSeal : palette.inkSoft)
+                            .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(confirmDelete ? palette.brand : palette.card, in: Capsule())
+                            .background(confirmDelete ? palette.sealVermilion : palette.card, in: Capsule())
                             .overlay(
                                 Capsule().strokeBorder(confirmDelete ? Color.clear : palette.line, lineWidth: 0.9)
                             )
                     }
                     .buttonStyle(OrchardPressScaleStyle())
-                } else {
-                    OrchardButton("取消", variant: .secondaryPaper, compact: true, palette: palette, action: onCancel)
                 }
 
                 Spacer()
+
+                OrchardButton("取消", variant: .secondaryPaper, compact: true, palette: palette, action: onCancel)
 
                 OrchardButton(
                     existingList == nil ? "创建清单" : "保存修改",
@@ -333,6 +345,7 @@ public struct CustomListEditorPopoverView: View {
                     palette: palette,
                     action: commitSave
                 )
+                .keyboardShortcut(.defaultAction)
             }
         }
         .padding(12)
@@ -373,6 +386,8 @@ public struct CustomListManagerPopoverView: View {
         self.onClose = onClose
     }
 
+    @ViewState private var hoveredRowID: Int? = nil
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -386,6 +401,7 @@ public struct CustomListManagerPopoverView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 4.5) {
                     ForEach(Array(customLists.enumerated()), id: \.element.id) { idx, lst in
+                        let isHov = (hoveredRowID == lst.id)
                         HStack(spacing: 7) {
                             RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                                 .fill(Color(hex: lst.color))
@@ -410,9 +426,9 @@ public struct CustomListManagerPopoverView: View {
                                         .font(.system(size: 8.5, weight: .bold))
                                         .foregroundStyle(idx > 0 ? palette.inkSoft : palette.line)
                                         .frame(width: 18, height: 18)
-                                        .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4))
+                                        .background(palette.wellBg, in: RoundedRectangle(cornerRadius: 4))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(OrchardPressScaleStyle())
                                 .disabled(idx == 0)
 
                                 Button {
@@ -426,9 +442,9 @@ public struct CustomListManagerPopoverView: View {
                                         .font(.system(size: 8.5, weight: .bold))
                                         .foregroundStyle(idx + 1 < customLists.count ? palette.inkSoft : palette.line)
                                         .frame(width: 18, height: 18)
-                                        .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 4))
+                                        .background(palette.wellBg, in: RoundedRectangle(cornerRadius: 4))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(OrchardPressScaleStyle())
                                 .disabled(idx + 1 >= customLists.count)
                             }
 
@@ -442,12 +458,15 @@ public struct CustomListManagerPopoverView: View {
                                     .frame(width: 18, height: 18)
                                     .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 4))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(OrchardPressScaleStyle())
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
-                        .background(palette.cardRaised, in: RoundedRectangle(cornerRadius: OrchardRadius.xs))
-                        .overlay(RoundedRectangle(cornerRadius: OrchardRadius.xs).strokeBorder(palette.line, lineWidth: 0.85))
+                        .background(isHov ? palette.cardRaised : palette.card, in: RoundedRectangle(cornerRadius: OrchardRadius.xs))
+                        .overlay(RoundedRectangle(cornerRadius: OrchardRadius.xs).strokeBorder(isHov ? palette.lineStrong : palette.line, lineWidth: 0.85))
+                        .onHover { h in
+                            if h { hoveredRowID = lst.id } else if hoveredRowID == lst.id { hoveredRowID = nil }
+                        }
                     }
                 }
             }

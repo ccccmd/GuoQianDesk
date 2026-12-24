@@ -78,7 +78,9 @@ public struct FourFruitAtelierContainerView: View {
                 Spacer(minLength: 4)
 
                 OrchardButton("返回普通列表", variant: .secondaryPaper, compact: true, palette: palette) {
-                    store.isFruitAtelierActive = false
+                    withAnimation(OrchardMotion.snappy) {
+                        store.isFruitAtelierActive = false
+                    }
                 }
             }
             .padding(.horizontal, 9)
@@ -214,23 +216,15 @@ private struct TanghuluSkewerAtelierView: View {
             }
 
             if all.isEmpty {
-                // 真实数据为 0 时：一根短横杆留虚位引导，不铺占满首屏的大空框
-                HStack(spacing: 8) {
-                    ZStack(alignment: .top) {
-                        Capsule()
-                            .fill(palette.stickCore)
-                            .frame(width: 68, height: 3)
-                        Capsule()
-                            .strokeBorder(palette.lineStrong, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
-                            .frame(width: 3.5, height: 36)
-                            .padding(.top, 3)
-                    }
-                    Text("给项目添加子任务并全部完成后，会自动收录在这里")
-                        .font(.system(size: 10, weight: .medium))
+                HStack(spacing: 7) {
+                    Capsule()
+                        .fill(palette.stickCore)
+                        .frame(width: 24, height: 2.5)
+                    Text("给项目拆分子任务并全部完成后，会自动收录在这里")
+                        .font(.system(size: 9.8, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                     Spacer(minLength: 2)
                 }
-                .padding(.vertical, 4)
             } else {
                 // 每格自带一段竹横杆、首尾无缝相连；只有 1 根签时就是「一根短横杆挂一根签」！
                 VStack(alignment: .leading, spacing: 8) {
@@ -519,31 +513,26 @@ private struct TrueSkewerProjectCard: View {
                 Spacer(minLength: 4)
 
                 if readyToSeal {
-                    Button {
+                    OrchardButton(
+                        "完成并归档",
+                        variant: .primaryVermilion,
+                        compact: true,
+                        palette: palette
+                    ) {
                         HapticsEngine.stamp()
                         onSealSkewer()
-                    } label: {
-                        Text("完成并归档")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(palette.onBrand)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(palette.brand, in: Capsule())
                     }
-                    .buttonStyle(.plain)
                 } else if !isDone {
-                    Button {
-                        HapticsEngine.tick()
-                        showChainInput.toggle()
-                    } label: {
-                        Text("添加下一步")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(palette.inkSoft)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(palette.trayBg, in: Capsule())
+                    OrchardButton(
+                        showChainInput ? "收起" : "添加下一步",
+                        variant: .secondaryPaper,
+                        compact: true,
+                        palette: palette
+                    ) {
+                        withAnimation(OrchardMotion.snappy) {
+                            showChainInput.toggle()
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
             }
 
@@ -703,6 +692,7 @@ private struct TrueSkewerProjectCard: View {
                         "添加下一步",
                         variant: .primaryVermilion,
                         compact: true,
+                        isDisabled: nextChainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                         palette: palette
                     ) {
                         let t = nextChainText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -852,14 +842,24 @@ private struct VolleyTrajectoryCard: View {
         let canHitToday = !snapshot.isReturnedToday && task.status == .pending && !task.virtualOccurrence
 
         VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                FruitEmblemCanvas(
-                    kind: .tennis,
-                    size: 18,
-                    mode: snapshot.isReturnedToday ? .flat : .line,
-                    solo: true,
-                    palette: palette
-                )
+            HStack(spacing: 7) {
+                Button {
+                    guard canHitToday else { return }
+                    HapticsEngine.stamp()
+                    onVolleyReturn()
+                } label: {
+                    FruitEmblemCanvas(
+                        kind: .tennis,
+                        size: 18,
+                        mode: snapshot.isReturnedToday ? .flat : .line,
+                        solo: true,
+                        palette: palette
+                    )
+                }
+                .buttonStyle(OrchardPressScaleStyle())
+                .disabled(!canHitToday)
+                .help(canHitToday ? "点击完成今日打卡" : (snapshot.isReturnedToday ? "今日已完成打卡" : "未到打卡日"))
+
                 AtelierInlineEditTitleButton(
                     task: task,
                     store: store,
@@ -887,22 +887,13 @@ private struct VolleyTrajectoryCard: View {
                 }
             }
 
-            // 近 14 日球场落点轨迹带（左旧 -> 右今，中间画球网虚线）
+            // 近 14 日连续打卡轨迹带（左旧 -> 右今，连续无割裂中缝，未打卡与无需打卡清晰分层）
             VStack(spacing: 3) {
                 ZStack {
-                    Canvas { (ctx: inout GraphicsContext, size: CGSize) in
-                        let midY = size.height * 0.5
-                        var baseline = Path()
-                        baseline.move(to: CGPoint(x: 6, y: midY))
-                        baseline.addLine(to: CGPoint(x: size.width - 6, y: midY))
-                        ctx.stroke(baseline, with: .color(palette.line.opacity(0.65)), lineWidth: 1)
-
-                        var net = Path()
-                        net.move(to: CGPoint(x: size.width * 0.5, y: 2))
-                        net.addLine(to: CGPoint(x: size.width * 0.5, y: size.height - 2))
-                        ctx.stroke(net, with: .color(palette.fruitCat(.tennis).opacity(0.32)), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
-                    }
-                    .frame(height: 18)
+                    Rectangle()
+                        .fill(palette.line.opacity(0.60))
+                        .frame(height: 1)
+                        .padding(.horizontal, 6)
 
                     HStack(spacing: 0) {
                         ForEach(0..<snapshot.cells14Days.count, id: \.self) { idx in
@@ -911,22 +902,26 @@ private struct VolleyTrajectoryCard: View {
                             ZStack {
                                 switch state {
                                 case .returned:
-                                    FruitEmblemCanvas(kind: .tennis, size: 11.5, mode: .flat, solo: true, tiny: true, palette: palette)
+                                    FruitEmblemCanvas(kind: .tennis, size: 12, mode: .flat, solo: true, tiny: true, palette: palette)
                                 case .pendingToday:
                                     ZStack {
                                         Circle()
-                                            .strokeBorder(palette.fruitCat(.tennis).opacity(0.45), lineWidth: 1)
-                                            .frame(width: 15.5, height: 15.5)
+                                            .strokeBorder(palette.fruitCat(.tennis).opacity(0.55), lineWidth: 1.1)
+                                            .frame(width: 16, height: 16)
                                         FruitEmblemCanvas(kind: .tennis, size: 12, mode: .line, solo: true, tiny: true, palette: palette)
                                     }
                                 case .missed:
                                     Circle()
-                                        .strokeBorder(palette.inkFaint.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [1.8, 1.8]))
-                                        .frame(width: 8, height: 8)
+                                        .fill(palette.card)
+                                        .frame(width: 8.5, height: 8.5)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(palette.inkSoft.opacity(0.55), style: StrokeStyle(lineWidth: 1.05, dash: [2, 1.6]))
+                                        )
                                 case .rest:
                                     Circle()
-                                        .fill(palette.lineStrong.opacity(0.55))
-                                        .frame(width: 3.4, height: 3.4)
+                                        .fill(palette.lineStrong.opacity(0.50))
+                                        .frame(width: 3.2, height: 3.2)
                                 }
                             }
                             .frame(maxWidth: .infinity)
@@ -934,14 +929,11 @@ private struct VolleyTrajectoryCard: View {
                         }
                     }
                 }
+                .frame(height: 18)
 
                 HStack {
                     Text("14 天前")
                         .font(.system(size: 8.8, weight: .medium, design: .monospaced))
-                        .foregroundStyle(palette.inkFaint)
-                    Spacer()
-                    Text("近 7 天")
-                        .font(.system(size: 8.8, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                     Spacer()
                     Text("今天")
@@ -950,8 +942,7 @@ private struct VolleyTrajectoryCard: View {
                 }
             }
             .padding(.horizontal, 6)
-            .padding(.vertical, 5)
-            .background(palette.trayBg.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
+            .padding(.vertical, 4)
 
             HStack {
                 Text(snapshot.nextServeLabel)
@@ -959,20 +950,17 @@ private struct VolleyTrajectoryCard: View {
                     .foregroundStyle(palette.inkSoft)
                 Spacer()
                 if snapshot.isReturnedToday {
-                    Text("今日已完成 ✓")
-                        .font(.system(size: 10, weight: .bold))
+                    Text("今日已打卡 ✓")
+                        .font(.system(size: 9.8, weight: .bold))
                         .foregroundStyle(palette.fruitCat(.tennis))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(palette.fruitTone(.tennis), in: Capsule())
                 } else if canHitToday {
                     Button {
                         HapticsEngine.stamp()
                         onVolleyReturn()
                     } label: {
                         Text("完成打卡")
-                            .font(.system(size: 10.2, weight: .bold))
-                            .foregroundStyle(palette.isDark ? Color(hex: "#161B08") : palette.ink)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(palette.isDark ? palette.bg : palette.ink)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 3.5)
                             .background(palette.fruitFill(.tennis), in: Capsule())
@@ -1001,7 +989,7 @@ private struct VolleyTrajectoryCard: View {
     }
 }
 
-// MARK: - 3. 面包 · 三炉烘焙坊（7 片扇形金黄出炉炉头 + 日常口粮配方 + 早/午/晚双列口粮方砖）
+// MARK: - 3. 面包 · 分时段日常坊（7 片拱顶吐司进度 + 常用小事快添 + 上午/下午/晚上舒展单列行）
 
 private struct BreadBakeryTrayAtelierView: View {
     @ObservedObject var store: WorkspaceCoordinator
@@ -1009,18 +997,14 @@ private struct BreadBakeryTrayAtelierView: View {
     let onSelectTask: (TaskItem) -> Void
 
     @ViewState private var showRecipeDrawer: Bool = false
-
-    private let columns = [
-        GridItem(.flexible(), spacing: 7),
-        GridItem(.flexible(), spacing: 7)
-    ]
+    @ViewState private var hoveredPreset: BreadStaplePreset? = nil
 
     var body: some View {
         let snap = store.breadBakerySnapshot
         let allEmpty = snap.morningTasks.isEmpty && snap.noonTasks.isEmpty && snap.eveningTasks.isEmpty
 
         VStack(alignment: .leading, spacing: 8) {
-            // 1. 顶部「七片金黄出炉炉头」
+            // 1. 顶部「七片拱顶吐司进度栏」
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
                     SevenSliceGoldenLoafGraphic(
@@ -1043,9 +1027,11 @@ private struct BreadBakeryTrayAtelierView: View {
 
                     Button {
                         HapticsEngine.tick()
-                        showRecipeDrawer.toggle()
+                        withAnimation(OrchardMotion.snappy) {
+                            showRecipeDrawer.toggle()
+                        }
                     } label: {
-                        Text(showRecipeDrawer ? "收起常用项" : "+ 常用小事")
+                        Text(showRecipeDrawer ? "收起常用" : "+ 常用小事")
                             .font(.system(size: 9.8, weight: .bold))
                             .foregroundStyle(palette.fruitCat(.bread))
                             .lineLimit(1)
@@ -1055,12 +1041,13 @@ private struct BreadBakeryTrayAtelierView: View {
                             .background(palette.fruitTone(.bread), in: Capsule())
                             .overlay(Capsule().strokeBorder(palette.fruitCat(.bread).opacity(0.45), lineWidth: 0.9))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(OrchardPressScaleStyle())
                 }
 
                 if showRecipeDrawer || allEmpty {
                     HStack(spacing: 5) {
                         ForEach(BreadStaplePreset.allCases) { preset in
+                            let hov = (hoveredPreset == preset)
                             Button {
                                 HapticsEngine.stamp()
                                 _ = store.seedBreadStaplePreset(preset)
@@ -1077,10 +1064,16 @@ private struct BreadBakeryTrayAtelierView: View {
                                 .padding(.horizontal, 6.5)
                                 .padding(.vertical, 4)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(palette.trayBg.opacity(0.9), in: RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(palette.line, lineWidth: 0.8))
+                                .background(hov ? palette.cardRaised : palette.wellBg, in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .strokeBorder(hov ? palette.fruitCat(.bread).opacity(0.55) : palette.line, lineWidth: 0.85)
+                                )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(OrchardPressScaleStyle())
+                            .onHover { h in
+                                if h { hoveredPreset = preset } else if hoveredPreset == preset { hoveredPreset = nil }
+                            }
                         }
                     }
                 }
@@ -1089,7 +1082,7 @@ private struct BreadBakeryTrayAtelierView: View {
             .background(palette.card.opacity(0.88), in: RoundedRectangle(cornerRadius: OrchardRadius.m))
             .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m).strokeBorder(palette.line, lineWidth: 1))
 
-            // 2. 早炉 · 午炉 · 晚炉双列烘焙托盘
+            // 2. 上午 · 下午 · 晚上舒展单列分组（告别窄双列方砖截字与四重完成记号）
             if allEmpty {
                 VStack(spacing: 5) {
                     FruitEmblemCanvas(kind: .bread, size: 22, mode: .flat, solo: true, palette: palette)
@@ -1109,19 +1102,20 @@ private struct BreadBakeryTrayAtelierView: View {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 5) {
                                 Text(batch.title)
-                                    .font(.system(size: 10.8, weight: .bold))
+                                    .font(.system(size: 10.5, weight: .bold))
                                     .foregroundStyle(palette.fruitCat(.bread))
                                 Text(batch.subtitle)
                                     .font(.system(size: 9.5, weight: .medium))
                                     .foregroundStyle(palette.inkFaint)
                                 Spacer()
                                 let bakedCount = items.filter { $0.status == .done }.count
-                                Text("已完成 \(bakedCount)/\(items.count)")
+                                Text("\(bakedCount)/\(items.count)")
                                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(palette.inkSoft)
                             }
+                            .padding(.horizontal, 2)
 
-                            LazyVGrid(columns: columns, spacing: 7) {
+                            VStack(spacing: 4) {
                                 ForEach(items) { breadTask in
                                     WarmBreadBakeTile(
                                         task: breadTask,
@@ -1139,9 +1133,6 @@ private struct BreadBakeryTrayAtelierView: View {
                                 }
                             }
                         }
-                        .padding(9)
-                        .background(palette.card.opacity(0.76), in: RoundedRectangle(cornerRadius: OrchardRadius.m))
-                        .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m).strokeBorder(palette.line, lineWidth: 1))
                     }
                 }
             }
@@ -1165,7 +1156,6 @@ private struct SevenSliceGoldenLoafGraphic: View {
     var body: some View {
         ZStack(alignment: .top) {
             if isFullLoaf {
-                // 满 7 片散开微热气丝
                 Canvas { (ctx: inout GraphicsContext, size: CGSize) in
                     for i in 0..<2 {
                         let bx = size.width * (i == 0 ? 0.36 : 0.64)
@@ -1186,17 +1176,24 @@ private struct SevenSliceGoldenLoafGraphic: View {
             HStack(spacing: 2.5) {
                 ForEach(0..<7, id: \.self) { idx in
                     let isLit = idx < litSlices
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    let sliceShape = UnevenRoundedRectangle(
+                        topLeadingRadius: 4.5,
+                        bottomLeadingRadius: 2,
+                        bottomTrailingRadius: 2,
+                        topTrailingRadius: 4.5,
+                        style: .continuous
+                    )
+                    sliceShape
                         .fill(isLit ? palette.fruitFill(.bread) : palette.fruitTone(.bread))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            sliceShape
                                 .strokeBorder(
                                     isLit ? palette.fruitDeep(.bread) : palette.fruitCat(.bread).opacity(0.45),
                                     lineWidth: 1.0
                                 )
                         )
                         .frame(width: 8.5, height: 17)
-                        .rotationEffect(.degrees(isFullLoaf ? Double(idx - 3) * 2.5 : 0), anchor: .bottom)
+                        .rotationEffect(.degrees(isFullLoaf ? Double(idx - 3) * 2.2 : 0), anchor: .bottom)
                 }
             }
         }
@@ -1217,13 +1214,13 @@ private struct WarmBreadBakeTile: View {
     @ViewState private var isHovered: Bool = false
     @ViewState private var showEditPopover: Bool = false
 
-    private var clockLabel: String {
+    private var clockLabel: String? {
         guard let iso = task.effectiveISO,
               let dt = TimeZoneHelper.parseISO(iso, defaultTimeZone: timeZone) else {
-            return "不限时间"
+            return nil
         }
         let wp = TimeZoneHelper.wallParts(of: dt, in: timeZone)
-        if wp.hour == 0 && wp.minute == 0 { return "不限时间" }
+        if wp.hour == 0 && wp.minute == 0 { return nil }
         return String(format: "%02d:%02d", wp.hour, wp.minute)
     }
 
@@ -1231,40 +1228,33 @@ private struct WarmBreadBakeTile: View {
         let isBaked = (task.status == .done)
         let isFutureBlocked = task.virtualOccurrence
 
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 5) {
-                Button {
-                    guard !isFutureBlocked else { return }
-                    HapticsEngine.stamp()
-                    if !isBaked {
-                        burstAt = Date()
-                    }
-                    onToggleBake()
-                } label: {
-                    FruitEmblemCanvas(
-                        kind: .bread,
-                        size: 18,
-                        mode: isBaked ? .flat : .line,
-                        solo: true,
-                        palette: palette
-                    )
-                    .opacity(isFutureBlocked ? 0.48 : 1.0)
+        HStack(spacing: 8) {
+            // 严守 `AGENTS.md`：完成反馈只有实色果标 + 标题灰划线两处，绝不堆叠四重记号！
+            Button {
+                guard !isFutureBlocked else { return }
+                HapticsEngine.stamp()
+                if !isBaked {
+                    burstAt = Date()
                 }
-                .buttonStyle(.plain)
-                .disabled(isFutureBlocked)
-
-                Spacer(minLength: 2)
-                Text(isBaked ? "已完成 ✓" : clockLabel)
-                    .font(.system(size: 9.2, weight: .bold, design: .monospaced))
-                    .foregroundStyle(isBaked ? palette.fruitCat(.bread) : palette.inkFaint)
+                onToggleBake()
+            } label: {
+                FruitEmblemCanvas(
+                    kind: .bread,
+                    size: 18,
+                    mode: isBaked ? .flat : .line,
+                    solo: true,
+                    palette: palette
+                )
+                .opacity(isFutureBlocked ? 0.48 : 1.0)
             }
+            .buttonStyle(OrchardPressScaleStyle())
+            .disabled(isFutureBlocked)
 
             Text(task.title)
-                .font(.system(size: 11.5, weight: isBaked ? .medium : .semibold))
-                .foregroundStyle(isBaked ? palette.inkSoft : palette.ink)
+                .font(.system(size: 12, weight: isBaked ? .regular : .medium))
+                .foregroundStyle(isBaked ? palette.inkFaint : palette.ink)
                 .strikethrough(isBaked, color: palette.inkFaint)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
+                .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -1274,27 +1264,26 @@ private struct WarmBreadBakeTile: View {
 
             if isFutureBlocked {
                 Text("未到日期")
-                    .font(.system(size: 9, weight: .medium))
+                    .font(.system(size: 9.2, weight: .medium))
                     .foregroundStyle(palette.inkFaint)
-            } else if let s = task.streak, s > 0 {
-                Text("连续完成 \(s) 天")
-                    .font(.system(size: 9, weight: .semibold))
+            } else if let s = task.streak, s > 0, !isBaked {
+                Text("连续 \(s) 天")
+                    .font(.system(size: 9.2, weight: .semibold))
                     .foregroundStyle(palette.fruitCat(.bread))
-            } else if isBaked {
-                Text("今日已完成")
-                    .font(.system(size: 8.8, weight: .medium))
+            }
+
+            if let hm = clockLabel {
+                Text(hm)
+                    .font(.system(size: 9.8, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(palette.inkFaint)
             }
         }
-        .padding(8.5)
-        .frame(maxWidth: .infinity, minHeight: 62, alignment: .topLeading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                .fill(
-                    isBaked
-                        ? palette.fruitTone(.bread).opacity(palette.isDark ? 0.52 : 0.85)
-                        : palette.card.opacity(isHovered ? 0.96 : 0.88)
-                )
+                .fill(isHovered ? palette.cardRaised : palette.card)
         )
         .overlay(
             FourFruitCompletionBurstOverlay(
@@ -1307,10 +1296,7 @@ private struct WarmBreadBakeTile: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                .strokeBorder(
-                    isBaked ? palette.fruitCat(.bread).opacity(0.68) : (isHovered ? palette.fruitCat(.bread) : palette.line),
-                    lineWidth: isBaked ? 1.15 : 1
-                )
+                .strokeBorder(isHovered ? palette.lineStrong : palette.line, lineWidth: 1)
         )
         .onHover { isHovered = $0 }
         .popover(isPresented: $showEditPopover, arrowEdge: .trailing) {
@@ -1340,11 +1326,11 @@ private struct WarmBreadBakeTile: View {
                 dismiss: dismiss
             )
         }
-        .help(isFutureBlocked ? "未到日期的循环任务不可提前完成" : "点击左上角面包图标完成，点击标题编辑任务，右键更多操作")
+        .help(isFutureBlocked ? "未到日期的循环任务不可提前完成" : "点击左侧面包图标完成，点击标题编辑任务，右键更多操作")
     }
 }
 
-// MARK: - 4. 柠檬 · 鲜榨破冰台（全局酸度计 + 「切一刀 · 5 分钟破冰」+ 榨汁回甘）
+// MARK: - 4. 柠檬 · 逾期与 5 分钟起步台（去任意酸度进度条 + 单列竹签首步拆解）
 
 private struct LemonPressIcebreakerAtelierView: View {
     @ObservedObject var store: WorkspaceCoordinator
@@ -1353,63 +1339,40 @@ private struct LemonPressIcebreakerAtelierView: View {
 
     var body: some View {
         let snap = store.lemonAciditySnapshot
-        let meterRatio = min(1.0, Double(snap.totalAcidDegrees) / 24.0)
 
         VStack(alignment: .leading, spacing: 8) {
-            // 1. 全局积酸度数计
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("逾期任务概览 · \(snap.levelLabel)")
+            // 1. 简洁逾期概览条
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(snap.sourTaskCount == 0 ? "当前没有逾期事项" : "共 \(snap.sourTaskCount) 项逾期未做")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(snap.totalAcidDegrees > 0 ? palette.fruitCat(.lemon) : palette.ink)
-                    Spacer()
-                    if !store.overdueTriageQueue.isEmpty {
-                        Button {
-                            HapticsEngine.snap()
-                            store.isOverdueTriageOpen = true
-                        } label: {
-                            Text("逐条快速处理")
-                                .font(.system(size: 9.8, weight: .bold))
-                                .foregroundStyle(palette.fruitCat(.lemon))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(palette.fruitTone(.lemon), in: Capsule())
-                                .overlay(Capsule().strokeBorder(palette.fruitCat(.lemon).opacity(0.5), lineWidth: 0.9))
-                        }
-                        .buttonStyle(.plain)
-                    }
+                        .foregroundStyle(snap.sourTaskCount > 0 ? palette.fruitCat(.lemon) : palette.ink)
+                    Text(
+                        snap.sourTaskCount == 0
+                            ? "保持从容节奏"
+                            : "不想动的事可以先拆出 5 分钟第一步，轻松开始"
+                    )
+                    .font(.system(size: 9.8, weight: .medium))
+                    .foregroundStyle(palette.inkSoft)
                 }
 
-                // 矢量酸度刻度槽
-                GeometryReader { geo in
-                    let w = geo.size.width
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(palette.trayBg)
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [palette.fruitFill(.lemon), palette.brand],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .frame(width: snap.totalAcidDegrees == 0 ? 0 : max(12, w * CGFloat(meterRatio)))
-                        Capsule()
-                            .strokeBorder(palette.line, lineWidth: 0.8)
+                Spacer(minLength: 4)
+
+                if !store.overdueTriageQueue.isEmpty {
+                    OrchardButton(
+                        "逐条快速处理",
+                        systemImage: "rectangle.stack.fill",
+                        variant: .subtleTint,
+                        compact: true,
+                        palette: palette
+                    ) {
+                        HapticsEngine.snap()
+                        store.isOverdueTriageOpen = true
                     }
                 }
-                .frame(height: 7)
-
-                Text(
-                    snap.sourTaskCount == 0
-                        ? "当前没有逾期事项 · 保持从容节奏"
-                        : "共 \(snap.sourTaskCount) 项逾期未做 · 不想动的事可以先做 5 分钟轻松开始"
-                )
-                .font(.system(size: 9.8, weight: .medium))
-                .foregroundStyle(palette.inkSoft)
             }
-            .padding(9)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
             .background(palette.card.opacity(0.88), in: RoundedRectangle(cornerRadius: OrchardRadius.m))
             .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m).strokeBorder(palette.line, lineWidth: 1))
 
@@ -1477,7 +1440,15 @@ private struct LemonIcebreakerCard: View {
 
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
-                FruitEmblemCanvas(kind: .lemon, size: 20, mode: .line, solo: true, palette: palette)
+                Button {
+                    HapticsEngine.stamp()
+                    onSqueezeComplete()
+                } label: {
+                    FruitEmblemCanvas(kind: .lemon, size: 19, mode: .line, solo: true, palette: palette)
+                }
+                .buttonStyle(OrchardPressScaleStyle())
+                .help("点击直接标记完成")
+
                 AtelierInlineEditTitleButton(
                     task: task,
                     store: store,
@@ -1499,36 +1470,42 @@ private struct LemonIcebreakerCard: View {
             }
 
             if !subtasks.isEmpty {
-                VStack(alignment: .leading, spacing: 3.5) {
-                    ForEach(subtasks) { sub in
-                        HStack(spacing: 6) {
-                            Button {
-                                HapticsEngine.tick()
-                                onToggleSubtask(sub)
-                            } label: {
-                                FruitEmblemCanvas(
-                                    kind: .lemon,
-                                    size: 14,
-                                    mode: sub.status == .done ? .flat : .line,
-                                    solo: true,
-                                    tiny: true,
-                                    palette: palette
-                                )
-                            }
-                            .buttonStyle(.plain)
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(palette.stickCore)
+                        .frame(width: 2)
+                        .padding(.leading, 6)
+                        .padding(.vertical, 3)
 
-                            Text(sub.title)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(sub.status == .done ? palette.inkFaint : palette.inkSoft)
-                                .strikethrough(sub.status == .done, color: palette.inkFaint)
-                                .lineLimit(1)
-                            Spacer()
+                    VStack(alignment: .leading, spacing: 3.5) {
+                        ForEach(subtasks) { sub in
+                            HStack(spacing: 6) {
+                                Button {
+                                    HapticsEngine.tick()
+                                    onToggleSubtask(sub)
+                                } label: {
+                                    FruitEmblemCanvas(
+                                        kind: .lemon,
+                                        size: 14,
+                                        mode: sub.status == .done ? .flat : .line,
+                                        solo: true,
+                                        tiny: true,
+                                        palette: palette
+                                    )
+                                }
+                                .buttonStyle(.plain)
+
+                                Text(sub.title)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(sub.status == .done ? palette.inkFaint : palette.inkSoft)
+                                    .strikethrough(sub.status == .done, color: palette.inkFaint)
+                                    .lineLimit(1)
+                                Spacer()
+                            }
                         }
                     }
                 }
-                .padding(.leading, 8)
-                .padding(.vertical, 4)
-                .background(palette.trayBg.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+                .padding(.leading, 10)
             }
 
             HStack(spacing: 6) {
@@ -1538,7 +1515,7 @@ private struct LemonIcebreakerCard: View {
                 } label: {
                     Text(hasPendingSlice ? "先专注 5 分钟" : "拆出 5 分钟第一步")
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(palette.isDark ? Color(hex: "#1E1604") : palette.ink)
+                        .foregroundStyle(palette.isDark ? palette.bg : palette.ink)
                         .padding(.horizontal, 8.5)
                         .padding(.vertical, 3.5)
                         .background(palette.fruitFill(.lemon), in: Capsule())
@@ -1562,25 +1539,16 @@ private struct LemonIcebreakerCard: View {
 
                 Spacer(minLength: 2)
 
-                OrchardButton("改到明天", variant: .secondaryPaper, compact: true, palette: palette) {
-                    onDeferTomorrow()
+                if task.recur == nil {
+                    OrchardButton("改到明天", variant: .secondaryPaper, compact: true, palette: palette) {
+                        onDeferTomorrow()
+                    }
                 }
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8.5)
-        .background(
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: OrchardRadius.m)
-                    .fill(palette.card.opacity(0.88))
-                LinearGradient(
-                    colors: [palette.fruitFill(.lemon).opacity(min(0.26, Double(max(1, overdueDays)) * 0.04)), .clear],
-                    startPoint: .leading,
-                    endPoint: .center
-                )
-                .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.m))
-            }
-        )
+        .background(palette.card, in: RoundedRectangle(cornerRadius: OrchardRadius.m))
         .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m).strokeBorder(palette.line, lineWidth: 1))
     }
 }

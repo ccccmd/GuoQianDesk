@@ -27,7 +27,7 @@ namespace GuoQianDesk.Windows.Views
         private static readonly string[] WeekLabels = { "一", "二", "三", "四", "五", "六", "日" };
 
         // =====================================================================
-        // 1. 紧凑态 7 日迷你周历带 + 工作区时区辰光流逝金线
+        // 1. 紧凑态对称 7 日全宽迷你周历带（零第 8 列挤压 + 四果圆点 vs 非果小方点 + 底部中央细长拉柄）
         // =====================================================================
         public static FrameworkElement CreateMiniWeekRibbon(
             IReadOnlyList<string> weekDays,
@@ -44,10 +44,7 @@ namespace GuoQianDesk.Windows.Views
         {
             var outerCol = new StackPanel { Orientation = Orientation.Vertical };
 
-            var topGrid = new Grid();
-            for (int i = 0; i < 7; i++)
-                topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var topGrid = new UniformGrid { Rows = 1, Columns = 7 };
 
             for (int idx = 0; idx < Math.Min(7, weekDays.Count); idx++)
             {
@@ -77,7 +74,7 @@ namespace GuoQianDesk.Windows.Views
                     FontWeight = isSelected ? FontWeights.SemiBold : FontWeights.Medium,
                     Foreground = isSelected
                         ? OrchardTheme.Brush(palette.IsDark ? palette.BrandDeep : palette.Brand)
-                        : OrchardTheme.Brush(palette.InkFaint)
+                        : OrchardTheme.Brush(idx >= 5 ? palette.Brand : palette.InkFaint, idx >= 5 ? 0.85 : 1.0)
                 });
                 if (badge.HasValue)
                 {
@@ -108,104 +105,112 @@ namespace GuoQianDesk.Windows.Views
                     Margin = new Thickness(0, 1.5, 0, 2)
                 });
 
+                // 严守 AGENTS.md 形状区分归属：四果用圆点（线稿淡底描边 / 实色满不透明），收集箱与自建用圆角小方块
                 var dotsRow = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    Height = 6
+                    Height = 6.5
                 };
                 var dots = summary?.Dots.Take(3).ToList() ?? new List<LocalTaskRepository.CalendarCellDot>();
                 foreach (var dot in dots)
                 {
-                    Color dotCol = dot.ListKind.ToFruit() is FruitKind dfk
-                        ? palette.FruitFill(dfk)
-                        : (!string.IsNullOrEmpty(dot.ColorHex) ? OrchardTheme.Hex(dot.ColorHex) : palette.InkSoft);
-                    dotsRow.Children.Add(new Ellipse
-                    {
-                        Width = 4.5,
-                        Height = 4.5,
-                        Fill = OrchardTheme.Brush(dotCol, dot.IsDone ? 1.0 : 0.46),
-                        Margin = new Thickness(1.2, 0, 1.2, 0)
-                    });
+                    var dEl = FruitVectorRenderer.CreateCalendarFruitDot(dot.ListKind, dot.ColorHex, dot.IsDone, 5.6, palette);
+                    dEl.Margin = new Thickness(1.0, 0, 1.0, 0);
+                    dotsRow.Children.Add(dEl);
                 }
                 cellStack.Children.Add(dotsRow);
+
+                var normalBg = isSelected
+                    ? OrchardTheme.Brush(palette.BrandSoft)
+                    : (isToday ? OrchardTheme.Brush(palette.WellBg) : Brushes.Transparent);
+                var normalBorder = isSelected
+                    ? OrchardTheme.Brush(palette.Brand, palette.IsDark ? 0.55 : 0.38)
+                    : (isToday ? OrchardTheme.Brush(palette.Line) : Brushes.Transparent);
 
                 var cellBorder = new Border
                 {
                     CornerRadius = new CornerRadius(8.5),
-                    Background = isSelected
-                        ? OrchardTheme.Brush(palette.BrandSoft)
-                        : (isToday ? OrchardTheme.Brush(palette.TrayBg) : Brushes.Transparent),
-                    BorderBrush = isSelected
-                        ? OrchardTheme.Brush(palette.Brand, palette.IsDark ? 0.52 : 0.36)
-                        : (isToday ? OrchardTheme.Brush(palette.Line) : Brushes.Transparent),
+                    Background = normalBg,
+                    BorderBrush = normalBorder,
                     BorderThickness = new Thickness(1),
                     Padding = new Thickness(0, 4, 0, 4),
-                    Margin = new Thickness(0, 0, 2.5, 0),
+                    Margin = new Thickness(1.2, 0, 1.2, 0),
                     Child = cellStack
+                };
+                cellBorder.MouseEnter += (_, _) =>
+                {
+                    if (!isSelected)
+                    {
+                        cellBorder.Background = OrchardTheme.Brush(palette.CardRaised, 0.85);
+                        cellBorder.BorderBrush = OrchardTheme.Brush(palette.Line);
+                    }
+                };
+                cellBorder.MouseLeave += (_, _) =>
+                {
+                    cellBorder.Background = normalBg;
+                    cellBorder.BorderBrush = normalBorder;
                 };
 
                 dragSession?.RegisterDayCell(ymd, cellBorder);
-
-                var dayBtn = OrchardTheme.CreateBareButton(cellBorder, ymd, onClick: () => onSelectDay(ymd));
-                Grid.SetColumn(dayBtn, idx);
-                topGrid.Children.Add(dayBtn);
-            }
-
-            if (!isFoldedMonthBanner)
-            {
-                var rightActionCol = new StackPanel
-                {
-                    Orientation = Orientation.Vertical,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-
-                if (onSwitchToTimeline != null)
-                {
-                    var sundialCard = new Border
-                    {
-                        Width = 20,
-                        Height = 20,
-                        CornerRadius = new CornerRadius(5),
-                        Background = OrchardTheme.Brush(palette.TrayBg),
-                        Margin = new Thickness(2, 0, 0, 2),
-                        Child = OrchardTheme.CreateVectorIcon(VectorIconKind.Sundial, 10, palette.InkFaint)
-                    };
-                    var sundialBtn = OrchardTheme.CreateBareButton(
-                        sundialCard,
-                        "切换到今日时间轴",
-                        onClick: onSwitchToTimeline);
-                    dragSession?.RegisterSpringTrigger("week-to-timeline", sundialCard, onSwitchToTimeline);
-                    rightActionCol.Children.Add(sundialBtn);
-                }
-
-                var expandCard = new Border
-                {
-                    Width = 20,
-                    Height = 20,
-                    CornerRadius = new CornerRadius(5),
-                    Background = OrchardTheme.Brush(palette.TrayBg),
-                    Margin = new Thickness(2, 0, 0, 0),
-                    Child = OrchardTheme.CreateVectorIcon(VectorIconKind.ChevronDown, 9.5, palette.InkFaint, 1.8)
-                };
-                var expandBtn = OrchardTheme.CreateBareButton(
-                    expandCard,
-                    "展开完整月历（Ctrl+E）",
-                    onClick: onExpandMonth);
-                dragSession?.RegisterSpringTrigger("week-to-month", expandCard, onExpandMonth);
-                rightActionCol.Children.Add(expandBtn);
-
-                Grid.SetColumn(rightActionCol, 7);
-                topGrid.Children.Add(rightActionCol);
+                topGrid.Children.Add(OrchardTheme.CreateBareButton(cellBorder, ymd, onClick: () => onSelectDay(ymd)));
             }
 
             outerCol.Children.Add(topGrid);
-            outerCol.Children.Add(new Border
+
+            // 底部对称细线 + 中央微缩展历胶囊拉柄（不抢占第 8 列横向空间）
+            var bottomRuleGrid = new Grid { Margin = new Thickness(0, 4, 0, 0), Height = 12 };
+            bottomRuleGrid.Children.Add(new Border
             {
                 Height = 1,
-                Background = OrchardTheme.Brush(palette.Line, 0.72),
-                Margin = new Thickness(0, 4, 0, 0)
+                Background = OrchardTheme.Brush(palette.Line, 0.75),
+                VerticalAlignment = VerticalAlignment.Center
             });
+
+            var pullContent = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            pullContent.Children.Add(new Border
+            {
+                Width = 14,
+                Height = 2.2,
+                CornerRadius = new CornerRadius(1.1),
+                Background = OrchardTheme.Brush(palette.LineStrong),
+                Margin = new Thickness(0, 0, 3, 0)
+            });
+            pullContent.Children.Add(OrchardTheme.CreateVectorIcon(VectorIconKind.ChevronDown, 7.5, palette.InkFaint, 1.8));
+
+            var pullPill = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Background = OrchardTheme.Brush(palette.Bg),
+                BorderBrush = OrchardTheme.Brush(palette.Line),
+                BorderThickness = new Thickness(0.85),
+                Padding = new Thickness(7, 1, 6, 1),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = pullContent
+            };
+            pullPill.MouseEnter += (_, _) =>
+            {
+                pullPill.Background = OrchardTheme.Brush(palette.CardRaised);
+                pullPill.BorderBrush = OrchardTheme.Brush(palette.Brand, 0.45);
+            };
+            pullPill.MouseLeave += (_, _) =>
+            {
+                pullPill.Background = OrchardTheme.Brush(palette.Bg);
+                pullPill.BorderBrush = OrchardTheme.Brush(palette.Line);
+            };
+            dragSession?.RegisterSpringTrigger("week-to-month", pullPill, onExpandMonth);
+            bottomRuleGrid.Children.Add(OrchardTheme.CreateBareButton(
+                pullPill,
+                isFoldedMonthBanner ? "展开 6×7 月历" : "展开完整日程与月历（Ctrl+E）",
+                onClick: onExpandMonth));
+
+            outerCol.Children.Add(bottomRuleGrid);
 
             return outerCol;
         }
@@ -278,7 +283,7 @@ namespace GuoQianDesk.Windows.Views
                 tlInner.Children.Add(tlIc);
                 tlInner.Children.Add(new TextBlock
                 {
-                    Text = "辰光",
+                    Text = "时间轴",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 10,
                     FontWeight = FontWeights.SemiBold,
@@ -295,7 +300,7 @@ namespace GuoQianDesk.Windows.Views
                     Child = tlInner
                 };
                 dragSession?.RegisterSpringTrigger("month-to-timeline", tlChip, onSwitchToTimeline);
-                navLeft.Children.Add(OrchardTheme.CreateBareButton(tlChip, "切换至十二时辰刻度光轴（拖拽任务悬停 380ms 自动展开）", onClick: onSwitchToTimeline));
+                navLeft.Children.Add(OrchardTheme.CreateBareButton(tlChip, "切换到全天时间轴视图（拖拽任务悬停可自动切换）", onClick: onSwitchToTimeline));
             }
 
             Grid.SetColumn(navLeft, 0);
@@ -304,7 +309,7 @@ namespace GuoQianDesk.Windows.Views
             var rightGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             rightGroup.Children.Add(new TextBlock
             {
-                Text = "淡未做 · 亮已成",
+                Text = "浅色待办 · 亮色完成",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 9.2,
                 FontWeight = FontWeights.Medium,
@@ -320,7 +325,7 @@ namespace GuoQianDesk.Windows.Views
                 foldInner.Children.Add(fIc);
                 foldInner.Children.Add(new TextBlock
                 {
-                    Text = "收历",
+                    Text = "收起月历",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.5,
                     FontWeight = FontWeights.SemiBold,
@@ -337,14 +342,14 @@ namespace GuoQianDesk.Windows.Views
                 };
                 rightGroup.Children.Add(OrchardTheme.CreateBareButton(
                     foldChip,
-                    "收起 6×7 月历为单行周历带，为下方任务流或四象限腾出纵深空间",
+                    "收起 6×7 月历为单行周历带",
                     onClick: onFoldMonthToWeek));
             }
             else
             {
                 rightGroup.Children.Add(CreateMiniHeaderIconButton(
                     VectorIconKind.ChevronUp,
-                    "折回紧凑周历贴纸（Ctrl+E）",
+                    "收起为简洁视图（Ctrl+E）",
                     palette,
                     onCollapse));
             }
@@ -408,17 +413,22 @@ namespace GuoQianDesk.Windows.Views
 
                 if (doneCount > 0)
                 {
-                    var doneTb = new TextBlock
+                    // 使用 PrimaryFont 避免 Cascadia Mono 将 U+2713 渲染成根号 √1
+                    var doneRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    var ck = OrchardTheme.CreateVectorIcon(VectorIconKind.Checkmark, 7.5, palette.InkFaint, 1.9);
+                    ck.Margin = new Thickness(0, 0, 0.8, 0);
+                    doneRow.Children.Add(ck);
+                    doneRow.Children.Add(new TextBlock
                     {
-                        Text = $"✓{doneCount}",
+                        Text = doneCount.ToString(CultureInfo.InvariantCulture),
                         FontFamily = OrchardTheme.MonoFont,
-                        FontSize = 9.0,
+                        FontSize = 8.8,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = OrchardTheme.Brush(palette.InkFaint),
                         VerticalAlignment = VerticalAlignment.Center
-                    };
-                    Grid.SetColumn(doneTb, 1);
-                    topLine.Children.Add(doneTb);
+                    });
+                    Grid.SetColumn(doneRow, 1);
+                    topLine.Children.Add(doneRow);
                 }
                 else if (hb.HasValue)
                 {
@@ -510,7 +520,16 @@ namespace GuoQianDesk.Windows.Views
 
                 dragSession?.RegisterDayCell(capturedYmd, cellCard);
 
-                monthGrid.Children.Add(OrchardTheme.CreateBareButton(cellCard, capturedYmd, onClick: () => onSelectDay(capturedYmd)));
+                monthGrid.Children.Add(OrchardTheme.CreateBareButton(cellCard, capturedYmd, onClick: () =>
+                {
+                    if (!isCurrentMonth)
+                    {
+                        int monthDiff = (parsed.Year - year) * 12 + (parsed.Month - month);
+                        if (monthDiff != 0)
+                            onShiftMonth(monthDiff > 0 ? 1 : -1);
+                    }
+                    onSelectDay(capturedYmd);
+                }));
             }
             folioStack.Children.Add(monthGrid);
             folioStack.Children.Add(new Border
@@ -656,6 +675,45 @@ namespace GuoQianDesk.Windows.Views
 
             var rightActionHost = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
+            FrameworkElement? paletteBtnEl = null;
+            if (onOpenPalette != null)
+            {
+                var palChip = new Border
+                {
+                    Height = 22,
+                    CornerRadius = new CornerRadius(5.5),
+                    Background = OrchardTheme.Brush(palette.WellBg),
+                    BorderBrush = OrchardTheme.Brush(palette.Line),
+                    BorderThickness = new Thickness(0.85),
+                    Padding = new Thickness(5.5, 0, 5.5, 0),
+                    Margin = new Thickness(4, 0, 0, 0),
+                    Child = new TextBlock
+                    {
+                        Text = "Ctrl+K",
+                        FontFamily = OrchardTheme.MonoFont,
+                        FontSize = 8.8,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = OrchardTheme.Brush(palette.InkFaint),
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+                palChip.MouseEnter += (_, _) =>
+                {
+                    palChip.Background = OrchardTheme.Brush(palette.CardRaised);
+                    palChip.BorderBrush = OrchardTheme.Brush(palette.LineStrong);
+                };
+                palChip.MouseLeave += (_, _) =>
+                {
+                    palChip.Background = OrchardTheme.Brush(palette.WellBg);
+                    palChip.BorderBrush = OrchardTheme.Brush(palette.Line);
+                };
+                paletteBtnEl = OrchardTheme.CreateBareButton(
+                    palChip,
+                    "打开搜索与命令面板（Ctrl+K）",
+                    onClick: onOpenPalette);
+                rightActionHost.Children.Add(paletteBtnEl);
+            }
+
             FrameworkElement? aiBtnEl = null;
             if (onOpenAiComposer != null)
             {
@@ -760,6 +818,8 @@ namespace GuoQianDesk.Windows.Views
                 submitCard.Visibility = canSubmit ? Visibility.Visible : Visibility.Collapsed;
                 if (aiBtnEl != null)
                     aiBtnEl.Visibility = canSubmit ? Visibility.Collapsed : Visibility.Visible;
+                if (paletteBtnEl != null)
+                    paletteBtnEl.Visibility = canSubmit ? Visibility.Collapsed : Visibility.Visible;
 
                 chipsRow.Children.Clear();
                 string trimmed = raw.Trim();

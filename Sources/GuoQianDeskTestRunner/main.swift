@@ -2190,12 +2190,12 @@ private func runColorHarmonyAndZeroOcclusionV301Suite() throws {
     }
 
     let specs: [ThemeAuditSpec] = [
-        .init(name: "solarPaper", bg: "#FAF8F5", card: "#FFFFFF", trayBg: "#F1ECE4", ink: "#1F1D1A", inkSoft: "#4A453E", inkFaint: "#686158", brand: "#BE4436", brandDeep: "#962F23", brandSoft: "#F9EAE7", statusJade: "#2A7D60", completedFill: "#DFEFE8", sealVermilion: "#C4382B", islandBg: "#EFECE6", islandInk: "#1F1D1A", islandMuted: "#5F5950"),
+        .init(name: "solarPaper", bg: "#FAF8F4", card: "#FDFCFA", trayBg: "#EFEAE1", ink: "#1F1D1A", inkSoft: "#4A453E", inkFaint: "#686158", brand: "#BE4436", brandDeep: "#962F23", brandSoft: "#F9EAE7", statusJade: "#2A7D60", completedFill: "#DFEFE8", sealVermilion: "#C4382B", islandBg: "#EFECE6", islandInk: "#1F1D1A", islandMuted: "#5F5950"),
         .init(name: "morningGlass", bg: "#F2F5F9", card: "#F9FBFD", trayBg: "#E6ECF3", ink: "#17212E", inkSoft: "#3E4E63", inkFaint: "#54657A", brand: "#356399", brandDeep: "#254A75", brandSoft: "#E5EEF9", statusJade: "#247A70", completedFill: "#DDF0ED", sealVermilion: "#C4382B", islandBg: "#E5ECF4", islandInk: "#17212E", islandMuted: "#526378"),
         .init(name: "bambooGrove", bg: "#F2F6F3", card: "#FAFCFA", trayBg: "#E5EDE7", ink: "#18221C", inkSoft: "#3D4F44", inkFaint: "#53675A", brand: "#2F6F55", brandDeep: "#20523D", brandSoft: "#E2EFE8", statusJade: "#2F6F55", completedFill: "#DFEFE6", sealVermilion: "#C4382B", islandBg: "#E4EDE7", islandInk: "#18221C", islandMuted: "#516458"),
         .init(name: "festiveGilded", bg: "#F6F3ED", card: "#FCFBF8", trayBg: "#ECE6DC", ink: "#221D17", inkSoft: "#4E453B", inkFaint: "#675C4F", brand: "#9E5A24", brandDeep: "#7A4317", brandSoft: "#F5E9D9", statusJade: "#2E785D", completedFill: "#E2EFE8", sealVermilion: "#C4382B", islandBg: "#EBE5DB", islandInk: "#221D17", islandMuted: "#63584C"),
-        .init(name: "emberNight", bg: "#161615", card: "#1F1E1C", trayBg: "#22211F", ink: "#EFECE6", inkSoft: "#BDB7AD", inkFaint: "#9A948A", brand: "#E2755E", brandDeep: "#F0927E", brandSoft: "#34211D", statusJade: "#58B895", completedFill: "#1F332B", sealVermilion: "#F0796B", islandBg: "#242320", islandInk: "#F2EFE9", islandMuted: "#A39D93"),
-        .init(name: "indigoStarlight", bg: "#121721", card: "#1A212E", trayBg: "#1D2534", ink: "#EBF0F7", inkSoft: "#B2BFD1", inkFaint: "#91A1B7", brand: "#6EA4E8", brandDeep: "#93BEF2", brandSoft: "#1C2D45", statusJade: "#58BFA0", completedFill: "#193232", sealVermilion: "#F0796B", islandBg: "#1E2736", islandInk: "#EDF2F8", islandMuted: "#96A6BC")
+        .init(name: "emberNight", bg: "#171615", card: "#1F1E1C", trayBg: "#121211", ink: "#EFECE6", inkSoft: "#BDB7AD", inkFaint: "#9A948A", brand: "#E2755E", brandDeep: "#F0927E", brandSoft: "#34211D", statusJade: "#58B895", completedFill: "#1F332B", sealVermilion: "#F0796B", islandBg: "#121211", islandInk: "#F2EFE9", islandMuted: "#A39D93"),
+        .init(name: "indigoStarlight", bg: "#121721", card: "#1A212E", trayBg: "#0D121A", ink: "#EBF0F7", inkSoft: "#B2BFD1", inkFaint: "#91A1B7", brand: "#6EA4E8", brandDeep: "#93BEF2", brandSoft: "#1C2D45", statusJade: "#58BFA0", completedFill: "#193232", sealVermilion: "#F0796B", islandBg: "#0D121A", islandInk: "#EDF2F8", islandMuted: "#96A6BC")
     ]
 
     for sp in specs {
@@ -2245,6 +2245,105 @@ private func runColorHarmonyAndZeroOcclusionV301Suite() throws {
     expectEqual(store.undoStack.count, beforeUndoCount, "quickAdd does not push self-occluding undo toast during rapid continuous entry")
 }
 
+// MARK: - Suite 18: v3.1.0 Three-Tier Optical Depth, Max-2 Pinned Countdown Cap, Triage Auto-Close & Evening Review Deferral
+
+@MainActor
+private func runOpticalDepthAndSmoothStageV310Suite() throws {
+    print("--- [Suite 18] v3.1.0 Three-Tier Optical Depth, Max-2 Pinned Countdown Cap & UX Invariants ---")
+
+    func srgbLuminance(_ hex: String) -> Double {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var val: UInt64 = 0
+        Scanner(string: cleaned).scanHexInt64(&val)
+        let r = Double((val >> 16) & 0xFF) / 255.0
+        let g = Double((val >> 8) & 0xFF) / 255.0
+        let b = Double(val & 0xFF) / 255.0
+        func lin(_ c: Double) -> Double {
+            c <= 0.03928 ? (c / 12.92) : Foundation.pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+
+    // 1. 全 6 套主题严格遵守三层光学物理景深：luminance(wellBg/trayBg) < luminance(bg) < luminance(card) < luminance(cardRaised)
+    let elevationTiers: [(name: String, well: String, bg: String, card: String, raised: String)] = [
+        ("solarPaper", "#EFEAE1", "#FAF8F4", "#FDFCFA", "#FFFFFF"),
+        ("morningGlass", "#E6ECF3", "#F2F5F9", "#F9FBFD", "#FFFFFF"),
+        ("bambooGrove", "#E5EDE7", "#F2F6F3", "#FAFCFA", "#FFFFFF"),
+        ("festiveGilded", "#ECE6DC", "#F6F3ED", "#FCFBF8", "#FFFFFF"),
+        ("emberNight", "#121211", "#171615", "#1F1E1C", "#2A2825"),
+        ("indigoStarlight", "#0D121A", "#121721", "#1A212E", "#252F42")
+    ]
+    for tier in elevationTiers {
+        let lWell = srgbLuminance(tier.well)
+        let lBg = srgbLuminance(tier.bg)
+        let lCard = srgbLuminance(tier.card)
+        let lRaised = srgbLuminance(tier.raised)
+        expect(lWell < lBg, "[\(tier.name)] sunken wellBg luminance < canvas bg luminance (no bright fog trench in dark mode)")
+        expect(lBg < lCard, "[\(tier.name)] canvas bg luminance < card luminance")
+        expect(lCard < lRaised, "[\(tier.name)] card luminance < cardRaised luminance")
+    }
+
+    // 2. 环境光影标题白话化 + 置顶倒数日最多保留 2 条硬约束 + 逾期整理末张自动收起 + 今日小结顺延开关保护循环锚点
+    expectEqual(WorkspaceCoordinator.AmbientVisualIntensity.full.label, "丰富光影", "Full visual intensity uses plain Chinese title")
+    expectEqual(WorkspaceCoordinator.AmbientVisualIntensity.subtle.label, "纯净省电", "Subtle visual intensity uses plain Chinese title")
+
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("gq-v310-\(UUID().uuidString)")
+    let sName = "gq.test.v310.\(UUID().uuidString)"
+    let sDef = UserDefaults(suiteName: sName)!
+    defer {
+        sDef.removePersistentDomain(forName: sName)
+        try? FileManager.default.removeItem(at: dir)
+    }
+    let store = WorkspaceCoordinator(appSupportRoot: dir, defaults: sDef, appVersion: "3.1.0", enableBirthdayEditionBootstrap: false)
+    let tz = store.activeTimeZone
+    let today = store.todayYMD
+
+    let cd1 = store.saveCountdown(title: "倒数里程碑 A", targetYMD: TimeZoneHelper.shiftYMD(today, days: 10), fruitKind: .tanghulu, isPinned: true)
+    let cd2 = store.saveCountdown(title: "倒数里程碑 B", targetYMD: TimeZoneHelper.shiftYMD(today, days: 20), fruitKind: .tennis, isPinned: true)
+    let cd3 = store.saveCountdown(title: "倒数里程碑 C", targetYMD: TimeZoneHelper.shiftYMD(today, days: 30), fruitKind: .bread, isPinned: true)
+    expect(cd1 != nil && cd2 != nil && cd3 != nil, "Created 3 countdown items")
+    let pinnedCountdowns = store.countdowns.filter(\.is_pinned)
+    expect(pinnedCountdowns.count <= 2, "saveCountdown enforces max-2 pinned countdown cap (actual: \(pinnedCountdowns.count))")
+    expect(pinnedCountdowns.contains(where: { $0.id == cd3?.id }), "Newest pinned countdown C remains pinned")
+
+    // 逾期整理最后一张处理后自动关闭 `isOverdueTriageOpen`
+    let twoDaysAgo = TimeZoneHelper.shiftYMD(today, days: -2)
+    if let (oy, om, od) = TimeZoneHelper.parseYMD(twoDaysAgo) {
+        _ = store.createTask(draft: TaskDraft(
+            title: "逾期整理自动收起测试项",
+            due_at: TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: oy, month: om, day: od, hour: 9, minute: 30, in: tz))
+        ))
+        store.isOverdueTriageOpen = true
+        while let firstOverdue = store.overdueTriageQueue.first {
+            store.applyTriageDecision(firstOverdue, decision: .doToday)
+        }
+        expectEqual(store.isOverdueTriageOpen, false, "Processing last item in overdueTriageQueue auto-closes isOverdueTriageOpen")
+    }
+
+    // 今日小结顺延开关生效且绝不移动循环任务锚点
+    store.selectDay(today)
+    if let (ty, tm, td) = TimeZoneHelper.parseYMD(today) {
+        let anchorISO = TimeZoneHelper.formatISO(TimeZoneHelper.instant(year: ty, month: tm, day: td, hour: 8, minute: 30, in: tz))
+        let pendingPlain = store.createTask(draft: TaskDraft(
+            title: "待顺延普通事项",
+            plan_at: anchorISO
+        ))!
+        let pendingRecur = store.createTask(draft: TaskDraft(
+            title: "不可挪锚每日循环项",
+            due_at: anchorISO,
+            recur: RecurRule(freq: .daily, interval: 1)
+        ))!
+        let deferred = store.saveEveningReview(dayYMD: today, reflectionText: "今日节奏顺畅", deferRemainingToTomorrow: true)
+        expect(deferred >= 1, "saveEveningReview(deferRemainingToTomorrow: true) defers pending non-recurring tasks")
+        let tomorrow = TimeZoneHelper.shiftYMD(today, days: 1)
+        store.selectDay(tomorrow)
+        expect(store.selectedDayTasks.contains(where: { $0.realTaskID == pendingPlain.realTaskID }), "Deferred task moved to tomorrow")
+        store.selectDay(today)
+        let recurAfter = store.todayTasks.first(where: { $0.realTaskID == pendingRecur.realTaskID })
+        expectEqual(recurAfter?.due_at, anchorISO, "Recurring task due_at anchor remains untouched by evening review deferral")
+    }
+}
+
 // MARK: - Entry (驱动主线程 RunLoop，确保 `@MainActor` 状态机测试不死锁)
 
 nonisolated(unsafe) var isFinished = false
@@ -2267,6 +2366,7 @@ Task { @MainActor in
         try runBoutiqueArchitectureV241Suite()
         try runFullBespokeStationeryV242Suite()
         try runColorHarmonyAndZeroOcclusionV301Suite()
+        try runOpticalDepthAndSmoothStageV310Suite()
 
         if CommandLine.arguments.contains("--e2e"),
            let e2eURL = ProcessInfo.processInfo.environment["GUOQIAN_E2E_URL"],

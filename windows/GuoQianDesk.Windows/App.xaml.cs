@@ -257,9 +257,12 @@ namespace GuoQianDesk.Windows
                     GuoQianDesk.Windows.MainWindow.CompactCardHeight,
                     Path.Combine(outputDir, "win-compact-sticker.png"));
 
-                // 2. 展卷全览月历笺（宣纸昼光 + 拉链专注封签中 404 x 752 @ 2x = 808 x 1504）
+                // 2. 展卷全览日程工作台（温润瓷白 + 专注计时中 + 三栏单主舞台 6×7 月历 404 x 576 @ 2x = 808 x 1152）
                 store.SetTheme(WorkspaceCoordinator.ThemeStyle.SolarPaper);
                 store.ToggleFocusZipper(locked: true);
+                store.SetPrimaryTab(PrimaryWorkspaceTab.Schedule);
+                store.SetScheduleLens(ScheduleLens.MonthSplit);
+                store.SetExpandedCalendarCollapsed(false);
                 store.SetDesktopStage(WorkspaceCoordinator.CardStage.Expanded);
                 RenderCardToPng(
                     win.BuildCardRootVisual(includeDropShadow: false),
@@ -267,9 +270,10 @@ namespace GuoQianDesk.Windows
                     GuoQianDesk.Windows.MainWindow.ExpandedCardHeight,
                     Path.Combine(outputDir, "win-expanded-folio.png"));
 
-                // 3. 炉火夜读深色全览笺（404 x 752 @ 2x = 808 x 1504）
+                // 3. 灯下曜石深色展开今日工作台（404 x 576 @ 2x = 808 x 1152）
                 store.SetTheme(WorkspaceCoordinator.ThemeStyle.EmberNight);
                 store.ToggleFocusZipper(locked: true);
+                store.SetPrimaryTab(PrimaryWorkspaceTab.Today);
                 store.SetDesktopStage(WorkspaceCoordinator.CardStage.Expanded);
                 RenderCardToPng(
                     win.BuildCardRootVisual(includeDropShadow: false),
@@ -383,6 +387,7 @@ namespace GuoQianDesk.Windows
                     });
                 }
                 store.UndoStack.Clear();
+                store.SetPrimaryTab(PrimaryWorkspaceTab.Today);
                 store.SetCalendarDisplayMode(WorkspaceCoordinator.CalendarDisplayMode.DaylightTimeline);
                 store.SetTaskListDisplayMode(WorkspaceCoordinator.TaskListDisplayMode.QuadrantMatrix);
                 store.SetDesktopStage(WorkspaceCoordinator.CardStage.Expanded);

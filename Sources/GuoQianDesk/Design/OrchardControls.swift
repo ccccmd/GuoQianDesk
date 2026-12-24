@@ -141,11 +141,7 @@ public struct OrchardSheetScaffold<Leading: View, HeaderTrailing: View, Content:
         }
         .frame(width: width, height: height, alignment: .topLeading)
         .clipped()
-        .overlay(
-            Rectangle()
-                .strokeBorder(palette.lineStrong.opacity(0.55), lineWidth: 1)
-                .allowsHitTesting(false)
-        )
+        .onExitCommand(perform: onClose)
         .presentationBackground(palette.bg)
         .environment(\.colorScheme, palette.isDark ? .dark : .light)
     }
@@ -200,6 +196,7 @@ public struct OrchardCloseButton: View {
                 )
         }
         .buttonStyle(OrchardPressScaleStyle())
+        .keyboardShortcut(.cancelAction)
         .onHover { isHovered = $0 }
         .help("关闭 (Esc)")
         .accessibilityLabel("关闭")
@@ -317,6 +314,9 @@ public struct OrchardButton: View {
     }
 
     private var fgColor: Color {
+        if isDisabled {
+            return palette.inkFaint
+        }
         switch variant {
         case .primaryVermilion:
             return palette.onBrand
@@ -332,9 +332,12 @@ public struct OrchardButton: View {
     }
 
     private var bgFill: Color {
+        if isDisabled {
+            return palette.wellBg
+        }
         switch variant {
         case .primaryVermilion:
-            return isDisabled ? palette.inkFaint.opacity(0.45) : (isHovered ? palette.brandDeep : palette.brand)
+            return isHovered ? palette.brandDeep : palette.brand
         case .secondaryPaper:
             return isHovered ? palette.cardRaised : palette.card
         case .subtleTint:
@@ -347,6 +350,9 @@ public struct OrchardButton: View {
     }
 
     private var strokeColor: Color {
+        if isDisabled {
+            return palette.lineStrong
+        }
         switch variant {
         case .primaryVermilion, .dangerConfirm:
             return Color.clear
@@ -380,13 +386,13 @@ public struct OrchardButton: View {
             .foregroundStyle(fgColor)
             .padding(.horizontal, compact ? 8.5 : 11.5)
             .padding(.vertical, compact ? 4 : 5.5)
-            .background(bgFill, in: Capsule())
+            .background(bgFill, in: Capsule(style: .circular))
             .overlay(
-                Capsule()
-                    .stroke(strokeColor, lineWidth: 1)
+                Capsule(style: .circular)
+                    .strokeBorder(strokeColor, lineWidth: 1)
             )
-            .clipShape(Capsule())
-            .opacity(isDisabled ? 0.52 : 1.0)
+            .clipShape(Capsule(style: .circular))
+            .opacity(isLoading && isDisabled ? 0.72 : 1.0)
         }
         .buttonStyle(OrchardPressScaleStyle())
         .disabled(isDisabled || isLoading)
@@ -422,15 +428,15 @@ public struct OrchardToggle: View {
     public var body: some View {
         Button {
             HapticsEngine.tick()
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.78)) {
                 isOn.toggle()
             }
         } label: {
             ZStack(alignment: isOn ? .trailing : .leading) {
-                Capsule()
-                    .fill(isOn ? palette.statusJade : palette.recessedTop)
+                Capsule(style: .circular)
+                    .fill(isOn ? palette.statusJade : palette.wellBg)
                     .overlay(
-                        Capsule()
+                        Capsule(style: .circular)
                             .strokeBorder(
                                 isOn ? Color.clear : (isHovered ? palette.lineStrong : palette.line),
                                 lineWidth: 1
@@ -440,12 +446,12 @@ public struct OrchardToggle: View {
                 Circle()
                     .fill(Color.white)
                     .frame(width: 14, height: 14)
-                    .shadow(color: Color.black.opacity(0.16), radius: 1.5, y: 0.8)
+                    .shadow(color: Color.black.opacity(0.18), radius: 1.8, y: 0.8)
                     .padding(2)
             }
             .frame(width: 32, height: 18)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(OrchardPressScaleStyle())
         .onHover { isHovered = $0 }
         .accessibilityAddTraits(.isButton)
         .accessibilityValue(isOn ? "已开启" : "已关闭")
@@ -619,12 +625,12 @@ public struct OrchardSegmentedControl<Value: Hashable>: View {
         .padding(2)
         .frame(height: height)
         .background(
-            palette.trayBg,
+            palette.wellBg,
             in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                .strokeBorder(palette.line, lineWidth: 1)
+                .strokeBorder(palette.line, lineWidth: 0.9)
         )
     }
 }
@@ -783,7 +789,7 @@ public struct OrchardTextField: View {
                         .foregroundStyle(clearHovered ? palette.ink : palette.inkSoft)
                         .frame(width: 15, height: 15)
                         .background(
-                            clearHovered ? palette.trayBg.opacity(1.6) : palette.trayBg,
+                            clearHovered ? palette.line.opacity(0.95) : palette.wellBg,
                             in: RoundedRectangle(cornerRadius: 4, style: .continuous)
                         )
                 }
@@ -1076,16 +1082,16 @@ public struct OrchardDropdownPill<Value: Hashable>: View {
             .padding(.vertical, 4)
             .background(
                 isAccented ? accentBg : (isHovered ? palette.cardRaised : palette.card),
-                in: Capsule()
+                in: Capsule(style: .circular)
             )
             .overlay(
-                Capsule()
-                    .stroke(
+                Capsule(style: .circular)
+                    .strokeBorder(
                         isAccented ? accentFg.opacity(0.65) : (isHovered ? palette.lineStrong : palette.line),
                         lineWidth: 1
                     )
             )
-            .clipShape(Capsule())
+            .clipShape(Capsule(style: .circular))
         }
         .buttonStyle(OrchardPressScaleStyle())
         .onHover { isHovered = $0 }
@@ -1143,6 +1149,7 @@ public struct OrchardDatePill: View {
     public let timeZone: TimeZone
     public let todayYMD: String
     public var isDueAccent: Bool = false
+    public var compactSameYear: Bool = false
     public let palette: OrchardPalette
 
     @ViewState private var isOpen: Bool = false
@@ -1153,17 +1160,23 @@ public struct OrchardDatePill: View {
         timeZone: TimeZone,
         todayYMD: String,
         isDueAccent: Bool = false,
+        compactSameYear: Bool = false,
         palette: OrchardPalette
     ) {
         self._selection = selection
         self.timeZone = timeZone
         self.todayYMD = todayYMD
         self.isDueAccent = isDueAccent
+        self.compactSameYear = compactSameYear
         self.palette = palette
     }
 
     private var formattedYMD: String {
-        TimeZoneHelper.wallParts(of: selection, in: timeZone).ymd
+        let ymd = TimeZoneHelper.wallParts(of: selection, in: timeZone).ymd
+        if compactSameYear, ymd.count == 10, todayYMD.count >= 4, ymd.prefix(4) == todayYMD.prefix(4) {
+            return String(ymd.dropFirst(5))
+        }
+        return ymd
     }
 
     public var body: some View {
@@ -1171,7 +1184,7 @@ public struct OrchardDatePill: View {
             HapticsEngine.tick()
             isOpen.toggle()
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 3.5) {
                 Image(systemName: isDueAccent ? "flag.fill" : "calendar")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(isDueAccent ? palette.fruitCat(.lemon) : palette.brand)
@@ -1179,20 +1192,20 @@ public struct OrchardDatePill: View {
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(palette.ink)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.horizontal, compactSameYear ? 6.5 : 8)
+            .padding(.vertical, compactSameYear ? 3 : 4)
             .background(
                 isDueAccent ? palette.fruitTone(.lemon).opacity(0.68) : (isHovered ? palette.cardRaised : palette.card),
-                in: Capsule()
+                in: Capsule(style: .circular)
             )
             .overlay(
-                Capsule()
-                    .stroke(
+                Capsule(style: .circular)
+                    .strokeBorder(
                         isDueAccent ? palette.fruitCat(.lemon).opacity(0.62) : (isHovered ? palette.lineStrong : palette.line),
                         lineWidth: 1
                     )
             )
-            .clipShape(Capsule())
+            .clipShape(Capsule(style: .circular))
         }
         .buttonStyle(OrchardPressScaleStyle())
         .onHover { isHovered = $0 }
@@ -1352,7 +1365,15 @@ struct OrchardAlmanacDatePopover: View {
                     let holiday = CnHolidayCalendar.badge(for: ymd)
 
                     Button {
-                        pickYMD(ymd)
+                        if !inMonth {
+                            HapticsEngine.tick()
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)) {
+                                viewingYear = parsed.0
+                                viewingMonth = parsed.1
+                            }
+                        } else {
+                            pickYMD(ymd)
+                        }
                     } label: {
                         ZStack(alignment: .topTrailing) {
                             VStack(spacing: 0.5) {
@@ -1424,13 +1445,13 @@ struct OrchardAlmanacDatePopover: View {
                 .padding(.vertical, 4)
                 .background(
                     active ? accent : (hovered ? palette.cardRaised : palette.card),
-                    in: Capsule()
+                    in: Capsule(style: .circular)
                 )
                 .overlay(
-                    Capsule()
-                        .stroke(active ? Color.clear : (hovered ? palette.lineStrong : palette.line), lineWidth: 0.9)
+                    Capsule(style: .circular)
+                        .strokeBorder(active ? Color.clear : (hovered ? palette.lineStrong : palette.line), lineWidth: 0.9)
                 )
-                .clipShape(Capsule())
+                .clipShape(Capsule(style: .circular))
         }
         .buttonStyle(OrchardPressScaleStyle())
         .onHover { h in
@@ -1500,14 +1521,14 @@ public struct OrchardTimePill: View {
                     .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(palette.ink)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(isHovered ? palette.cardRaised : palette.card, in: Capsule())
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3.5)
+            .background(isHovered ? palette.cardRaised : palette.card, in: Capsule(style: .circular))
             .overlay(
-                Capsule()
-                    .stroke(isHovered ? palette.lineStrong : palette.line, lineWidth: 1)
+                Capsule(style: .circular)
+                    .strokeBorder(isHovered ? palette.lineStrong : palette.line, lineWidth: 1)
             )
-            .clipShape(Capsule())
+            .clipShape(Capsule(style: .circular))
         }
         .buttonStyle(OrchardPressScaleStyle())
         .onHover { isHovered = $0 }
@@ -1530,14 +1551,18 @@ struct OrchardShichenTimePopover: View {
     let onDone: () -> Void
 
     @ViewState private var manualHM: String = ""
-    @ViewState private var hoveredPresetIdx: Int? = nil
+    @ViewState private var manualInvalidFlash: Bool = false
+    @ViewState private var hoveredHour: Int? = nil
+    @ViewState private var hoveredMinute: Int? = nil
     @ViewState private var hoveredNudge: Int? = nil
-    @ViewState private var lastSnappedTotal: Int = -1
 
-    private let presets: [(Int, Int)] = [
-        (8, 30), (9, 0), (10, 0), (12, 0),
-        (14, 0), (16, 0), (19, 30), (21, 30)
+    private let hourRows: [[Int]] = [
+        [6, 7, 8, 9, 10, 11],
+        [12, 13, 14, 15, 16, 17],
+        [18, 19, 20, 21, 22, 23],
+        [0, 1, 2, 3, 4, 5]
     ]
+    private let quickMinutes: [Int] = [0, 10, 15, 20, 30, 45]
 
     private var currentHM: (hour: Int, minute: Int) {
         let wp = TimeZoneHelper.wallParts(of: selection, in: timeZone)
@@ -1561,18 +1586,18 @@ struct OrchardShichenTimePopover: View {
 
     var body: some View {
         let hm = currentHM
-        let totalMins = hm.hour * 60 + hm.minute
 
         VStack(alignment: .leading, spacing: 8) {
-            // 1. 顶部时间显示 + 直接输入 `HH:mm` 槽
+            // 1. 顶部实时时刻预览 + 直接键入 `HH:mm` + 确定按钮
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(hmString)
-                        .font(.system(size: 15, weight: .bold, design: .monospaced))
+                        .font(.system(size: 16, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(palette.brand)
-                    Text(Self.dayPeriodLabel(hour: hm.hour))
+                    Text(manualInvalidFlash ? "请输入 00:00–23:59" : Self.dayPeriodLabel(hour: hm.hour))
                         .font(.system(size: 9.2, weight: .medium))
-                        .foregroundStyle(palette.inkSoft)
+                        .foregroundStyle(manualInvalidFlash ? palette.sealVermilion : palette.inkSoft)
                 }
 
                 Spacer(minLength: 4)
@@ -1585,157 +1610,110 @@ struct OrchardShichenTimePopover: View {
                     compact: true,
                     palette: palette
                 ) {
-                    commitManualInput()
-                }
-                .frame(width: 84)
-                .help("直接输入时间（如 07:45 或 1420）后按回车")
-            }
-
-            // 2. 24 小时磁吸指针表盘 + 四档微调
-            HStack(spacing: 8) {
-                sundialWheel(totalMinutes: totalMins)
-                    .frame(width: 112, height: 112)
-
-                VStack(spacing: 5) {
-                    Text("微调时间")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(palette.inkFaint)
-                    HStack(spacing: 4) {
-                        nudgePill("-15分", delta: -15)
-                        nudgePill("+15分", delta: 15)
-                    }
-                    HStack(spacing: 4) {
-                        nudgePill("-5分", delta: -5)
-                        nudgePill("+5分", delta: 5)
-                    }
-                    OrchardButton("确定", variant: .primaryVermilion, compact: true, palette: palette) {
-                        if !manualHM.trimmingCharacters(in: .whitespaces).isEmpty {
-                            commitManualInput()
-                        }
+                    if commitManualInput() {
                         onDone()
                     }
                 }
-                .frame(maxWidth: .infinity)
+                .frame(width: 82)
+                .help("直接输入时间（如 09:30 或 1430）按回车确认")
+
+                OrchardButton("确定", variant: .primaryVermilion, compact: true, palette: palette) {
+                    if !manualHM.trimmingCharacters(in: .whitespaces).isEmpty {
+                        if commitManualInput() {
+                            onDone()
+                        }
+                    } else {
+                        onDone()
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
             }
 
             OrchardHairline(palette: palette, opacity: 0.72)
 
-            // 3. 八大常用钟点快选签
-            let cols = Array(repeating: GridItem(.flexible(), spacing: 4.5), count: 4)
-            LazyVGrid(columns: cols, spacing: 4.5) {
-                ForEach(Array(presets.enumerated()), id: \.offset) { idx, pair in
-                    let label = String(format: "%02d:%02d", pair.0, pair.1)
-                    let active = (hmString == label)
-                    let hov = (hoveredPresetIdx == idx)
-                    Button {
-                        setHM(hour: pair.0, minute: pair.1)
-                        onDone()
-                    } label: {
-                        Text(label)
-                            .font(.system(size: 10, weight: active ? .bold : .medium, design: .monospaced))
-                            .foregroundStyle(active ? palette.onBrand : palette.ink)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
-                            .background(
-                                active ? palette.brand : (hov ? palette.cardRaised : palette.card),
-                                in: RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
-                                    .strokeBorder(active ? Color.clear : (hov ? palette.lineStrong : palette.line), lineWidth: 0.85)
-                            )
+            // 2. 直观分时段小时矩阵（早 / 午 / 晚 / 凌晨，一眼点选无需反直觉拨 24h 圆盘）
+            VStack(alignment: .leading, spacing: 4) {
+                Text("选择小时")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(palette.inkFaint)
+
+                ForEach(Array(hourRows.enumerated()), id: \.offset) { _, row in
+                    HStack(spacing: 3.5) {
+                        ForEach(row, id: \.self) { hr in
+                            let active = (hm.hour == hr)
+                            let hov = (hoveredHour == hr)
+                            Button {
+                                setHM(hour: hr, minute: hm.minute)
+                            } label: {
+                                Text(String(format: "%02d", hr))
+                                    .font(.system(size: 10.2, weight: active ? .bold : .medium, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(active ? palette.onBrand : (hov ? palette.ink : palette.inkSoft))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 22)
+                                    .background(
+                                        active ? palette.brand : (hov ? palette.cardRaised : palette.wellBg),
+                                        in: RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
+                                            .strokeBorder(active ? Color.clear : (hov ? palette.lineStrong : palette.line), lineWidth: 0.85)
+                                    )
+                            }
+                            .buttonStyle(OrchardPressScaleStyle())
+                            .onHover { h in
+                                if h { hoveredHour = hr } else if hoveredHour == hr { hoveredHour = nil }
+                            }
+                        }
                     }
-                    .buttonStyle(OrchardPressScaleStyle())
-                    .onHover { h in
-                        if h { hoveredPresetIdx = idx } else if hoveredPresetIdx == idx { hoveredPresetIdx = nil }
+                }
+            }
+
+            // 3. 分钟快选与 ±5 分精细微调
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("选择分钟")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(palette.inkFaint)
+                    Spacer()
+                    HStack(spacing: 4) {
+                        nudgePill("-5分", delta: -5)
+                        nudgePill("+5分", delta: 5)
+                    }
+                }
+
+                HStack(spacing: 3.5) {
+                    ForEach(quickMinutes, id: \.self) { minVal in
+                        let active = (hm.minute == minVal)
+                        let hov = (hoveredMinute == minVal)
+                        Button {
+                            setHM(hour: hm.hour, minute: minVal)
+                        } label: {
+                            Text(String(format: ":%02d", minVal))
+                                .font(.system(size: 10, weight: active ? .bold : .medium, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(active ? palette.brandDeep : (hov ? palette.ink : palette.inkSoft))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 22)
+                                .background(
+                                    active ? palette.brandSoft : (hov ? palette.cardRaised : palette.card),
+                                    in: RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
+                                        .strokeBorder(active ? palette.brand.opacity(0.55) : (hov ? palette.lineStrong : palette.line), lineWidth: 0.85)
+                                )
+                        }
+                        .buttonStyle(OrchardPressScaleStyle())
+                        .onHover { h in
+                            if h { hoveredMinute = minVal } else if hoveredMinute == minVal { hoveredMinute = nil }
+                        }
                     }
                 }
             }
         }
         .padding(10)
-        .frame(width: 244)
-    }
-
-    private func sundialWheel(totalMinutes: Int) -> some View {
-        GeometryReader { geo in
-            let side = min(geo.size.width, geo.size.height)
-            let center = CGPoint(x: side * 0.5, y: side * 0.5)
-            let outerR = side * 0.46
-            let angle = (Double(totalMinutes) / 1440.0) * (2.0 * .pi) - (.pi * 0.5)
-
-            ZStack {
-                Canvas { (ctx: inout GraphicsContext, size: CGSize) in
-                    let c = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-                    let r = min(size.width, size.height) * 0.46
-                    let dialRect = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
-                    ctx.fill(Path(ellipseIn: dialRect), with: .color(palette.cardRaised))
-                    ctx.stroke(Path(ellipseIn: dialRect), with: .color(palette.lineStrong), lineWidth: 1.0)
-
-                    let innerRect = dialRect.insetBy(dx: 13, dy: 13)
-                    ctx.stroke(Path(ellipseIn: innerRect), with: .color(palette.line.opacity(0.6)), lineWidth: 0.7)
-
-                    // 24 小时晷刻（0/6/12/18 加粗朱砂/金刻）
-                    for hr in 0..<24 {
-                        let a = (Double(hr) / 24.0) * (2.0 * .pi) - (.pi * 0.5)
-                        let isCardinal = (hr % 6 == 0)
-                        let len: CGFloat = isCardinal ? 6.5 : (hr % 2 == 0 ? 4.2 : 2.5)
-                        let p1 = CGPoint(x: c.x + CGFloat(Foundation.cos(a)) * (r - 2), y: c.y + CGFloat(Foundation.sin(a)) * (r - 2))
-                        let p2 = CGPoint(x: c.x + CGFloat(Foundation.cos(a)) * (r - 2 - len), y: c.y + CGFloat(Foundation.sin(a)) * (r - 2 - len))
-                        var tick = Path()
-                        tick.move(to: p1)
-                        tick.addLine(to: p2)
-                        ctx.stroke(
-                            tick,
-                            with: .color(isCardinal ? palette.goldAccent : palette.inkFaint.opacity(0.65)),
-                            lineWidth: isCardinal ? 1.3 : 0.8
-                        )
-                    }
-
-                    // 朱砂晷针
-                    let needleR = r - 9
-                    let tip = CGPoint(
-                        x: c.x + CGFloat(Foundation.cos(angle)) * needleR,
-                        y: c.y + CGFloat(Foundation.sin(angle)) * needleR
-                    )
-                    var needle = Path()
-                    needle.move(to: c)
-                    needle.addLine(to: tip)
-                    ctx.stroke(needle, with: .color(palette.brand), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
-
-                    ctx.fill(
-                        Path(ellipseIn: CGRect(x: tip.x - 3.5, y: tip.y - 3.5, width: 7, height: 7)),
-                        with: .color(palette.brand)
-                    )
-                    ctx.fill(
-                        Path(ellipseIn: CGRect(x: c.x - 3, y: c.y - 3, width: 6, height: 6)),
-                        with: .color(palette.goldAccent)
-                    )
-                }
-
-                // 四正方位数字（00 / 06 / 12 / 18）
-                Text("00").font(.system(size: 7.5, weight: .bold, design: .monospaced)).foregroundStyle(palette.inkFaint).offset(y: -outerR + 14)
-                Text("12").font(.system(size: 7.5, weight: .bold, design: .monospaced)).foregroundStyle(palette.inkFaint).offset(y: outerR - 14)
-                Text("06").font(.system(size: 7.5, weight: .bold, design: .monospaced)).foregroundStyle(palette.inkFaint).offset(x: outerR - 15)
-                Text("18").font(.system(size: 7.5, weight: .bold, design: .monospaced)).foregroundStyle(palette.inkFaint).offset(x: -outerR + 15)
-            }
-            .contentShape(Circle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { g in
-                        let dx = Double(g.location.x - center.x)
-                        let dy = Double(g.location.y - center.y)
-                        var theta = Foundation.atan2(dy, dx) + (.pi * 0.5)
-                        if theta < 0 { theta += 2.0 * .pi }
-                        let rawMins = Int(((theta / (2.0 * .pi)) * 1440.0).rounded()) % 1440
-                        let snapped = ((rawMins + 2) / 5 * 5) % 1440
-                        if snapped != lastSnappedTotal {
-                            lastSnappedTotal = snapped
-                            setHM(hour: snapped / 60, minute: snapped % 60)
-                        }
-                    }
-            )
-        }
-        .help("拖动表盘指针选择时间（每次 5 分钟）")
+        .frame(width: 248)
     }
 
     private func nudgePill(_ label: String, delta: Int) -> some View {
@@ -1744,13 +1722,12 @@ struct OrchardShichenTimePopover: View {
             shiftMinutes(delta)
         } label: {
             Text(label)
-                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .font(.system(size: 9.2, weight: .semibold, design: .monospaced))
                 .foregroundStyle(hov ? palette.ink : palette.inkSoft)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 3.5)
-                .background(hov ? palette.cardRaised : palette.card, in: Capsule())
-                .overlay(Capsule().stroke(hov ? palette.lineStrong : palette.line, lineWidth: 0.85))
-                .clipShape(Capsule())
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(hov ? palette.cardRaised : palette.wellBg, in: Capsule(style: .circular))
+                .overlay(Capsule(style: .circular).strokeBorder(hov ? palette.lineStrong : palette.line, lineWidth: 0.85))
         }
         .buttonStyle(OrchardPressScaleStyle())
         .onHover { h in
@@ -1758,10 +1735,11 @@ struct OrchardShichenTimePopover: View {
         }
     }
 
-    private func commitManualInput() {
+    @discardableResult
+    private func commitManualInput() -> Bool {
         let raw = manualHM.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "：", with: ":")
-        guard !raw.isEmpty else { return }
+        guard !raw.isEmpty else { return true }
         var parsedH: Int?
         var parsedM: Int?
         if raw.contains(":") {
@@ -1781,13 +1759,19 @@ struct OrchardShichenTimePopover: View {
             parsedM = 0
         }
         if let h = parsedH, let m = parsedM, (0...23).contains(h), (0...59).contains(m) {
+            manualInvalidFlash = false
             setHM(hour: h, minute: m)
             manualHM = ""
+            return true
         }
+        HapticsEngine.tick()
+        manualInvalidFlash = true
+        return false
     }
 
     private func setHM(hour: Int, minute: Int) {
         HapticsEngine.tick()
+        manualInvalidFlash = false
         let wp = TimeZoneHelper.wallParts(of: selection, in: timeZone)
         selection = TimeZoneHelper.instant(year: wp.year, month: wp.month, day: wp.day, hour: hour, minute: minute, in: timeZone)
     }

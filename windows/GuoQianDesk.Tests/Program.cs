@@ -63,6 +63,7 @@ namespace GuoQianDesk.Tests
                 RunUiVisualMotionV222Suite();
                 RunFourFruitAteliersV23Suite();
                 RunAuditHardeningV231Suite();
+                RunSmoothStageAndUxInvariantsV310Suite();
 
                 Console.WriteLine($"==> GuoQianDesk.Tests Summary: {_passed} passed, {_failed} failed.");
                 return _failed == 0 ? 0 : 1;
@@ -1540,6 +1541,64 @@ namespace GuoQianDesk.Tests
                 ExpectEqual(TimeZoneHelper.Ymd(alignedSnap?.Task.DueAt, storeTz), "2026-12-28", "Saturday WeekdayMonFri serve seed aligned to Monday 2026-12-28");
                 ExpectEqual(TimeZoneHelper.Ymd(alignedSnap?.Task.ReminderAt, storeTz), "2026-12-28", "Reminder date shifted alongside aligned Monday seed");
                 ExpectEqual(TimeZoneHelper.Hm(alignedSnap?.Task.ReminderAt, storeTz), "08:45", "Reminder clock 08:45 preserved after seed alignment");
+            }
+            finally
+            {
+                try { if (Directory.Exists(wsDir)) Directory.Delete(wsDir, recursive: true); } catch { }
+            }
+        }
+
+        // =====================================================================
+        // Suite 14: v3.1.0 双端三栏单主舞台、置顶倒数日上限 2 条、近期 14 天流与白话节气回执自检
+        // =====================================================================
+        private static void RunSmoothStageAndUxInvariantsV310Suite()
+        {
+            Console.WriteLine("==> [14/14] Running v3.1.0 Smooth Stage Spine, Max-2 Pinned Countdown Cap & Plain Copy Invariants Suite...");
+            string wsDir = Path.Combine(Path.GetTempPath(), $"gq_v310_{Guid.NewGuid():N}");
+            try
+            {
+                using var store = new WorkspaceCoordinator(wsDir, "3.1.0");
+                var tz = store.ActiveTimeZone;
+                string today = store.TodayYmd;
+
+                // 1. 三栏单主舞台状态机：收起回 Compact 时自动复位隐藏筛选与页签，防止小窗列表莫名空白
+                store.SetDesktopStage(WorkspaceCoordinator.CardStage.Expanded);
+                store.SetPrimaryTab(PrimaryWorkspaceTab.Lists);
+                store.SetScheduleLens(ScheduleLens.Upcoming14Days);
+                store.SetBasketFilter(WorkspaceCoordinator.BasketFilter.Someday);
+                store.SetDesktopStage(WorkspaceCoordinator.CardStage.Compact);
+                ExpectEqual(store.PrimaryTab, PrimaryWorkspaceTab.Today, "Collapsing to Compact resets PrimaryTab to Today");
+                ExpectEqual(store.ActiveBasketFilter, WorkspaceCoordinator.BasketFilter.All, "Collapsing to Compact resets ActiveBasketFilter to All");
+
+                // 2. 置顶倒数日最多保留 2 条硬约束
+                var cdA = store.SaveCountdown(null, "倒数里程碑 A", TimeZoneHelper.ShiftYmd(today, 10), CountdownRecurrence.None, FruitKind.Tanghulu, isPinned: true);
+                var cdB = store.SaveCountdown(null, "倒数里程碑 B", TimeZoneHelper.ShiftYmd(today, 20), CountdownRecurrence.None, FruitKind.Tennis, isPinned: true);
+                var cdC = store.SaveCountdown(null, "倒数里程碑 C", TimeZoneHelper.ShiftYmd(today, 30), CountdownRecurrence.None, FruitKind.Bread, isPinned: true);
+                Expect(cdA != null && cdB != null && cdC != null, "Created 3 countdown items");
+                var pinned = store.Countdowns.Where(c => c.IsPinned).ToList();
+                Expect(pinned.Count <= 2, $"SaveCountdown enforces max-2 pinned countdown cap (got {pinned.Count})");
+                Expect(pinned.Any(c => c.Id == cdC!.Id), "Newest pinned countdown C stays pinned");
+
+                // 3. 近期 14 天日程流与待定清单（Someday）闭环
+                string plus4Ymd = TimeZoneHelper.ShiftYmd(today, 4);
+                var (py, pm, pd) = TimeZoneHelper.ParseYmd(plus4Ymd)!.Value;
+                var upTask = store.CreateTask(new TaskDraft
+                {
+                    Title = "四天后产品体验复查",
+                    PlanAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(py, pm, pd, 14, 0, 0, tz))
+                })!;
+                var upcomingGroups = store.FetchUpcoming14DayGroups();
+                Expect(upcomingGroups.Any(g => g.Ymd == plus4Ymd && g.Items.Any(i => i.RealTaskId == upTask.RealTaskId)),
+                    "FetchUpcoming14DayGroups surfaces +4d scheduled task");
+
+                store.ApplyTriageDecision(upTask, WorkspaceCoordinator.TriageDecision.MoveToSomeday);
+                Expect(store.SomedayTasks.Any(t => t.RealTaskId == upTask.RealTaskId), "Moved task appears in SomedayTasks");
+
+                // 4. 二十四节气印语与四象限标题均为自然现代中文
+                ExpectEqual(EisenhowerQuadrant.UrgentImportant.Title(), "重要且紧急", "Quadrant title uses plain modern Chinese");
+                var sampleSeals = SeasonalSealEngine.ComputeSeals(Array.Empty<SeasonalSealEngine.CompletionDayRecord>());
+                ExpectEqual(sampleSeals.Count, 24, "SeasonalSealEngine computes all 24 solar terms");
+                Expect(sampleSeals.All(s => !string.IsNullOrWhiteSpace(s.Motto)), "All 24 solar term mottos populated cleanly");
             }
             finally
             {

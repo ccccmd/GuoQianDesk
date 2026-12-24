@@ -66,11 +66,12 @@ namespace GuoQianDesk.Core.Store
             double OriginNormY,
             DateTimeOffset StartedAt);
 
-        public readonly record struct BasketFilter(bool IsAll, FruitKind? Fruit, int? CustomListId)
+        public readonly record struct BasketFilter(bool IsAll, FruitKind? Fruit, int? CustomListId, bool IsSomeday = false)
         {
-            public static BasketFilter All => new(true, null, null);
-            public static BasketFilter FromFruit(FruitKind fk) => new(false, fk, null);
-            public static BasketFilter FromCustomList(int id) => new(false, null, id);
+            public static BasketFilter All => new(true, null, null, false);
+            public static BasketFilter Someday => new(false, null, null, true);
+            public static BasketFilter FromFruit(FruitKind fk) => new(false, fk, null, false);
+            public static BasketFilter FromCustomList(int id) => new(false, null, id, false);
         }
 
         public enum UndoActionType { Completed, SoftDeleted, FoldedCompleted, Rescheduled, BatchCreated, BatchMutated }
@@ -161,6 +162,9 @@ namespace GuoQianDesk.Core.Store
         public AmbientVisualIntensity VisualIntensity { get; private set; } = AmbientVisualIntensity.Full;
         public CalendarDisplayMode ActiveCalendarMode { get; private set; } = CalendarDisplayMode.WeekOrMonth;
         public TaskListDisplayMode ActiveTaskListMode { get; private set; } = TaskListDisplayMode.Stream;
+        public PrimaryWorkspaceTab PrimaryTab { get; private set; } = PrimaryWorkspaceTab.Today;
+        public ScheduleLens ActiveScheduleLens { get; private set; } = ScheduleLens.MonthSplit;
+        public List<TaskItem> SomedayTasks { get; private set; } = new();
         public AiProviderConfig AiConfig { get; private set; } = new();
 
         public CardStage DesktopStage { get; private set; } = CardStage.Compact;
@@ -674,6 +678,33 @@ namespace GuoQianDesk.Core.Store
             NotifyAll();
         }
 
+        public void SetPrimaryTab(PrimaryWorkspaceTab tab)
+        {
+            if (PrimaryTab == tab) return;
+            PrimaryTab = tab;
+            if (tab == PrimaryWorkspaceTab.Schedule)
+            {
+                ActiveCalendarMode = ActiveScheduleLens == ScheduleLens.Timeline
+                    ? CalendarDisplayMode.DaylightTimeline
+                    : CalendarDisplayMode.WeekOrMonth;
+            }
+            else if (ActiveCalendarMode == CalendarDisplayMode.DaylightTimeline && tab == PrimaryWorkspaceTab.Lists)
+            {
+                ActiveCalendarMode = CalendarDisplayMode.WeekOrMonth;
+            }
+            NotifyAll();
+        }
+
+        public void SetScheduleLens(ScheduleLens lens)
+        {
+            PrimaryTab = PrimaryWorkspaceTab.Schedule;
+            ActiveScheduleLens = lens;
+            ActiveCalendarMode = lens == ScheduleLens.Timeline
+                ? CalendarDisplayMode.DaylightTimeline
+                : CalendarDisplayMode.WeekOrMonth;
+            NotifyAll();
+        }
+
         public void SetBasketFilter(BasketFilter filter)
         {
             bool changed = ActiveFilter != filter;
@@ -763,6 +794,9 @@ namespace GuoQianDesk.Core.Store
             Tags = repo.FetchTags();
             TodayTasks = repo.FetchTodayTasks(TodayYmd, tz);
             SelectedDayTasks = repo.FetchTasksForDay(SelectedDayYmd, TodayYmd, tz);
+            SomedayTasks = repo.FetchAllActiveTasks()
+                .Where(t => t.ParentId == null && t.Status == TaskStatus.Pending && t.Bucket == TaskBucket.Someday)
+                .ToList();
 
             var subMap = new Dictionary<int, List<TaskItem>>();
             foreach (var task in SelectedDayTasks)
@@ -816,7 +850,7 @@ namespace GuoQianDesk.Core.Store
             FailedOutboxFirstError = permFailed.FirstOrDefault()?.LastError;
 
             if (StorageMode == StorageMode.Standalone)
-                LastSyncText = "单机本地 · 实时保存";
+                LastSyncText = "本地保存 · 自动更新";
 
             NotifyAll();
         }
@@ -825,6 +859,8 @@ namespace GuoQianDesk.Core.Store
         {
             get
             {
+                if (ActiveFilter.IsSomeday)
+                    return SomedayTasks;
                 var tz = ActiveTimeZone;
                 return SelectedDayTasks.Where(task =>
                 {
@@ -844,6 +880,23 @@ namespace GuoQianDesk.Core.Store
             }
         }
 
+        public List<(string DayYmd, List<TaskItem> Tasks)> FetchUpcoming14DayGroups()
+        {
+            var repo = ActiveRepo;
+            var tz = ActiveTimeZone;
+            var result = new List<(string DayYmd, List<TaskItem> Tasks)>();
+            for (int offset = 0; offset < 14; offset++)
+            {
+                string ymd = TimeZoneHelper.ShiftYmd(TodayYmd, offset);
+                var dayItems = repo.FetchTasksForDay(ymd, TodayYmd, tz)
+                    .Where(t => t.Status == TaskStatus.Pending || ymd == TodayYmd)
+                    .ToList();
+                if (dayItems.Count > 0 || offset <= 2)
+                    result.Add((ymd, dayItems));
+            }
+            return result;
+        }
+
         public List<TaskItem> PreviewTasks(FruitKind fruit, int limit = 3)
             => PreviewTasksByFruit.TryGetValue(fruit, out var list) ? list.Take(limit).ToList() : new List<TaskItem>();
 
@@ -855,10 +908,10 @@ namespace GuoQianDesk.Core.Store
                 {
                     int mm = FocusRemainingSeconds / 60;
                     int ss = FocusRemainingSeconds % 60;
-                    return $"专注封签 {mm:D2}:{ss:D2}";
+                    return $"专注中 {mm:D2}:{ss:D2}";
                 }
                 int done = TodayTasks.Count(t => t.Status == TaskStatus.Done && !ArrivingKeys.Contains($"t-{t.RealTaskId}"));
-                return $"今日果签 {done}/{TodayTasks.Count}";
+                return $"今日待办 {done}/{TodayTasks.Count}";
             }
         }
 
@@ -1402,7 +1455,7 @@ namespace GuoQianDesk.Core.Store
                     UpdateTask(task, updatePlanAt: true, planAt: null, updateDueAt: true, dueAt: null, updateReminderAt: shiftedRem.ShouldUpdate, reminderAt: shiftedRem.NextIso, bucket: TaskBucket.Someday);
                     PushUndoTicket(new UndoTicket
                     {
-                        Message = $"已收入择日再议 · {task.Title}",
+                        Message = $"已移到「待定」 · {task.Title}",
                         ActionType = UndoActionType.Rescheduled,
                         TaskId = task.RealTaskId,
                         PrevPlanAt = prevPlan,
@@ -2452,6 +2505,27 @@ namespace GuoQianDesk.Core.Store
             if (TimeZoneHelper.ParseYmd(targetYmd) == null || string.IsNullOrWhiteSpace(title))
                 return null;
             var saved = ActiveRepo.UpsertCountdown(id, title, targetYmd, recurrence, fruitKind, isPinned, notes);
+            if (isPinned && saved != null)
+            {
+                var otherPinned = ActiveRepo.FetchCountdowns()
+                    .Where(c => c.IsPinned && c.Id != saved.Id)
+                    .OrderBy(c => c.Id)
+                    .ToList();
+                if (otherPinned.Count >= 2)
+                {
+                    foreach (var overflow in otherPinned.Take(otherPinned.Count - 1))
+                    {
+                        ActiveRepo.UpsertCountdown(
+                            overflow.Id,
+                            overflow.Title,
+                            overflow.TargetYmd,
+                            overflow.Recurrence,
+                            overflow.FruitKind,
+                            false,
+                            overflow.Notes);
+                    }
+                }
+            }
             ReloadAllFromActiveRepo();
             return saved;
         }
@@ -2863,7 +2937,7 @@ namespace GuoQianDesk.Core.Store
                 {
                     PushUndoTicket(new UndoTicket
                     {
-                        Message = $"夕拾已顺延 {snapshots.Count} 项未完待办至明日",
+                        Message = $"今日小结已将 {snapshots.Count} 项未完待办移到明天",
                         ActionType = UndoActionType.BatchMutated,
                         BatchSnapshots = snapshots
                     });

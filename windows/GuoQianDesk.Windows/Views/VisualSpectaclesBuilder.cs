@@ -193,7 +193,7 @@ namespace GuoQianDesk.Windows.Views
 
             _ghostSubHint = new TextBlock
             {
-                Text = "拖入上方日历格或辰光轴排期",
+                Text = "拖入上方日历格或时间轴安排日期",
                 FontFamily = OrchardTheme.MonoFont,
                 FontSize = 9.5,
                 FontWeight = FontWeights.Bold,
@@ -327,10 +327,10 @@ namespace GuoQianDesk.Windows.Views
                 {
                     _ghostSubHint.Text = hitBasket.Value switch
                     {
-                        FruitKind.Tanghulu => "入糖葫芦篮 · 展开竹签串入子果",
-                        FruitKind.Tennis => "入网球场 · 一键设定循环发球节奏",
-                        FruitKind.Bread => "入面包炉 · 归为早/午/晚日常口粮",
-                        _ => "入鲜榨台 · 切一刀拆出 5m 破冰首步"
+                        FruitKind.Tanghulu => "移入项目 · 拆分子任务一步步推进",
+                        FruitKind.Tennis => "移入习惯 · 一键设定循环重复周期",
+                        FruitKind.Bread => "移入日常 · 归为早/午/晚日常事项",
+                        _ => "移入逾期 · 拆出 5 分钟轻松第一步"
                     };
                     _ghostSubHint.Foreground = OrchardTheme.Brush(palette.FruitCat(hitBasket.Value));
                 }
@@ -363,7 +363,7 @@ namespace GuoQianDesk.Windows.Views
                         _timelineLiveHint.Foreground = OrchardTheme.Brush(palette.Brand);
                     }
                     if (_ghostSubHint != null)
-                        _ghostSubHint.Text = $"落入辰光 {slot.FormattedClock}（15m 磁吸）";
+                        _ghostSubHint.Text = $"安排在 {slot.FormattedClock}（15 分钟对齐）";
                     ClearDayCellHighlights();
                     ClearQuadrantHighlights();
                     HoveredDayYmd = null;
@@ -557,7 +557,7 @@ namespace GuoQianDesk.Windows.Views
             titleStack.Children.Add(OrchardTheme.CreateVectorIcon(VectorIconKind.Sundial, 11, palette.Brand));
             titleStack.Children.Add(new TextBlock
             {
-                Text = "十二时辰光轴",
+                Text = "今日时间轴",
                 FontFamily = OrchardTheme.SerifFont,
                 FontSize = 11,
                 FontWeight = FontWeights.Bold,
@@ -570,7 +570,7 @@ namespace GuoQianDesk.Windows.Views
 
             var liveHintTb = new TextBlock
             {
-                Text = "真实时长块 · 底缘可拖调耗时",
+                Text = "按时长显示 · 拖动底边可调整时长",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 9.5,
                 FontWeight = FontWeights.Medium,
@@ -589,7 +589,7 @@ namespace GuoQianDesk.Windows.Views
                 planInner.Children.Add(spIcon);
                 var planTb = new TextBlock
                 {
-                    Text = "朝排",
+                    Text = "自动排时间",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.5,
                     FontWeight = FontWeights.SemiBold,
@@ -616,7 +616,7 @@ namespace GuoQianDesk.Windows.Views
                     planPill.BorderBrush = OrchardTheme.Brush(palette.Line);
                     planTb.Foreground = OrchardTheme.Brush(palette.InkSoft);
                 };
-                var planBtn = OrchardTheme.CreateBareButton(planPill, "朝理辰光：避开外部会议，智能将待办排入今日空闲时间盒", onClick: onOpenSmartPlan);
+                var planBtn = OrchardTheme.CreateBareButton(planPill, "自动避开日程冲突，将待办排入今日空闲时段", onClick: onOpenSmartPlan);
                 Grid.SetColumn(planBtn, 2);
                 topGrid.Children.Add(planBtn);
             }
@@ -1416,7 +1416,7 @@ namespace GuoQianDesk.Windows.Views
 
                 _boundTitleTb = new TextBlock
                 {
-                    Text = !string.IsNullOrWhiteSpace(boundTaskTitle) ? $"守炉一事 · {boundTaskTitle}" : "一炷清香 · 敛思守常",
+                    Text = !string.IsNullOrWhiteSpace(boundTaskTitle) ? $"正在专注 · {boundTaskTitle}" : "安心专注 · 做好眼前这一件事",
                     FontFamily = OrchardTheme.SerifFont,
                     FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
@@ -1430,7 +1430,7 @@ namespace GuoQianDesk.Windows.Views
 
                 _captionTb = new TextBlock
                 {
-                    Text = $"移过青烟可拂风拨云 · 已燃 {(int)Math.Round((1.0 - burnRatio) * 100)}%",
+                    Text = $"已完成 {(int)Math.Round((1.0 - burnRatio) * 100)}% · 鼠标轻划可拨动烟雾",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.5,
                     FontWeight = FontWeights.Medium,
@@ -1441,9 +1441,9 @@ namespace GuoQianDesk.Windows.Views
                 Grid.SetRow(titleCol, 1);
                 uiGrid.Children.Add(titleCol);
 
-                // 底部熄香按钮
-                var stopPill = BuildCurtainPill("熄香结束专注", null, palette.InkSoft, palette.Card, palette.Line);
-                var stopBtn = OrchardTheme.CreateBareButton(stopPill, "结束本轮专注计时", onClick: onUnlockStop);
+                // 底部结束专注按钮
+                var stopPill = BuildCurtainPill("结束专注", null, palette.InkSoft, palette.Card, palette.Line);
+                var stopBtn = OrchardTheme.CreateBareButton(stopPill, "结束本次专注计时", onClick: onUnlockStop);
                 stopBtn.HorizontalAlignment = HorizontalAlignment.Center;
                 Grid.SetRow(stopBtn, 3);
                 uiGrid.Children.Add(stopBtn);
@@ -1457,7 +1457,7 @@ namespace GuoQianDesk.Windows.Views
                     if (!_hasSwept)
                     {
                         _hasSwept = true;
-                        _captionTb.Text = "清风拂烟 · 万虑澄明";
+                        _captionTb.Text = "安心专注 · 不急不躁";
                     }
                 };
                 MouseLeave += (_, _) => _smokeSurface.UpdateCursor(null);
@@ -1468,11 +1468,11 @@ namespace GuoQianDesk.Windows.Views
                 double totalSec = Math.Max(60.0, durationMinutes * 60.0);
                 double burnRatio = Math.Clamp(remainingSeconds / totalSec, 0.04, 1.0);
                 _countdownTb.Text = $"{remainingSeconds / 60:D2}:{remainingSeconds % 60:D2}";
-                _boundTitleTb.Text = !string.IsNullOrWhiteSpace(boundTaskTitle) ? $"守炉一事 · {boundTaskTitle}" : "一炷清香 · 敛思守常";
+                _boundTitleTb.Text = !string.IsNullOrWhiteSpace(boundTaskTitle) ? $"正在专注 · {boundTaskTitle}" : "安心专注 · 做好眼前这一件事";
                 _boundTitleTb.Foreground = OrchardTheme.Brush(!string.IsNullOrWhiteSpace(boundTaskTitle) ? _palette.Brand : _palette.InkSoft);
                 if (!_hasSwept)
                 {
-                    _captionTb.Text = $"移过青烟可拂风拨云 · 已燃 {(int)Math.Round((1.0 - burnRatio) * 100)}%";
+                    _captionTb.Text = $"已完成 {(int)Math.Round((1.0 - burnRatio) * 100)}% · 鼠标轻划可拨动烟雾";
                 }
                 _smokeSurface.SetBurnRatio(burnRatio);
             }
@@ -2044,7 +2044,7 @@ namespace GuoQianDesk.Windows.Views
                     else if (e.Key == Key.Enter || e.Key == Key.Return)
                     {
                         e.Handled = true;
-                        onDecide(queue[0], WorkspaceCoordinator.TriageDecision.CompleteNow);
+                        onDecide(queue[0], WorkspaceCoordinator.TriageDecision.DoToday);
                     }
                 }
             };
@@ -2152,7 +2152,7 @@ namespace GuoQianDesk.Windows.Views
 
                 col.Children.Add(new TextBlock
                 {
-                    Text = "← 左键/左滑改到明天  ·  右键/右滑今天做  ·  Enter 直接完成",
+                    Text = "← 左键/左滑改到明天  ·  右键/右滑或回车今天做",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.2,
                     FontWeight = FontWeights.Medium,
@@ -2164,8 +2164,17 @@ namespace GuoQianDesk.Windows.Views
                 var btnGrid = new UniformGrid { Columns = 4 };
                 btnGrid.Children.Add(BuildTriageButton("改到明天", palette.FruitCat(FruitKind.Bread), palette.FruitTone(FruitKind.Bread),
                     () => onDecide(topTask, WorkspaceCoordinator.TriageDecision.DeferTomorrow)));
-                btnGrid.Children.Add(BuildTriageButton("放进待定", palette.InkSoft, palette.TrayBg,
-                    () => onDecide(topTask, WorkspaceCoordinator.TriageDecision.MoveToSomeday)));
+                var somedayBtn = BuildTriageButton(
+                    "放进待定",
+                    topTask.IsRecurring ? OrchardTheme.WithAlpha(palette.InkFaint, 0.45) : palette.InkSoft,
+                    palette.TrayBg,
+                    () => { if (!topTask.IsRecurring) onDecide(topTask, WorkspaceCoordinator.TriageDecision.MoveToSomeday); });
+                if (topTask.IsRecurring)
+                {
+                    somedayBtn.IsEnabled = false;
+                    somedayBtn.ToolTip = "循环任务请改期或直接完成，不支持放进待定";
+                }
+                btnGrid.Children.Add(somedayBtn);
                 btnGrid.Children.Add(BuildTriageButton("今天做", palette.OnBrand, palette.Brand,
                     () => onDecide(topTask, WorkspaceCoordinator.TriageDecision.DoToday)));
                 btnGrid.Children.Add(BuildTriageButton("直接完成", palette.FruitCat(FruitKind.Tennis), palette.FruitTone(FruitKind.Tennis),
@@ -2329,7 +2338,7 @@ namespace GuoQianDesk.Windows.Views
                     if (Math.Abs(dx) > 20)
                     {
                         bool right = dx > 0;
-                        stampText.Text = right ? "今日立办" : "顺延明日";
+                        stampText.Text = right ? "今天做" : "改到明天";
                         Color col = right ? palette.Brand : palette.FruitCat(FruitKind.Bread);
                         stampText.Foreground = OrchardTheme.Brush(col);
                         stampOverlay.BorderBrush = OrchardTheme.Brush(col);
@@ -2418,7 +2427,7 @@ namespace GuoQianDesk.Windows.Views
             var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             titleRow.Children.Add(new TextBlock
             {
-                Text = "节气纪念章",
+                Text = "节气徽章",
                 FontFamily = OrchardTheme.SerifFont,
                 FontSize = 13.5,
                 FontWeight = FontWeights.Bold,
@@ -2442,7 +2451,7 @@ namespace GuoQianDesk.Windows.Views
             headStack.Children.Add(titleRow);
             headStack.Children.Add(new TextBlock
             {
-                Text = "在每个节气期间完成任意待办，即可点亮对应的节气纪念章",
+                Text = "在每个节气期间完成任意待办，即可点亮对应的节气徽章",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 10,
                 Foreground = OrchardTheme.Brush(palette.InkFaint),
@@ -2462,7 +2471,7 @@ namespace GuoQianDesk.Windows.Views
                         Background = OrchardTheme.Brush(palette.TrayBg),
                         Child = OrchardTheme.CreateVectorIcon(VectorIconKind.CloseX, 10, palette.InkFaint, 1.8)
                     },
-                    "关闭节气纪念章",
+                    "关闭节气徽章",
                     onClick: onClose);
                 Grid.SetColumn(closeBtn, 1);
                 head.Children.Add(closeBtn);
@@ -2518,7 +2527,7 @@ namespace GuoQianDesk.Windows.Views
                 var textCol = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center };
                 textCol.Children.Add(new TextBlock
                 {
-                    Text = $"{info.Season}季 · {info.Name}（{info.RangeLabel}） · {(info.Unlocked ? "已点亮" : "未解锁")}",
+                    Text = $"{info.Season}季 · {info.Name}（{info.RangeLabel}） · {(info.Unlocked ? "已点亮" : "未点亮")}",
                     FontFamily = OrchardTheme.SerifFont,
                     FontSize = 11.5,
                     FontWeight = FontWeights.Bold,
@@ -2543,7 +2552,7 @@ namespace GuoQianDesk.Windows.Views
                 }
                 string subLine = info.Unlocked
                     ? $"首次点亮 {info.FirstDay} · 完成 {info.Count} 项{sampleSuffix}"
-                    : $"未解锁 · 在 {info.RangeLabel} 期间完成任意待办即可点亮";
+                    : $"未点亮 · 在 {info.RangeLabel} 期间完成任意待办即可点亮";
                 textCol.Children.Add(new TextBlock
                 {
                     Text = subLine,
@@ -2800,7 +2809,7 @@ namespace GuoQianDesk.Windows.Views
             {
                 listCol.Children.Add(new TextBlock
                 {
-                    Text = "今日素笺留白 · 静候新果入签",
+                    Text = "今日暂无待办 · 享受轻松的一天",
                     FontFamily = OrchardTheme.SerifFont,
                     FontSize = 11,
                     Foreground = OrchardTheme.Brush(palette.InkFaint),
@@ -2839,11 +2848,11 @@ namespace GuoQianDesk.Windows.Views
 
                     var stateTb = new TextBlock
                     {
-                        Text = done ? "已成" : "待办",
+                        Text = done ? "已完成" : "待办",
                         FontFamily = OrchardTheme.SerifFont,
                         FontSize = 9.5,
                         FontWeight = FontWeights.SemiBold,
-                        Foreground = OrchardTheme.Brush(done ? palette.Brand : palette.InkFaint),
+                        Foreground = OrchardTheme.Brush(done ? palette.StatusJade : palette.InkFaint),
                         Margin = new Thickness(6, 0, 0, 0),
                         VerticalAlignment = VerticalAlignment.Center
                     };
@@ -3174,7 +3183,7 @@ namespace GuoQianDesk.Windows.Views
                 }
 
                 if (store.OverdueTriageQueue.Count > 0 &&
-                    (string.IsNullOrEmpty(trimmed) || "清酸柠檬逾期".Contains(trimmed, StringComparison.OrdinalIgnoreCase)))
+                    (string.IsNullOrEmpty(trimmed) || "逾期整理快速处理柠檬".Contains(trimmed, StringComparison.OrdinalIgnoreCase)))
                 {
                     actions.Add((
                         $"快速整理逾期任务（{store.OverdueTriageQueue.Count} 项）",
@@ -3225,29 +3234,29 @@ namespace GuoQianDesk.Windows.Views
                             }
                             onClose();
                         }),
-                    ("打开「吉日倒数签」纪念日管理匣", $"倒数日、正数纪念日与每年循环生日置顶（当前 {store.Countdowns.Count} 项）", () =>
+                    ("管理倒数日与纪念日", $"查看和添加生日、纪念日与截止日（当前 {store.Countdowns.Count} 项）", () =>
                     {
                         onClose();
                         if (onOpenCountdowns != null) onOpenCountdowns();
                         else store.SetCountdownCabinetOpen(true);
                     }),
-                    ("打开「节气纪念章」", $"已点亮 {store.UnlockedSealCount}/24 枚节气章", () => { onClose(); onOpenSealCabinet(); }),
-                    ("生成「今日完成卡」图片", "一键复制高清图片或保存 PNG", () => { onClose(); onOpenDayPoster(); }),
-                    (store.IsFocusLocked ? "打开全屏专注倒计时画面" : "开始专注倒计时", $"默认 {store.FocusDurationMinutes} 分钟", () =>
+                    ("查看二十四节气徽章", $"已点亮 {store.UnlockedSealCount}/24 枚节气徽章", () => { onClose(); onOpenSealCabinet(); }),
+                    ("生成今日分享卡", "一键复制高清图片或保存 PNG", () => { onClose(); onOpenDayPoster(); }),
+                    (store.IsFocusLocked ? "打开全屏专注界面" : "开始专注计时", $"默认 {store.FocusDurationMinutes} 分钟", () =>
                     {
                         if (!store.IsFocusLocked) store.ToggleFocusZipper(true);
                         store.SetIncenseCurtainOpen(true);
                         onClose();
                     }),
-                    (store.ActiveCalendarMode == WorkspaceCoordinator.CalendarDisplayMode.DaylightTimeline ? "切回折页周历 / 月历" : "切换至 08:00–22:00 十二时辰光轴",
-                        "支持真实时长块、ICS 同屏与 15m 磁吸排期", () =>
+                    (store.ActiveCalendarMode == WorkspaceCoordinator.CalendarDisplayMode.DaylightTimeline ? "切回日历视图" : "切换到全天时间轴视图",
+                        "按小时查看全天日程，支持拖拽调整时间", () =>
                         {
                             store.SetCalendarDisplayMode(store.ActiveCalendarMode == WorkspaceCoordinator.CalendarDisplayMode.DaylightTimeline
                                 ? WorkspaceCoordinator.CalendarDisplayMode.WeekOrMonth
                                 : WorkspaceCoordinator.CalendarDisplayMode.DaylightTimeline);
                             onClose();
                         }),
-                    ($"切换昼夜主题（当前：{store.CurrentTheme.ThemeTitle()}）", "圆形破晓帷幕过渡", () =>
+                    ($"切换外观主题（当前：{store.CurrentTheme.ThemeTitle()}）", "在浅色与深色护眼主题之间切换", () =>
                     {
                         var next = store.CurrentTheme switch
                         {
@@ -3264,9 +3273,9 @@ namespace GuoQianDesk.Windows.Views
                 {
                     cmds.Add((
                         store.PinMode == WorkspaceCoordinator.WindowPinMode.TrayOnly
-                            ? "唤回桌面果签贴纸（恢复原驻留层级）"
-                            : "隐藏桌面果签贴纸至系统托盘（Ctrl+H）",
-                        "随时用 Ctrl+Alt+G 或点击系统托盘图标唤回",
+                            ? "显示桌面窗口"
+                            : "隐藏桌面窗口到系统托盘（Ctrl+H）",
+                        "可随时用 Ctrl+Alt+G 或点击系统托盘图标打开",
                         () =>
                         {
                             onClose();
@@ -3661,9 +3670,9 @@ namespace GuoQianDesk.Windows.Views
             {
                 var dlg = new SaveFileDialog
                 {
-                    Title = "保存 2x 宣纸日课海报",
+                    Title = "保存今日分享卡",
                     Filter = "PNG 图像 (*.png)|*.png",
-                    FileName = $"果签日课-{targetDay}.png"
+                    FileName = $"果签今日分享卡-{targetDay}.png"
                 };
                 if (dlg.ShowDialog(this) == true)
                 {

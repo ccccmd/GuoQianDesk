@@ -25,6 +25,8 @@ public struct MonthCalendarFolioView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var activeFruitFilter: FruitKind? = nil
     @ViewState private var hoveredDayYMD: String? = nil
+    @ViewState private var hoveredFruitFilter: FruitKind? = nil
+    @ViewState private var monthSlideDir: CGFloat = 1
 
     private let weekHeaders = ["一", "二", "三", "四", "五", "六", "日"]
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2.5), count: 7)
@@ -67,6 +69,7 @@ public struct MonthCalendarFolioView: View {
 
     private func performMonthShift(_ delta: Int) {
         HapticsEngine.tick()
+        monthSlideDir = delta >= 0 ? 1 : -1
         withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
             onShiftMonth(delta)
         }
@@ -74,6 +77,17 @@ public struct MonthCalendarFolioView: View {
 
     private func handleCellTap(_ ymd: String) {
         HapticsEngine.tick()
+        if let parsed = TimeZoneHelper.parseYMD(ymd) {
+            let delta = (parsed.0 - year) * 12 + (parsed.1 - month)
+            if delta != 0 {
+                monthSlideDir = delta > 0 ? 1 : -1
+                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                    onShiftMonth(delta)
+                    onSelectDay(ymd)
+                }
+                return
+            }
+        }
         withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
             onSelectDay(ymd)
         }
@@ -131,33 +145,42 @@ public struct MonthCalendarFolioView: View {
 
             Spacer(minLength: 4)
 
-            // 右侧紧凑四果筛选微标
+            // 右侧紧凑四果筛选微标（严守 `AGENTS.md`：日历里四果叫果名 糖葫芦 / 网球 / 面包 / 柠檬）
             HStack(spacing: 3) {
                 ForEach(FruitKind.allCases) { fk in
                     let active = (activeFruitFilter == fk)
+                    let hov = (hoveredFruitFilter == fk)
                     Button {
                         HapticsEngine.tick()
                         withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                             activeFruitFilter = active ? nil : fk
                         }
                     } label: {
-                        HStack(spacing: 2) {
-                            FruitEmblemCanvas(kind: fk, size: 10, mode: .flat, solo: true, tiny: true, palette: palette)
+                        HStack(spacing: 2.5) {
+                            FruitEmblemCanvas(kind: fk, size: 10.5, mode: .flat, solo: true, tiny: true, palette: palette)
                             if active {
-                                Text(fk.roleTag)
+                                Text(fk.label)
                                     .font(.system(size: 9, weight: .semibold))
                                     .foregroundStyle(palette.ink)
                             }
                         }
-                        .padding(.horizontal, active ? 5.5 : 3.5)
-                        .frame(height: 19)
-                        .background(active ? palette.fruitTone(fk) : palette.trayBg.opacity(0.65), in: Capsule(style: .circular))
+                        .padding(.horizontal, active ? 6 : 4)
+                        .frame(height: 20)
+                        .background(
+                            active ? palette.fruitTone(fk) : (hov ? palette.cardRaised : palette.wellBg),
+                            in: Capsule(style: .circular)
+                        )
                         .overlay(
-                            Capsule(style: .circular).strokeBorder(active ? palette.fruitCat(fk).opacity(0.55) : Color.clear, lineWidth: 0.9)
+                            Capsule(style: .circular)
+                                .strokeBorder(
+                                    active ? palette.fruitCat(fk).opacity(0.58) : (hov ? palette.lineStrong : Color.clear),
+                                    lineWidth: 0.9
+                                )
                         )
                     }
-                    .buttonStyle(.plain)
-                    .help("筛选「\(fk.roleTag)」")
+                    .buttonStyle(OrchardPressScaleStyle())
+                    .onHover { h in hoveredFruitFilter = h ? fk : (hoveredFruitFilter == fk ? nil : hoveredFruitFilter) }
+                    .help("按「\(fk.label)」筛选月历标记")
                 }
             }
 
@@ -220,12 +243,55 @@ public struct MonthCalendarFolioView: View {
         }
     }
 
+    private var selectedAgendaSubbar: some View {
+        let parsed = TimeZoneHelper.parseYMD(selectedDayYMD) ?? (year, month, 1)
+        let dow = TimeZoneHelper.weekday0Sun(forYMD: selectedDayYMD)
+        let cnWeeks = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        let alm = SolarAlmanac.compute(for: selectedDayYMD)
+        let sum = summaries[selectedDayYMD]
+        let pendingCnt = sum?.dots.filter { !$0.isDone }.count ?? 0
+        let doneCnt = sum?.doneCount ?? 0
+
+        return HStack(spacing: 6) {
+            Text("\(parsed.1)月\(parsed.2)日 \(cnWeeks[max(0, min(6, dow))])")
+                .font(.system(size: 10.5, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(palette.ink)
+
+            if let alm = alm {
+                Text("· \(alm.lunarText) \(alm.isExactTermDay ? alm.currentTerm : "")")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(alm.isExactTermDay ? palette.statusJade : palette.inkFaint)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            if pendingCnt > 0 || doneCnt > 0 {
+                Text(doneCnt > 0 ? "待办 \(pendingCnt) · 已完成 \(doneCnt)" : "待办 \(pendingCnt) 项")
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.inkSoft)
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3.5)
+        .background(palette.wellBg.opacity(0.75), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+
     public var body: some View {
         VStack(spacing: 4) {
             monthHeaderBar
             weekdayHeaderRow
             monthGridBody
-            OrchardHairline(palette: palette, opacity: 0.72)
+                .id("\(year)-\(month)")
+                .transition(
+                    .asymmetric(
+                        insertion: .opacity.combined(with: .offset(x: monthSlideDir * 12)),
+                        removal: .opacity.combined(with: .offset(x: -monthSlideDir * 12))
+                    )
+                )
+            selectedAgendaSubbar
                 .padding(.top, 2)
         }
         .onDisappear {
@@ -332,9 +398,7 @@ private struct MonthDayCellView: View {
                         Spacer(minLength: 0)
                     } else {
                         ForEach(dots) { dot in
-                            Circle()
-                                .fill(dotColor(dot).opacity(dot.isDone ? 1.0 : 0.46))
-                                .frame(width: 4.5, height: 4.5)
+                            CalendarMicroMarkerView(dot: dot, size: 4.8, palette: palette)
                         }
                     }
                 }

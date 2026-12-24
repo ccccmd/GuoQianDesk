@@ -12,6 +12,7 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
 
 public enum SurfaceSheetRequest: String, Sendable {
     case settings
+    case settingsAI
     case sealCabinet
     case dayPoster
 }
@@ -33,7 +34,10 @@ public final class SurfaceVisibilityBox: ObservableObject {
     @Published public var isWindowUnoccluded: Bool = true
     @Published public var isScreenAwake: Bool = true
     @Published public var isLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
-    /// 当鼠标悬停在顶栏/竹签区内的可点击按钮或印章上时置为 >0，阻止窗口拖拽拦截点击手势
+    /// 窗口正在执行 120Hz ProMotion 几何形变期间置为 true，暂停 GeometryReader 高频回写避免逐帧重排风暴
+    @Published public var isAnimatingWindowMorph: Bool = false
+    /// 以具名 Token 追踪顶栏可点击控件悬停态，彻底杜绝按钮卸载时整数计数器漏减导致顶栏拖拽永久锁死
+    private var activeHoverTokens: Set<String> = []
     public var interactiveHoverDepth: Int = 0
     /// 顶栏灵动岛悬浮卡等全卡浮层开启时置为 true，防止底层窗口拖拽误劫持
     public var isTopOverlayOpen: Bool = false
@@ -45,7 +49,24 @@ public final class SurfaceVisibilityBox: ObservableObject {
 
     /// 零瓦特待机总门禁：仅当表面可见、未被全屏窗口遮挡、屏幕亮起且未开系统低电量模式时允许持续帧循环
     public var canRunContinuousAnimation: Bool {
-        isSurfaceVisible && isWindowUnoccluded && isScreenAwake && !isLowPowerMode
+        isSurfaceVisible && isWindowUnoccluded && isScreenAwake && !isLowPowerMode && !isAnimatingWindowMorph
+    }
+
+    public var hasActiveInteractiveHover: Bool {
+        !activeHoverTokens.isEmpty || interactiveHoverDepth > 0
+    }
+
+    public func setInteractiveHover(_ hovering: Bool, token: String) {
+        if hovering {
+            activeHoverTokens.insert(token)
+        } else {
+            activeHoverTokens.remove(token)
+        }
+    }
+
+    public func clearInteractiveHovers() {
+        activeHoverTokens.removeAll()
+        interactiveHoverDepth = 0
     }
 
     public func updateInteractiveHover(_ hovering: Bool) {
@@ -70,6 +91,12 @@ public final class FloatingStickerPanel: NSPanel {
     private var cancellables = Set<AnyCancellable>()
     private var dockedSide: DockSide = .right
     private var isAnimatingFrame: Bool = false
+    private var frameDisplayLink: CADisplayLink?
+    private var morphStartFrame: NSRect = .zero
+    private var morphTargetFrame: NSRect = .zero
+    private var morphStartTime: CFTimeInterval = 0
+    private var morphDuration: CFTimeInterval = 0.24
+    private var currentMorphTargetStage: WorkspaceCoordinator.CardStage?
     private var interactiveElevationDepth: Int = 0
     private var isTextEditingElevated: Bool = false
     /// 当顶部菜单栏 `NSPopover` 打开时，若桌面贴纸原本可见则自动临时礼让隐去，待菜单栏弹窗收起后平滑归位，彻底杜绝屏幕上同时出现两个一模一样的果签界面！
@@ -182,6 +209,9 @@ public final class FloatingStickerPanel: NSPanel {
             }
         )
         let hosting = FirstMouseHostingView(rootView: rootView)
+        // 关键性能优化：关闭 NSHostingView 每帧反向遍历整棵 SwiftUI 树测算 intrinsicContentSize！
+        hosting.sizingOptions = []
+        hosting.autoresizingMask = [.width, .height]
         hosting.frame = NSRect(origin: .zero, size: initialSize)
         self.contentView = hosting
 
@@ -194,12 +224,13 @@ public final class FloatingStickerPanel: NSPanel {
             }
             .store(in: &cancellables)
 
+        // 直接在当前 @MainActor 帧同步响应（无 RunLoop 跨帧延迟；若已由 onRequestStageResize 同步起跑则幂等跳过）
         store.$desktopStage
             .removeDuplicates()
             .dropFirst()
-            .receive(on: RunLoop.main)
             .sink { [weak self] stage in
-                self?.morphWindowFrame(to: stage)
+                guard let self, self.currentMorphTargetStage != stage else { return }
+                self.morphWindowFrame(to: stage)
             }
             .store(in: &cancellables)
 
@@ -289,6 +320,7 @@ public final class FloatingStickerPanel: NSPanel {
     }
 
     deinit {
+        frameDisplayLink?.invalidate()
         if let obs = didMoveObserver { NotificationCenter.default.removeObserver(obs) }
         if let obs = beginElevObserver { NotificationCenter.default.removeObserver(obs) }
         if let obs = endElevObserver { NotificationCenter.default.removeObserver(obs) }
@@ -362,7 +394,7 @@ public final class FloatingStickerPanel: NSPanel {
 
     private func canBeginWindowDrag(at locInWindow: NSPoint) -> Bool {
         guard self.sheets.isEmpty else { return false }
-        guard visibilityBox.interactiveHoverDepth == 0 else { return false }
+        guard !visibilityBox.hasActiveInteractiveHover else { return false }
         if let hitView = self.contentView?.hitTest(locInWindow),
            (hitView is NSControl || hitView is NSTextView) {
             return false
@@ -518,8 +550,33 @@ public final class FloatingStickerPanel: NSPanel {
         }
     }
 
+    /// 与 `OrchardMotion.stageMorph` (`.timingCurve(0.22, 1.0, 0.36, 1.0)`) 严格锁相的三次贝塞尔求解器
+    private static func solveCubicBezier(x1: Double, y1: Double, x2: Double, y2: Double, t: Double) -> Double {
+        guard t > 0 else { return 0 }
+        guard t < 1 else { return 1 }
+        let cx = 3.0 * x1
+        let bx = 3.0 * (x2 - x1) - cx
+        let ax = 1.0 - cx - bx
+        let cy = 3.0 * y1
+        let by = 3.0 * (y2 - y1) - cy
+        let ay = 1.0 - cy - by
+
+        var u = t
+        for _ in 0..<6 {
+            let x = ((ax * u + bx) * u + cx) * u - t
+            if abs(x) < 1e-6 { break }
+            let dx = (3.0 * ax * u + 2.0 * bx) * u + cx
+            if abs(dx) < 1e-6 { break }
+            u -= x / dx
+        }
+        u = min(1.0, max(0.0, u))
+        return ((ay * u + by) * u + cy) * u
+    }
+
     public func morphWindowFrame(to stage: WorkspaceCoordinator.CardStage) {
         guard let screen = self.screen ?? NSScreen.main else { return }
+        currentMorphTargetStage = stage
+        visibilityBox.clearInteractiveHovers()
         let visible = screen.visibleFrame
         let rawSize = Self.size(for: stage)
         // 对 13 寸等矮屏幕自动钳制高度，避免底部沉入 Dock 之下被截断
@@ -533,10 +590,7 @@ public final class FloatingStickerPanel: NSPanel {
         }
         lastKnownStage = stage
 
-        if abs(oldFrame.width - targetSize.width) < 1 && abs(oldFrame.height - targetSize.height) < 1 && stage != .edgeRibbon {
-            return
-        }
-
+        // 锚点精确锁定：右停靠锁死右上角 (maxX, maxY)，左停靠锁死左上角 (minX, maxY)，自由态锁死上沿中心 (midX, maxY)
         var newX: CGFloat
         var newY = oldFrame.maxY - targetSize.height
 
@@ -557,35 +611,78 @@ public final class FloatingStickerPanel: NSPanel {
             }
             newY = min(visible.maxY - targetSize.height - 20, max(visible.minY + 40, oldFrame.maxY - targetSize.height))
         } else {
-            if dockedSide == .left {
-                newX = visible.minX + 16
-            } else if dockedSide == .right {
-                newX = visible.maxX - targetSize.width - 18
-            } else {
-                // 自由停放在屏幕中间时，以卡片中心/上沿锚定原地展开或收拢
-                newX = oldFrame.midX - targetSize.width / 2
+            switch dockedSide {
+            case .left:
+                let leftAnchor = (oldFrame.width <= 40) ? (visible.minX + 16) : oldFrame.minX
+                newX = leftAnchor
+            case .right:
+                let rightAnchor = (oldFrame.width <= 40) ? (visible.maxX - 18) : oldFrame.maxX
+                newX = rightAnchor - targetSize.width
+            case .none:
+                newX = oldFrame.midX - targetSize.width * 0.5
             }
             newX = min(visible.maxX - targetSize.width - 10, max(visible.minX + 10, newX))
             newY = min(visible.maxY - targetSize.height - 10, max(visible.minY + 12, newY))
         }
 
-        let targetFrame = NSRect(origin: NSPoint(x: newX, y: newY), size: targetSize)
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        let targetFrame = NSRect(
+            x: newX.rounded(),
+            y: newY.rounded(),
+            width: targetSize.width,
+            height: targetSize.height
+        )
+
+        frameDisplayLink?.invalidate()
+        frameDisplayLink = nil
+
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !isVisible ||
+           (abs(oldFrame.width - targetFrame.width) < 1 && abs(oldFrame.height - targetFrame.height) < 1 &&
+            abs(oldFrame.minX - targetFrame.minX) < 1 && abs(oldFrame.minY - targetFrame.minY) < 1) {
+            isAnimatingFrame = false
+            visibilityBox.isAnimatingWindowMorph = false
             self.setFrame(targetFrame, display: true)
             self.store.saveWindowOrigin(x: targetFrame.origin.x, y: targetFrame.origin.y)
             return
         }
+
         isAnimatingFrame = true
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.22
-            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-            self.animator().setFrame(targetFrame, display: true)
-        } completionHandler: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self = self else { return }
-                self.isAnimatingFrame = false
-                self.store.saveWindowOrigin(x: self.frame.origin.x, y: self.frame.origin.y)
-            }
+        visibilityBox.isAnimatingWindowMorph = true
+        morphStartFrame = oldFrame
+        morphTargetFrame = targetFrame
+        morphStartTime = CACurrentMediaTime()
+        morphDuration = 0.23
+
+        let link = screen.displayLink(target: self, selector: #selector(stepWindowMorphDisplayLink(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        frameDisplayLink = link
+    }
+
+    @objc private func stepWindowMorphDisplayLink(_ link: CADisplayLink) {
+        let elapsed = CACurrentMediaTime() - morphStartTime
+        let rawT = min(1.0, max(0.0, elapsed / morphDuration))
+        let p = CGFloat(Self.solveCubicBezier(x1: 0.22, y1: 1.0, x2: 0.36, y2: 1.0, t: rawT))
+
+        let curRect = NSRect(
+            x: morphStartFrame.origin.x + (morphTargetFrame.origin.x - morphStartFrame.origin.x) * p,
+            y: morphStartFrame.origin.y + (morphTargetFrame.origin.y - morphStartFrame.origin.y) * p,
+            width: morphStartFrame.width + (morphTargetFrame.width - morphStartFrame.width) * p,
+            height: morphStartFrame.height + (morphTargetFrame.height - morphStartFrame.height) * p
+        )
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.setFrame(curRect, display: false)
+        CATransaction.commit()
+
+        if rawT >= 1.0 {
+            link.invalidate()
+            frameDisplayLink = nil
+            self.setFrame(morphTargetFrame, display: true)
+            self.invalidateShadow()
+            isAnimatingFrame = false
+            visibilityBox.isAnimatingWindowMorph = false
+            store.saveWindowOrigin(x: morphTargetFrame.origin.x, y: morphTargetFrame.origin.y)
         }
     }
 
@@ -599,6 +696,7 @@ public final class FloatingStickerPanel: NSPanel {
     private func checkMagneticEdgeSnapAfterDrag() {
         guard !isAnimatingFrame,
               let screen = self.screen ?? NSScreen.main else { return }
+        savedCompactOriginBeforeExpand = nil
         if store.desktopStage != .edgeRibbon {
             let visible = screen.visibleFrame
             let snapThreshold: CGFloat = 28
@@ -628,7 +726,7 @@ public final class SpotlightQuickCapturePanel: NSPanel {
     ) {
         self.store = store
         self.onRequestRevealMainSurface = onRequestRevealMainSurface
-        let size = NSSize(width: 452, height: 288)
+        let size = NSSize(width: 452, height: 304)
         let screen = Self.activeCursorScreenVisibleFrame()
         let origin = NSPoint(
             x: screen.midX - size.width / 2,
@@ -740,7 +838,7 @@ public final class SpotlightQuickCapturePanel: NSPanel {
                 self?.orderOut(nil)
             }
         )
-        .frame(width: 452, height: 296, alignment: .top)
+        .frame(width: 452, height: 304, alignment: .top)
         .environment(\.colorScheme, palette.isDark ? .dark : .light)
 
         self.appearance = NSAppearance(named: palette.isDark ? .darkAqua : .aqua)

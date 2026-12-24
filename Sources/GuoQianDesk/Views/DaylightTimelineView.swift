@@ -717,8 +717,9 @@ public struct DaylightTimelineView: View {
                         .foregroundStyle(palette.inkSoft)
                         .lineLimit(1)
                 } else {
-                    Text("拖动任务安排时间 · 拖动底边改时长")
-                        .font(.system(size: 9, weight: .medium))
+                    Text("已排时间 \(entries.count) 项")
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(palette.inkFaint)
                         .lineLimit(1)
                 }
@@ -903,13 +904,15 @@ public struct DaylightTimelineView: View {
                             let nowMins = Double(wp.hour * 60 + wp.minute)
 
                             ZStack(alignment: .topLeading) {
-                                // A. 整点水平标尺线与半点微虚刻线
+                                // A. 整点水平标尺线与半点微虚刻线（靠近当前时刻红线 ±13 分钟内自动隐去整点字防止叠字）
                                 ForEach(startHour...endHour, id: \.self) { hr in
                                     let yOffset = CGFloat(hr - startHour) * hourHeight
+                                    let collidesWithNow = isToday && abs(Double(hr * 60) - nowMins) < 13.0
                                     HStack(spacing: 4) {
                                         Text(String(format: "%02d:00", hr))
                                             .font(.system(size: 8.8, weight: .medium, design: .monospaced))
                                             .foregroundStyle(palette.inkFaint)
+                                            .opacity(collidesWithNow ? 0.0 : 1.0)
                                             .frame(width: gutterWidth - 4, alignment: .trailing)
 
                                         Rectangle()
@@ -928,20 +931,27 @@ public struct DaylightTimelineView: View {
                                     }
                                 }
 
-                                // B. 当前时刻朱砂日晷线（严守 `AGENTS.md`：画在事件块底层！）
+                                // B. 当前时刻朱砂实时钟点微签与标尺线（严守 `AGENTS.md`：画在事件块底层！）
                                 if isToday && nowMins >= Double(startHour * 60) && nowMins <= Double(endHour * 60) {
                                     let ny = CGFloat(nowMins - Double(startHour * 60)) / 60.0 * hourHeight
-                                    HStack(spacing: 0) {
-                                        Spacer().frame(width: gutterWidth - 3)
+                                    HStack(spacing: 2) {
+                                        Text(String(format: "%02d:%02d", wp.hour, wp.minute))
+                                            .font(.system(size: 8.2, weight: .bold, design: .monospaced))
+                                            .monospacedDigit()
+                                            .foregroundStyle(palette.onBrand)
+                                            .padding(.horizontal, 3.5)
+                                            .padding(.vertical, 1)
+                                            .background(palette.brand, in: Capsule(style: .circular))
+                                            .frame(width: gutterWidth - 3, alignment: .trailing)
                                         Circle()
                                             .fill(palette.brand)
-                                            .frame(width: 6, height: 6)
+                                            .frame(width: 5, height: 5)
                                         Rectangle()
                                             .fill(palette.brand.opacity(0.82))
-                                            .frame(height: 1.2)
+                                            .frame(height: 1.15)
                                     }
                                     .frame(width: canvasGeo.size.width)
-                                    .offset(y: ny - 3)
+                                    .offset(y: ny - 6)
                                 }
 
                                 // C. 拖拽悬停 15m 磁吸落点预览带
@@ -1193,13 +1203,14 @@ public struct DaylightTimelineView: View {
                 }
                 .help("\(entry.timeLabel) · \(task.title)")
 
-                // 底缘 15m 步进时长拉伸手把（严守 `AGENTS.md`：已完成块锁定不可拖）
+                // 底缘 15m 步进时长拉伸手把（悬停或拉伸中柔和显露，不挤占 22pt 紧凑块标题高度）
                 if canResize {
+                    let isActiveResize = (previewDurationByTaskID[task.id] != nil) || (hoveredSummary?.contains(task.title) == true)
                     Capsule()
-                        .fill(accent.opacity(0.48))
-                        .frame(width: min(26, width * 0.35), height: 2.5)
-                        .padding(.bottom, 2)
-                        .frame(width: width, height: 8)
+                        .fill(accent.opacity(isActiveResize ? 0.62 : 0.0))
+                        .frame(width: min(24, width * 0.34), height: 2.2)
+                        .padding(.bottom, 1.5)
+                        .frame(width: width, height: 7)
                         .contentShape(Rectangle())
                         .highPriorityGesture(
                             DragGesture(minimumDistance: 2)
@@ -1227,47 +1238,45 @@ public struct DaylightTimelineView: View {
 
         case .ics(let ev):
             let c = Color(hex: ev.color)
-            HStack(spacing: 0) {
-                Rectangle()
-                    .fill(c)
-                    .frame(width: 3)
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 2.0, style: .continuous)
+                        .fill(c)
+                        .frame(width: 6.5, height: 6.5)
 
-                VStack(alignment: .leading, spacing: 1.5) {
-                    HStack(spacing: 3.5) {
-                        Text("[\(ev.source_name)] \(ev.summary)")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(palette.ink)
-                            .lineLimit(height >= 46 ? 2 : 1) // 1 小时以上订阅事件标题可两行（严守 `AGENTS.md`）
+                    Text("[\(ev.source_name)] \(ev.summary)")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(height >= 46 ? 2 : 1) // 1 小时以上订阅事件标题可两行（严守 `AGENTS.md`）
 
-                        Spacer(minLength: 2)
+                    Spacer(minLength: 2)
 
-                        if hasActiveConflict {
-                            Text("冲突")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(palette.brand)
-                                .padding(.horizontal, 3.5)
-                                .padding(.vertical, 0.5)
-                                .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 3))
-                        }
+                    if hasActiveConflict {
+                        Text("重叠")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(palette.brand)
+                            .padding(.horizontal, 3.5)
+                            .padding(.vertical, 0.5)
+                            .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 3))
                     }
-
-                    if height >= 34 {
-                        Text(entry.timeLabel)
-                            .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(palette.inkSoft)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 5)
-                .padding(.vertical, 3)
+
+                if height >= 34 {
+                    Text(entry.timeLabel)
+                        .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(palette.inkSoft)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 3)
             .frame(width: width, height: height, alignment: .topLeading)
-            .background(c.opacity(palette.isDark ? 0.22 : 0.13))
+            .background(c.opacity(palette.isDark ? 0.20 : 0.11))
             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(c.opacity(0.50), lineWidth: 0.9)
+                    .strokeBorder(c.opacity(0.45), lineWidth: 0.9)
             )
             .onHover { h in
                 hoveredSummary = h ? "[\(ev.source_name)] \(entry.timeLabel) · \(ev.summary)" : nil

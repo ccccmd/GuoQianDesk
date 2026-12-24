@@ -18,6 +18,8 @@ public struct CommandPaletteOverlayView: View {
     @Namespace private var vermilionBeadNS
     @ViewState private var query: String = ""
     @ViewState private var selectedIndex: Int = 0
+    @ViewState private var suppressHoverUntilPointerMoves: Bool = false
+    @ViewState private var lastPointerLocation: CGPoint? = nil
     @FocusState private var isSearchFocused: Bool
 
     public enum PaletteEntry: Identifiable {
@@ -81,7 +83,7 @@ public struct CommandPaletteOverlayView: View {
                 store.aiComposerSeedText = ""
                 store.isAiComposerOpen = true
             }),
-            ("daily-plan", "智能安排今日时间", "自动避开日历会议，将待办排入今天空闲时段", "wand.and.stars", {
+            ("daily-plan", "自动排时间（今日空闲时段）", "自动避开日历会议，将待办排入今天空闲时段", "wand.and.stars", {
                 onClose()
                 onBeforePresentStoreModal?(.expanded)
                 store.isDailyPlanSheetOpen = true
@@ -128,12 +130,12 @@ public struct CommandPaletteOverlayView: View {
                 onBeforePresentStoreModal?(.expanded)
                 store.isCountdownCabinetOpen = true
             }),
-            ("seals", "查看二十四节气徽章", "已解锁 \(store.unlockedSealCount)/24 枚节气徽章", "seal.fill", {
+            ("seals", "查看二十四节气徽章", "已点亮 \(store.unlockedSealCount)/24 枚节气徽章", "seal.fill", {
                 onClose()
                 onBeforePresentStoreModal?(.expanded)
                 onOpenSealCabinet()
             }),
-            ("poster", "生成今日分享图", "一键复制高清图片或保存为 PNG", "photo.artframe", {
+            ("poster", "生成今日分享卡", "一键复制高清图片或保存为 PNG", "photo.artframe", {
                 onClose()
                 onBeforePresentStoreModal?(.expanded)
                 onOpenDayPoster()
@@ -189,7 +191,7 @@ public struct CommandPaletteOverlayView: View {
             }
         }
 
-        if !store.overdueTriageQueue.isEmpty && (trimmed.isEmpty || "逾期柠檬清酸整理".contains(trimmed)) {
+        if !store.overdueTriageQueue.isEmpty && (trimmed.isEmpty || "逾期整理快速处理柠檬".localizedCaseInsensitiveContains(trimmed) || "快速整理逾期任务".localizedCaseInsensitiveContains(trimmed)) {
             list.insert(.command(
                 id: "triage",
                 title: "快速整理逾期任务（\(store.overdueTriageQueue.count) 项）",
@@ -286,21 +288,9 @@ public struct CommandPaletteOverlayView: View {
                         .strokeBorder(isSearchFocused ? palette.brand.opacity(0.75) : palette.lineStrong, lineWidth: 1.05)
                 )
 
-                // 左侧双色立体竹签轨 + 朱砂游珠惯性跟随列表
-                ScrollView(.vertical, showsIndicators: false) {
-                    ZStack(alignment: .topLeading) {
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(palette.stickCore.opacity(0.78))
-                                .frame(width: 2.6)
-                            Capsule()
-                                .fill(palette.stickLight.opacity(0.72))
-                                .frame(width: 1.0)
-                                .offset(x: -0.5)
-                        }
-                        .padding(.leading, 9.8)
-                        .padding(.vertical, 8)
-
+                // 干净列表 + 左侧 2.5pt 朱砂弹簧游标 + 键盘上下键自动滚动定位
+                ScrollViewReader { scrollProxy in
+                    ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 3) {
                             ForEach(Array(currentEntries.enumerated()), id: \.element.id) { idx, entry in
                                 let isSelected = (idx == safeIndex)
@@ -308,30 +298,24 @@ public struct CommandPaletteOverlayView: View {
                                     executeEntry(entry)
                                 } label: {
                                     HStack(spacing: 8) {
-                                        // 竹签节点与朱砂游珠
                                         ZStack {
-                                            Capsule()
-                                                .fill(palette.stickDeep.opacity(0.75))
-                                                .frame(width: 5, height: 1.6)
                                             if isSelected {
-                                                Circle()
+                                                Capsule()
                                                     .fill(palette.brand)
-                                                    .overlay(Circle().strokeBorder(palette.rimSheen, lineWidth: 1.1))
-                                                    .frame(width: 10, height: 10)
-                                                    .shadow(color: palette.brand.opacity(0.48), radius: 3.5)
+                                                    .frame(width: 2.8, height: 18)
                                                     .matchedGeometryEffect(id: "vermilionPaletteBead", in: vermilionBeadNS)
                                             }
                                         }
-                                        .frame(width: 14)
+                                        .frame(width: 4)
 
                                         entryRowContent(entry: entry, isSelected: isSelected)
                                         Spacer(minLength: 4)
                                     }
-                                    .padding(.horizontal, 4)
+                                    .padding(.horizontal, 6)
                                     .padding(.vertical, 5)
                                     .background(
                                         RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
-                                            .fill(isSelected ? palette.brandSoft.opacity(0.88) : Color.clear)
+                                            .fill(isSelected ? palette.brandSoft.opacity(0.85) : Color.clear)
                                     )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
@@ -339,9 +323,11 @@ public struct CommandPaletteOverlayView: View {
                                     )
                                 }
                                 .buttonStyle(.plain)
+                                .id(entry.id)
                                 .onHover { hovering in
+                                    guard !suppressHoverUntilPointerMoves else { return }
                                     if hovering && selectedIndex != idx {
-                                        withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.76)) {
+                                        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                                             selectedIndex = idx
                                         }
                                     }
@@ -349,8 +335,26 @@ public struct CommandPaletteOverlayView: View {
                             }
                         }
                     }
+                    .frame(maxHeight: 214)
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let pt):
+                            if let prev = lastPointerLocation, hypot(pt.x - prev.x, pt.y - prev.y) > 2.5 {
+                                suppressHoverUntilPointerMoves = false
+                            }
+                            lastPointerLocation = pt
+                        case .ended:
+                            lastPointerLocation = nil
+                        }
+                    }
+                    .onChange(of: safeIndex) { _, nextIdx in
+                        guard nextIdx >= 0 && nextIdx < currentEntries.count else { return }
+                        let targetID = currentEntries[nextIdx].id
+                        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                            scrollProxy.scrollTo(targetID, anchor: nil)
+                        }
+                    }
                 }
-                .frame(maxHeight: 214)
 
                 OrchardHairline(palette: palette, opacity: 0.72)
 
@@ -385,7 +389,7 @@ public struct CommandPaletteOverlayView: View {
             RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
                 .strokeBorder(palette.lineStrong, lineWidth: 1.1)
         )
-        .shadow(color: Color.black.opacity(palette.isDark ? 0.52 : 0.20), radius: 16, y: 6)
+        .shadow(color: palette.popoverShadowColor, radius: 16, y: 6)
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 isSearchFocused = true
@@ -393,14 +397,16 @@ public struct CommandPaletteOverlayView: View {
         }
         .onKeyPress(.downArrow) {
             guard !currentEntries.isEmpty else { return .ignored }
-            withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.76)) {
+            suppressHoverUntilPointerMoves = true
+            withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                 selectedIndex = (safeIndex + 1) % currentEntries.count
             }
             return .handled
         }
         .onKeyPress(.upArrow) {
             guard !currentEntries.isEmpty else { return .ignored }
-            withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.76)) {
+            suppressHoverUntilPointerMoves = true
+            withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                 selectedIndex = (safeIndex - 1 + currentEntries.count) % currentEntries.count
             }
             return .handled

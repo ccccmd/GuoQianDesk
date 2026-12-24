@@ -2,6 +2,22 @@
 
 本项目遵循语义化版本规范（Semantic Versioning），在同一仓库同源维护 `GuoQianDesk` **macOS & Windows 双平台**各版本的共同演进。
 
+## [3.1.0] - 2026-12-24
+
+### 动效架构与视觉匠心精修（120Hz Butter-Smooth Window Morph, Optical Depth & Full-Surface Craft Audit — macOS & Windows 双端同步）
+- **120Hz 零销毁单主干窗口丝滑变形引擎（Zero-Teardown Unified Stage Spine & 120Hz ProMotion Morph）**：
+  - **消除大小窗切换闪断与重排卡顿**：重构 `StickerRootView` 为单主干连续舞台（`unifiedPrimaryStage`），小窗（`368×364`）与展开大窗（`404×576`）切换时不再整棵销毁重建 SwiftUI 视图树；移除 `FloatingStickerPanel` 与 `MenuBarController` 的 `RunLoop` 跨帧延迟，关闭 `NSHostingView` 每帧全树 `intrinsicContentSize` 反向测算（`sizingOptions = []`），由 `NSScreen.displayLink`（`60–120Hz` ProMotion）+ 物理无过冲 `cubic-bezier(0.22, 1.0, 0.36, 1.0)` 逐帧同步推进窗口帧；
+  - **Windows WPF 同步升级 60/120Hz 原子窗口变形**：`MainWindow` 新增 `CompositionTarget.Rendering` 逐帧三次贝塞尔插值与 Win32 `SetWindowPos` 原子 `SetWindowBoundsDip` 调用，支持记住展开前小窗原点并在手动拖拽后智能清除；菜单栏弹窗与桌面窗口统一采用 `404×576` 黄金展开尺寸。
+- **Apple 级三层物理光学景深与高工艺材质（Three-Tier Optical Depth & Specular Bezel）**：
+  - **深浅模式严格满足 `wellBg < bg < card < cardRaised`**：修复暗色主题（灯下曜石、星夜黛蓝）下内凹槽比画布更亮的问题，彻底消除暗色卡片边缘发白雾晕（投影统一为纯黑 `Color.black`）；全系磨砂外框升级 `1pt` 双圈光学高光内衬与顶部柔光氛围，打通 `72%–98%` 正向全行程「窗口不透明度」滑杆。
+- **顶栏灵动岛、无框对称日历与四果单徽勾选精雕（Precision Header, Calendar & Single-Emblem Task Craft）**：
+  - **台历感日期锚点与克制灵动岛胶囊**：左上角升级圆角台历块与农历/节气副标；顶栏中央灵动岛胶囊改为双轨精算进度环 + 四果微缩点 + `X/Y` 等宽计数（去除半截绿底染色干扰），右侧展开/更多按钮补齐悬停底衬与按压微缩反馈，Windows 端 `⋯` 按钮同步升级自绘快捷控制弹层；
+  - **对称 7 日满宽周历与方向感知月历**：移除周历右侧挤压第 8 列展开钮，改为底部中央细长拉柄并按「四果圆点 vs 非果清单圆角小方块」区分点阵；修复 Windows 月历单宽字体将 `✓1` 误绘为根号 `√1` 的问题；
+  - **四果单徽勾选钮与已完成前置折叠条**：严格遵循 `AGENTS.md` 四果画法规矩——任务行左侧直接以所属四果（线稿未做 → 实色做完，无果清单为清单色素圈 → `-3.5°` 墨印方章）作为唯一勾选徽标，去除行内重复第二果标；补齐竖竹签串山楂子任务徽标、悬停 `[▶ 专注] [⋯]` 快捷工具条，并将可点击展开/收起的 **`已完成 N 项`** 折叠条置于已完成列表正上方。
+- **全站次级工坊、设置面板去嵌套与交互细节打磨（De-Nested Ateliers, Settings & 537 Multi-TZ Assertions）**：
+  - 去嵌套打磨四类专属视图（连续 14 日打卡带、圆顶 7 片吐司与单列三时段卡片、清爽逾期清理头部）、五栏设置面板（专注时长胶囊 + `±5分钟` 步进器、直观窗口层级示意图、二次确认退出登录与删除订阅、现代云合并卡片）、任务编辑弹窗滚动防裁切、命令面板键盘上下键自动滚入视野与鼠标静止防抢焦；
+  - 修复「今日小结 → 保存并生成分享卡」漏传顺延开关的问题，收紧置顶倒数日最多 2 条上限、循环任务逾期整理禁入「待定」保护与逾期整理末张自动收起；双端自动化回归测试扩充至 **18 套跨时区套件（537 项断言，`UTC` / `America/Los_Angeles` / `Asia/Shanghai` 全绿）**。
+
 ## [3.0.1] - 2026-12-24
 
 ### 体验与美学精修（Polish & UX Hardening — OKLCH 温润和谐色彩体系、零遮挡内联新建待办坞与全局丝滑弹簧动效，macOS & Windows 双端同步）

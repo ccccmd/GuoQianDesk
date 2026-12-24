@@ -12,6 +12,7 @@ public struct DailySmartPlanSheetView: View {
     @ViewState private var isPlanning: Bool = false
     @ViewState private var sourceBadge: String?
     @ViewState private var noticeText: String?
+    @ViewState private var hoveredNudgeKey: String? = nil
 
     public init(store: WorkspaceCoordinator, palette: OrchardPalette, onClose: @escaping () -> Void) {
         self.store = store
@@ -38,7 +39,7 @@ public struct DailySmartPlanSheetView: View {
                     .foregroundStyle(palette.brand)
             }
         ) {
-            HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 7) {
                 Text(
                     timedIcsCount > 0
                         ? "已自动避开 \(timedIcsCount) 场日历日程，按重要程度自动排入空闲时段"
@@ -48,28 +49,31 @@ public struct DailySmartPlanSheetView: View {
                 .foregroundStyle(palette.inkFaint)
                 .lineLimit(2)
 
-                Spacer(minLength: 4)
+                HStack(spacing: 6) {
+                    OrchardButton(
+                        "重新排期",
+                        variant: .secondaryPaper,
+                        compact: true,
+                        isDisabled: isPlanning,
+                        palette: palette
+                    ) {
+                        runPlanning(preferOffline: true)
+                    }
 
-                OrchardButton(
-                    "重新排期",
-                    variant: .secondaryPaper,
-                    compact: true,
-                    isDisabled: isPlanning,
-                    palette: palette
-                ) {
-                    runPlanning(preferOffline: true)
-                }
-
-                OrchardButton(
-                    "AI 智能安排",
-                    systemImage: "sparkles",
-                    variant: .subtleTint,
-                    compact: true,
-                    isLoading: isPlanning,
-                    isDisabled: isPlanning,
-                    palette: palette
-                ) {
-                    runPlanning(preferOffline: false)
+                    if store.aiConfig.enabled || (store.storageMode == .online && store.authSession != nil) {
+                        OrchardButton(
+                            "AI 智能安排",
+                            systemImage: "sparkles",
+                            variant: .subtleTint,
+                            compact: true,
+                            isLoading: isPlanning,
+                            isDisabled: isPlanning,
+                            palette: palette
+                        ) {
+                            runPlanning(preferOffline: false)
+                        }
+                    }
+                    Spacer()
                 }
             }
 
@@ -114,11 +118,9 @@ public struct DailySmartPlanSheetView: View {
                             planSlotRow(slot: $slot)
                         }
                     }
-                    .padding(8)
+                    .padding(2)
                 }
                 .frame(minHeight: 146, maxHeight: 224)
-                .background(palette.card, in: RoundedRectangle(cornerRadius: OrchardRadius.m))
-                .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m).strokeBorder(palette.line, lineWidth: 1))
             }
 
             // 底栏操作
@@ -154,36 +156,52 @@ public struct DailySmartPlanSheetView: View {
     @ViewBuilder
     private func planSlotRow(slot: Binding<DailyPlanSlot>) -> some View {
         let item = slot.wrappedValue
+        let sMin = parseHM(item.startHM) ?? 540
+        let eMin = parseHM(item.endHM) ?? 570
+        let dur = max(15, eMin - sMin)
+        let canMinus = sMin > 6 * 60
+        let canPlus = sMin < 23 * 60 - dur
+        let minusKey = "\(item.id)-m"
+        let plusKey = "\(item.id)-p"
 
         HStack(spacing: 7) {
             OrchardCheckbox(isOn: slot.selected, palette: palette)
 
-            // 时间段胶囊 + 前后 15m 微调
-            HStack(spacing: 3) {
+            // 时间段胶囊 + 前后 15m 微调（边界禁用与悬停高亮）
+            HStack(spacing: 2) {
                 Button {
+                    guard canMinus else { return }
                     nudgeSlot(slot, deltaMinutes: -15)
                 } label: {
                     Image(systemName: "minus")
                         .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(palette.inkSoft)
-                        .frame(width: 16, height: 17)
+                        .foregroundStyle(canMinus ? (hoveredNudgeKey == minusKey ? palette.brand : palette.inkSoft) : palette.lineStrong)
+                        .frame(width: 17, height: 18)
+                        .background(hoveredNudgeKey == minusKey && canMinus ? palette.cardRaised : Color.clear, in: RoundedRectangle(cornerRadius: 3.5))
                 }
                 .buttonStyle(.plain)
+                .disabled(!canMinus)
+                .onHover { h in if h { hoveredNudgeKey = minusKey } else if hoveredNudgeKey == minusKey { hoveredNudgeKey = nil } }
                 .help("提前 15 分钟")
 
                 Text("\(item.startHM)–\(item.endHM)")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(item.selected ? palette.brand : palette.inkFaint)
 
                 Button {
+                    guard canPlus else { return }
                     nudgeSlot(slot, deltaMinutes: 15)
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(palette.inkSoft)
-                        .frame(width: 16, height: 17)
+                        .foregroundStyle(canPlus ? (hoveredNudgeKey == plusKey ? palette.brand : palette.inkSoft) : palette.lineStrong)
+                        .frame(width: 17, height: 18)
+                        .background(hoveredNudgeKey == plusKey && canPlus ? palette.cardRaised : Color.clear, in: RoundedRectangle(cornerRadius: 3.5))
                 }
                 .buttonStyle(.plain)
+                .disabled(!canPlus)
+                .onHover { h in if h { hoveredNudgeKey = plusKey } else if hoveredNudgeKey == plusKey { hoveredNudgeKey = nil } }
                 .help("推后 15 分钟")
             }
             .padding(.horizontal, 4)
@@ -210,8 +228,8 @@ public struct DailySmartPlanSheetView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 5.5)
-        .background(palette.cardRaised.opacity(0.82), in: RoundedRectangle(cornerRadius: OrchardRadius.s))
+        .padding(.vertical, 6)
+        .background(palette.card, in: RoundedRectangle(cornerRadius: OrchardRadius.s))
         .overlay(
             RoundedRectangle(cornerRadius: OrchardRadius.s)
                 .strokeBorder(palette.line, lineWidth: 0.9)
@@ -293,6 +311,7 @@ public struct EveningReviewSheetView: View {
 
     @ViewState private var reflectionText: String = ""
     @ViewState private var deferRemaining: Bool = true
+    @ViewState private var isDeferCardHovered: Bool = false
 
     public init(
         store: WorkspaceCoordinator,
@@ -365,40 +384,56 @@ public struct EveningReviewSheetView: View {
             .background(palette.card, in: RoundedRectangle(cornerRadius: OrchardRadius.m))
             .overlay(RoundedRectangle(cornerRadius: OrchardRadius.m).strokeBorder(palette.line, lineWidth: 1))
 
-            // 未完非循环待办一键顺延明日开关（循环任务自动跳过保护锚点）
+            // 未完非循环待办一键顺延明日开关（单按钮点击与悬停态，循环任务自动跳过保护锚点）
             if !deferrablePendingTasks.isEmpty {
-                HStack(spacing: 8) {
-                    OrchardCheckbox(isOn: $deferRemaining, palette: palette)
-
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text("把今天没做完的 \(deferrablePendingTasks.count) 项待办移到明天（保留原定时间）")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(palette.ink)
-                        if recurringPendingCount > 0 {
-                            Text("另有 \(recurringPendingCount) 项循环习惯会按周期自动继续")
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(palette.inkFaint)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(9)
-                .contentShape(Rectangle())
-                .onTapGesture {
+                Button {
                     HapticsEngine.tick()
                     deferRemaining.toggle()
+                } label: {
+                    HStack(spacing: 8) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                .fill(deferRemaining ? palette.brand.opacity(0.12) : palette.cardRaised)
+                                .frame(width: 14, height: 14)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                        .strokeBorder(deferRemaining ? palette.brand : palette.lineStrong, lineWidth: 1.2)
+                                )
+                            if deferRemaining {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(palette.brand)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text("把今天没做完的 \(deferrablePendingTasks.count) 项待办移到明天（保留原定时间）")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(palette.ink)
+                                .multilineTextAlignment(.leading)
+                            if recurringPendingCount > 0 {
+                                Text("另有 \(recurringPendingCount) 项循环习惯会按周期自动继续")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(palette.inkFaint)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(9)
+                    .background(isDeferCardHovered ? palette.cardRaised : palette.card, in: RoundedRectangle(cornerRadius: OrchardRadius.s))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OrchardRadius.s)
+                            .strokeBorder(deferRemaining ? palette.brand.opacity(0.48) : (isDeferCardHovered ? palette.lineStrong : palette.line), lineWidth: 1)
+                    )
                 }
-                .background(palette.card, in: RoundedRectangle(cornerRadius: OrchardRadius.s))
-                .overlay(
-                    RoundedRectangle(cornerRadius: OrchardRadius.s)
-                        .strokeBorder(deferRemaining ? palette.brand.opacity(0.48) : palette.line, lineWidth: 1)
-                )
+                .buttonStyle(OrchardPressScaleStyle())
+                .onHover { isDeferCardHovered = $0 }
             }
 
             // 今日三言手札（信笺暗横格宣纸手稿编辑器，自动印入 2x 日课海报题跋）
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("写句今日小结（会同步显示在纪念卡上）")
+                    Text("写句今日小结（会同步显示在今日分享卡上）")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(palette.inkSoft)
                     Spacer()
@@ -431,21 +466,22 @@ public struct EveningReviewSheetView: View {
                 )
             }
 
-            // 底部按钮栏
+            // 底部按钮栏（两个保存按钮均如实执行用户勾选的「移到明天」开关！）
             HStack(spacing: 8) {
                 OrchardButton(
-                    "保存并生成纪念卡",
+                    "保存并生成分享卡",
                     systemImage: "photo.artframe",
                     variant: .secondaryPaper,
                     palette: palette
                 ) {
+                    HapticsEngine.stamp()
                     _ = store.saveEveningReview(
                         dayYMD: store.selectedDayYMD,
                         reflectionText: reflectionText,
-                        deferRemainingToTomorrow: false
+                        deferRemainingToTomorrow: deferRemaining && !deferrablePendingTasks.isEmpty
                     )
                     onClose()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
                         onOpenPoster()
                     }
                 }
@@ -468,6 +504,7 @@ public struct EveningReviewSheetView: View {
                     store.triggerInkBloom(normX: 0.5, normY: 0.5, colorHex: palette.brandHex)
                     onClose()
                 }
+                .keyboardShortcut(.defaultAction)
             }
         }
     }

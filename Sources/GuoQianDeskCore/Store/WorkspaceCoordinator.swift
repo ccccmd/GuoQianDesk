@@ -90,8 +90,8 @@ public final class WorkspaceCoordinator: ObservableObject {
 
         public var label: String {
             switch self {
-            case .full: return "动态光效"
-            case .subtle: return "静态省电"
+            case .full: return "丰富光影"
+            case .subtle: return "纯净省电"
             }
         }
     }
@@ -1689,6 +1689,9 @@ public final class WorkspaceCoordinator: ObservableObject {
         case .completeNow:
             toggleComplete(task)
         }
+        if overdueTriageQueue.isEmpty && isOverdueTriageOpen {
+            isOverdueTriageOpen = false
+        }
     }
 
     private func tzOrDefault() -> TimeZone { activeTimeZone }
@@ -3254,6 +3257,28 @@ public final class WorkspaceCoordinator: ObservableObject {
             isPinned: isPinned,
             notes: notes
         )
+        // 严格保证置顶倒数日最多 2 项：新置顶第 3 项时自动取消最早一项非生日置顶，避免列表出现 3 个图钉高亮却只显示 2 项
+        if isPinned, let savedID = saved?.id, let all = try? activeRepo.fetchCountdowns() {
+            let otherPinned = all.filter { $0.is_pinned && $0.id != savedID }.sorted { lhs, rhs in
+                let lb = isRecipientBirthdayCountdown(lhs)
+                let rb = isRecipientBirthdayCountdown(rhs)
+                if lb != rb { return !lb } // 优先保留生日项，先淘汰普通旧项
+                return lhs.id < rhs.id
+            }
+            if otherPinned.count >= 2 {
+                for overflow in otherPinned.prefix(otherPinned.count - 1) {
+                    _ = try? activeRepo.upsertCountdown(
+                        id: overflow.id,
+                        title: overflow.title,
+                        targetYMD: overflow.target_ymd,
+                        recurrence: overflow.recurrence,
+                        fruitKind: overflow.fruit_kind,
+                        isPinned: false,
+                        notes: overflow.notes
+                    )
+                }
+            }
+        }
         reloadAllFromActiveRepo()
         return saved
     }
@@ -4240,8 +4265,8 @@ public final class WorkspaceCoordinator: ObservableObject {
             }
         }
         let clean = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let short = clean.count > 12 ? "\(clean.prefix(12))…" : clean
-        return "先做 5 分钟：打开并开始「\(short)」第一步"
+        let short = clean.count > 14 ? "\(clean.prefix(14))…" : clean
+        return "先做 5 分钟：\(short)"
     }
 
     /// 跨区物理「拖入果袋即赋性」：将待办非循环任务拖入任一磨砂果袋，归入清单并赋予该果子的招牌能力（全程单票据原子一键撤销）

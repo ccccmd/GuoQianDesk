@@ -119,35 +119,44 @@ namespace GuoQianDesk.Windows.Views
                     CornerRadius = new CornerRadius(13.5),
                     Background = OrchardTheme.Brush(palette.IslandBg),
                     BorderBrush = (isPopoverOpen || isFocusLocked)
-                        ? OrchardTheme.Brush(palette.IslandGlowStart, palette.IsDark ? 0.55 : 0.42)
+                        ? OrchardTheme.Brush(accentInk, palette.IsDark ? 0.62 : 0.48)
                         : OrchardTheme.Brush(palette.IslandRim),
                     BorderThickness = new Thickness(1),
                     ClipToBounds = true
                 };
+                pillShell.MouseEnter += (_, _) =>
+                {
+                    pillShell.BorderBrush = OrchardTheme.Brush(
+                        isPopoverOpen || isFocusLocked ? accentInk : palette.LineStrong,
+                        isPopoverOpen || isFocusLocked ? 0.80 : 1.0);
+                };
+                pillShell.MouseLeave += (_, _) =>
+                {
+                    pillShell.BorderBrush = (isPopoverOpen || isFocusLocked)
+                        ? OrchardTheme.Brush(accentInk, palette.IsDark ? 0.62 : 0.48)
+                        : OrchardTheme.Brush(palette.IslandRim);
+                };
 
                 var layers = new Grid();
 
+                // 仅在专注计时或 100% 完成时铺极淡柔光（平时保持纯净无浑浊半截绿底斑）
                 double clampedR = Math.Clamp(ratio, 0.04, 1.0);
                 bool fullGlow = ratio >= 0.995;
-                double baseStart = palette.IsDark ? 0.34 : 0.19;
-                double baseMid = palette.IsDark ? 0.40 : 0.23;
-                double baseEdge = palette.IsDark ? 0.17 : 0.10;
-                double fullStart = palette.IsDark ? 0.40 : 0.22;
-                double fullEnd = palette.IsDark ? 0.48 : 0.28;
+                double baseAlpha = isFocusLocked ? (palette.IsDark ? 0.22 : 0.13) : (fullGlow ? (palette.IsDark ? 0.20 : 0.12) : 0.0);
 
                 _stopMid = new GradientStop(
-                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, fullGlow ? (fullStart + fullEnd) * 0.5 : baseMid),
+                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, baseAlpha),
                     fullGlow ? 0.55 : Math.Max(0.01, clampedR * 0.80));
                 _stopEdge = new GradientStop(
-                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, fullGlow ? fullEnd : baseEdge),
+                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, fullGlow ? baseAlpha : baseAlpha * 0.45),
                     fullGlow ? 0.98 : clampedR);
                 _stopFade = new GradientStop(
-                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, fullGlow ? fullEnd : 0.0),
+                    OrchardTheme.WithAlpha(palette.IslandGlowEnd, fullGlow ? baseAlpha : 0.0),
                     fullGlow ? 1.0 : Math.Min(1.0, clampedR + 0.18));
 
                 var glowStops = new GradientStopCollection
                 {
-                    new GradientStop(OrchardTheme.WithAlpha(palette.IslandGlowStart, fullGlow ? fullStart : baseStart), 0.0),
+                    new GradientStop(OrchardTheme.WithAlpha(palette.IslandGlowStart, baseAlpha), 0.0),
                     _stopMid,
                     _stopEdge,
                     _stopFade
@@ -155,12 +164,12 @@ namespace GuoQianDesk.Windows.Views
                 _glowLayer = new Border
                 {
                     CornerRadius = new CornerRadius(13.5),
-                    Opacity = (ratio > 0.005 || isFocusLocked) ? 1.0 : 0.0,
+                    Opacity = (isFocusLocked || fullGlow) ? 1.0 : 0.0,
                     Background = new LinearGradientBrush(glowStops, new Point(0, 0.5), new Point(1, 0.5))
                 };
                 layers.Children.Add(_glowLayer);
 
-                var row = new Grid { Margin = new Thickness(9.5, 0, 9.5, 0) };
+                var row = new Grid { Margin = new Thickness(8.5, 0, 9.5, 0) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -180,15 +189,39 @@ namespace GuoQianDesk.Windows.Views
                 }
                 else
                 {
-                    leadBadge = new Ellipse
+                    // 双轨微缩进度环（精密光学指示，彻底取代浑浊半截绿底块）
+                    var ringGrid = new Grid
                     {
-                        Width = 6.5,
-                        Height = 6.5,
-                        Fill = OrchardTheme.Brush(
-                            isFocusLocked ? accentInk : (overdueCount > 0 && total == 0 ? palette.FruitFill(FruitKind.Lemon) : accentInk)),
+                        Width = 13,
+                        Height = 13,
                         VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(2, 0, 6.5, 0)
+                        Margin = new Thickness(0, 0, 6, 0)
                     };
+                    ringGrid.Children.Add(new Ellipse
+                    {
+                        Width = 13,
+                        Height = 13,
+                        Stroke = OrchardTheme.Brush(palette.IslandTrack),
+                        StrokeThickness = 1.8
+                    });
+                    Color ringCol = (!isFocusLocked && overdueCount > 0 && total == 0)
+                        ? palette.FruitFill(FruitKind.Lemon)
+                        : accentInk;
+                    double circ = Math.PI * 11.2 / 1.8;
+                    double arcDash = Math.Max(0.18, circ * (isFocusLocked ? ratio : Math.Max(ratio, total == 0 && overdueCount > 0 ? 0.35 : 0.08)));
+                    ringGrid.Children.Add(new Ellipse
+                    {
+                        Width = 13,
+                        Height = 13,
+                        Stroke = OrchardTheme.Brush(ringCol),
+                        StrokeThickness = 1.8,
+                        StrokeStartLineCap = PenLineCap.Round,
+                        StrokeEndLineCap = PenLineCap.Round,
+                        StrokeDashArray = new DoubleCollection { arcDash, circ + 4.0 },
+                        RenderTransformOrigin = new Point(0.5, 0.5),
+                        RenderTransform = new RotateTransform(-90)
+                    });
+                    leadBadge = ringGrid;
                 }
                 Grid.SetColumn(leadBadge, 0);
                 row.Children.Add(leadBadge);
@@ -331,9 +364,9 @@ namespace GuoQianDesk.Windows.Views
                 Color accentInk = palette.IsDark ? palette.IslandGlowEnd : palette.IslandGlowStart;
                 Effect = new DropShadowEffect
                 {
-                    Color = palette.IsDark ? Colors.Black : palette.Ink,
-                    Opacity = palette.IsDark ? 0.42 : 0.12,
-                    BlurRadius = 18,
+                    Color = Colors.Black,
+                    Opacity = palette.IsDark ? 0.50 : 0.16,
+                    BlurRadius = 20,
                     ShadowDepth = 6
                 };
 

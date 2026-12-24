@@ -76,8 +76,8 @@ public struct OrchardControlCenterPopover: View {
                     .foregroundStyle(palette.inkSoft)
                     .padding(.horizontal, 5.5)
                     .padding(.vertical, 1.5)
-                    .background(palette.trayBg, in: Capsule())
-                    .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.8))
+                    .background(palette.trayBg, in: Capsule(style: .circular))
+                    .overlay(Capsule(style: .circular).strokeBorder(palette.line, lineWidth: 0.8))
 
                 Spacer(minLength: 4)
 
@@ -97,8 +97,8 @@ public struct OrchardControlCenterPopover: View {
                         .foregroundStyle(palette.goldInk)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
-                        .background(palette.goldSoft, in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.goldAccent.opacity(0.68), lineWidth: 0.85))
+                        .background(palette.goldSoft, in: Capsule(style: .circular))
+                        .overlay(Capsule(style: .circular).strokeBorder(palette.goldAccent.opacity(0.68), lineWidth: 0.85))
                     }
                     .buttonStyle(.plain)
                 }
@@ -132,31 +132,44 @@ public struct OrchardControlCenterPopover: View {
                 }
             }
 
-            // 3. 三态桌面驻留触感选择器
+            // 3. 桌面窗口层级选择器（消除与底栏「隐藏到菜单栏」重复的双入口）
             VStack(alignment: .leading, spacing: 5) {
-                Text("桌面显示模式")
+                Text("窗口层级")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(palette.inkSoft)
 
                 HStack(spacing: 5) {
-                    pinModeTile(
-                        mode: .desktopWallpaper,
+                    PinLayerOptionTile(
+                        isActive: store.pinMode == .desktopWallpaper,
                         title: "固定在桌面",
-                        subtitle: "不挡窗口",
-                        icon: "menubar.dock.rectangle"
-                    )
-                    pinModeTile(
-                        mode: .floatingTop,
+                        subtitle: "不挡其他窗口",
+                        icon: "menubar.dock.rectangle",
+                        palette: palette
+                    ) {
+                        store.pinMode = .desktopWallpaper
+                    }
+
+                    PinLayerOptionTile(
+                        isActive: store.pinMode == .floatingTop,
                         title: "始终置顶",
-                        subtitle: "总在最前",
-                        icon: "pin.fill"
-                    )
-                    pinModeTile(
-                        mode: .menuBarOnly,
-                        title: "仅菜单栏",
-                        subtitle: "隐藏窗口",
-                        icon: "menubar.rectangle"
-                    )
+                        subtitle: "保持在最前",
+                        icon: "pin.fill",
+                        palette: palette
+                    ) {
+                        store.pinMode = .floatingTop
+                    }
+
+                    if isMenuBarPopover {
+                        PinLayerOptionTile(
+                            isActive: store.pinMode == .menuBarOnly,
+                            title: "仅菜单栏",
+                            subtitle: "隐藏桌面窗口",
+                            icon: "menubar.rectangle",
+                            palette: palette
+                        ) {
+                            store.pinMode = .menuBarOnly
+                        }
+                    }
                 }
             }
 
@@ -179,7 +192,7 @@ public struct OrchardControlCenterPopover: View {
 
                     ControlBentoTile(
                         icon: "photo.artframe",
-                        title: "今日分享图",
+                        title: "今日分享卡",
                         subtitle: "保存高清图片",
                         accent: palette.goldAccent,
                         palette: palette
@@ -200,7 +213,7 @@ public struct OrchardControlCenterPopover: View {
                     ControlBentoTile(
                         icon: "seal.fill",
                         title: "节气徽章",
-                        subtitle: "已解锁 \(store.unlockedSealCount)/24",
+                        subtitle: "已点亮 \(store.unlockedSealCount)/24",
                         accent: palette.brand,
                         palette: palette
                     ) {
@@ -258,7 +271,7 @@ public struct OrchardControlCenterPopover: View {
                             palette: palette
                         ) {
                             dismissThen {
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                                withAnimation(OrchardMotion.stageMorph) {
                                     store.desktopStage = .edgeRibbon
                                 }
                             }
@@ -269,7 +282,7 @@ public struct OrchardControlCenterPopover: View {
 
             OrchardHairline(palette: palette)
 
-            // 5. 底栏：设置与云同步主入口 + 桌面显隐快切
+            // 5. 底栏：设置与云同步主入口 + 隐藏到菜单栏单入口
             HStack(spacing: 6) {
                 FooterSettingsMainButton(
                     hasAlert: store.failedOutboxCount > 0 || store.syncErrorBanner != nil,
@@ -280,8 +293,8 @@ public struct OrchardControlCenterPopover: View {
 
                 if !isMenuBarPopover {
                     OrchardButton(
-                        "隐藏窗口",
-                        systemImage: "eye.slash",
+                        "隐藏到菜单栏",
+                        systemImage: "menubar.rectangle",
                         variant: .secondaryPaper,
                         compact: true,
                         palette: palette
@@ -290,6 +303,7 @@ public struct OrchardControlCenterPopover: View {
                             store.hideDesktopSticker()
                         }
                     }
+                    .help(store.globalHotkeysEnabled ? "隐藏桌面窗口到顶部菜单栏（⌃⌥G 可随时唤回）" : "隐藏桌面窗口到顶部菜单栏")
                 }
             }
         }
@@ -304,51 +318,72 @@ public struct OrchardControlCenterPopover: View {
             block()
         }
     }
+}
 
-    private func pinModeTile(
-        mode: WorkspaceCoordinator.WindowPinMode,
+private struct PinLayerOptionTile: View {
+    let isActive: Bool
+    let title: String
+    let subtitle: String?
+    let icon: String
+    let palette: OrchardPalette
+    let action: () -> Void
+
+    @ViewState private var isHovered: Bool = false
+
+    init(
+        isActive: Bool,
         title: String,
-        subtitle: String,
-        icon: String
-    ) -> some View {
-        let active = (store.pinMode == mode)
-        return Button {
+        subtitle: String? = nil,
+        icon: String,
+        palette: OrchardPalette,
+        action: @escaping () -> Void
+    ) {
+        self.isActive = isActive
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+        self.palette = palette
+        self.action = action
+    }
+
+    var body: some View {
+        Button {
             HapticsEngine.tick()
-            if mode == .menuBarOnly && !isMenuBarPopover {
-                dismissThen {
-                    store.pinMode = .menuBarOnly
-                }
-            } else {
-                store.pinMode = mode
-            }
+            action()
         } label: {
             VStack(spacing: 2) {
                 HStack(spacing: 3.5) {
                     Image(systemName: icon)
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(active ? palette.brand : palette.inkSoft)
+                        .foregroundStyle(isActive ? palette.brand : (isHovered ? palette.ink : palette.inkSoft))
                     Text(title)
-                        .font(.system(size: 10, weight: active ? .bold : .semibold))
-                        .foregroundStyle(active ? palette.ink : palette.inkSoft)
+                        .font(.system(size: 9.8, weight: isActive ? .bold : .semibold))
+                        .foregroundStyle(isActive ? palette.ink : (isHovered ? palette.ink : palette.inkSoft))
                         .lineLimit(1)
                 }
-                Text(subtitle)
-                    .font(.system(size: 8.5, weight: .medium))
-                    .foregroundStyle(palette.inkFaint)
-                    .lineLimit(1)
+                if let sub = subtitle {
+                    Text(sub)
+                        .font(.system(size: 8.5, weight: .medium))
+                        .foregroundStyle(palette.inkFaint)
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 5.5)
             .background(
-                active ? palette.brandSoft : palette.card,
+                isActive ? palette.brandSoft : (isHovered ? palette.cardRaised : palette.card),
                 in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                    .strokeBorder(active ? palette.brand : palette.line, lineWidth: active ? 1.15 : 0.9)
+                    .strokeBorder(
+                        isActive ? palette.brand : (isHovered ? palette.lineStrong : palette.line),
+                        lineWidth: isActive ? 1.15 : 0.9
+                    )
             )
         }
         .buttonStyle(OrchardPressScaleStyle())
+        .onHover { isHovered = $0 }
     }
 }
 
@@ -378,14 +413,6 @@ private struct MiniPaperSwatchTile: View {
                                 .font(.system(size: 7.5, weight: .bold))
                                 .foregroundStyle(tp.onBrand)
                         }
-                    } else {
-                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .fill(tp.card)
-                            .frame(width: 12, height: 8)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                    .strokeBorder(tp.lineStrong, lineWidth: 0.75)
-                            )
                     }
                 }
 
@@ -547,8 +574,8 @@ public struct OrchardMenuBarQuickPopoverView: View {
                         .foregroundStyle(palette.inkSoft)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
-                        .background(palette.trayBg, in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.8))
+                        .background(palette.trayBg, in: Capsule(style: .circular))
+                        .overlay(Capsule(style: .circular).strokeBorder(palette.line, lineWidth: 0.8))
                 }
             }
 
@@ -587,9 +614,30 @@ public struct OrchardMenuBarQuickPopoverView: View {
                     .foregroundStyle(palette.inkSoft)
 
                 HStack(spacing: 5) {
-                    menuPinTile(.desktopWallpaper, title: "固定在桌面", icon: "menubar.dock.rectangle")
-                    menuPinTile(.floatingTop, title: "始终置顶", icon: "pin.fill")
-                    menuPinTile(.menuBarOnly, title: "仅菜单栏", icon: "menubar.rectangle")
+                    PinLayerOptionTile(
+                        isActive: store.pinMode == .desktopWallpaper,
+                        title: "固定在桌面",
+                        icon: "menubar.dock.rectangle",
+                        palette: palette
+                    ) {
+                        store.pinMode = .desktopWallpaper
+                    }
+                    PinLayerOptionTile(
+                        isActive: store.pinMode == .floatingTop,
+                        title: "始终置顶",
+                        icon: "pin.fill",
+                        palette: palette
+                    ) {
+                        store.pinMode = .floatingTop
+                    }
+                    PinLayerOptionTile(
+                        isActive: store.pinMode == .menuBarOnly,
+                        title: "仅菜单栏",
+                        icon: "menubar.rectangle",
+                        palette: palette
+                    ) {
+                        store.pinMode = .menuBarOnly
+                    }
                 }
             }
 
@@ -658,6 +706,7 @@ public struct OrchardMenuBarQuickPopoverView: View {
                     compact: true,
                     palette: palette
                 ) {
+                    if NSApp.currentEvent?.type == .keyDown && NSApp.currentEvent?.isARepeat == true { return }
                     if !confirmQuit {
                         confirmQuit = true
                         Task { @MainActor in
@@ -674,39 +723,6 @@ public struct OrchardMenuBarQuickPopoverView: View {
         .padding(12)
         .frame(width: 294)
         .orchardPopoverChrome(palette: palette)
-    }
-
-    private func menuPinTile(
-        _ mode: WorkspaceCoordinator.WindowPinMode,
-        title: String,
-        icon: String
-    ) -> some View {
-        let active = (store.pinMode == mode)
-        return Button {
-            HapticsEngine.tick()
-            store.pinMode = mode
-        } label: {
-            HStack(spacing: 3.5) {
-                Image(systemName: icon)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(active ? palette.brand : palette.inkSoft)
-                Text(title)
-                    .font(.system(size: 9.8, weight: active ? .bold : .semibold))
-                    .foregroundStyle(active ? palette.ink : palette.inkSoft)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 5.5)
-            .background(
-                active ? palette.brandSoft : palette.card,
-                in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
-                    .strokeBorder(active ? palette.brand : palette.line, lineWidth: active ? 1.15 : 0.9)
-            )
-        }
-        .buttonStyle(OrchardPressScaleStyle())
     }
 
     private func dismissThen(_ block: @escaping () -> Void) {

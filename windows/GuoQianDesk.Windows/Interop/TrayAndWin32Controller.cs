@@ -35,6 +35,7 @@ namespace GuoQianDesk.Windows.Interop
         private static readonly IntPtr HWND_NOTOPMOST = new(-2);
         private const uint SWP_NOSIZE = 0x0001;
         private const uint SWP_NOMOVE = 0x0002;
+        private const uint SWP_NOZORDER = 0x0004;
         private const uint SWP_NOACTIVATE = 0x0010;
         private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
         private const int MDT_EFFECTIVE_DPI = 0;
@@ -208,6 +209,28 @@ namespace GuoQianDesk.Windows.Interop
         }
 
         /// <summary>
+        /// 单次原子级 Win32 SetWindowPos 更新窗口位置与大小（消除分次改 Left/Top/Width/Height 引发的对角抖动与重排撕裂）。
+        /// </summary>
+        public bool SetWindowBoundsDip(Rect dipBounds)
+        {
+            if (_hwnd == IntPtr.Zero) return false;
+            double scaleX = 1.0, scaleY = 1.0;
+            try
+            {
+                var dpi = VisualTreeHelper.GetDpi(_window);
+                if (dpi.DpiScaleX > 0) scaleX = dpi.DpiScaleX;
+                if (dpi.DpiScaleY > 0) scaleY = dpi.DpiScaleY;
+            }
+            catch { }
+
+            int pxX = (int)Math.Round(dipBounds.Left * scaleX);
+            int pxY = (int)Math.Round(dipBounds.Top * scaleY);
+            int pxW = Math.Max(16, (int)Math.Round(dipBounds.Width * scaleX));
+            int pxH = Math.Max(16, (int)Math.Round(dipBounds.Height * scaleY));
+            return SetWindowPos(_hwnd, IntPtr.Zero, pxX, pxY, pxW, pxH, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+
+        /// <summary>
         /// 获取当前鼠标所在显示器的工作区（WPF DIP 逻辑像素坐标），支持 Per-Monitor V2 混合缩放多显示器。
         /// </summary>
         public Rect GetActiveMonitorWorkAreaDip()
@@ -295,28 +318,28 @@ namespace GuoQianDesk.Windows.Interop
             _trayIconHandle = LoadEmbeddedAppIcon() ?? Drawing.SystemIcons.Application;
 
             var menu = new WinForms.ContextMenuStrip();
-            menu.Items.Add("显示 / 隐藏桌面果签 (Ctrl+Alt+G)", null, (_, _) => _window.Dispatcher.Invoke(_onToggleSticker));
-            menu.Items.Add("一句话速记浮窗 (Ctrl+Alt+K)", null, (_, _) => _window.Dispatcher.Invoke(_onOpenSpotlightCapture));
-            menu.Items.Add("展卷 / 折叠节气月历 (Ctrl+E)", null, (_, _) => _window.Dispatcher.Invoke(_onToggleExpand));
-            menu.Items.Add("贴边收合为 26pt 呼吸竹签", null, (_, _) => _window.Dispatcher.Invoke(_onDockRibbon));
+            menu.Items.Add("显示 / 隐藏桌面窗口 (Ctrl+Alt+G)", null, (_, _) => _window.Dispatcher.Invoke(_onToggleSticker));
+            menu.Items.Add("搜索与快速添加 (Ctrl+Alt+K)", null, (_, _) => _window.Dispatcher.Invoke(_onOpenSpotlightCapture));
+            menu.Items.Add("展开 / 收起工作台 (Ctrl+E)", null, (_, _) => _window.Dispatcher.Invoke(_onToggleExpand));
+            menu.Items.Add("收起为屏幕边缘侧边栏", null, (_, _) => _window.Dispatcher.Invoke(_onDockRibbon));
             menu.Items.Add(new WinForms.ToolStripSeparator());
 
-            var pinMenu = new WinForms.ToolStripMenuItem("窗口驻留层级");
-            _pinWallpaperItem = new WinForms.ToolStripMenuItem("钉在桌面壁纸层（不挡窗口）", null, (_, _) =>
+            var pinMenu = new WinForms.ToolStripMenuItem("窗口显示方式");
+            _pinWallpaperItem = new WinForms.ToolStripMenuItem("固定在桌面（不挡其他窗口）", null, (_, _) =>
                 _window.Dispatcher.Invoke(() => _store.SetPinMode(WorkspaceCoordinator.WindowPinMode.DesktopWallpaper)));
-            _pinTopItem = new WinForms.ToolStripMenuItem("全局悬浮置顶", null, (_, _) =>
+            _pinTopItem = new WinForms.ToolStripMenuItem("始终置顶", null, (_, _) =>
                 _window.Dispatcher.Invoke(() => _store.SetPinMode(WorkspaceCoordinator.WindowPinMode.FloatingTop)));
-            _pinTrayOnlyItem = new WinForms.ToolStripMenuItem("仅系统托盘常驻", null, (_, _) =>
+            _pinTrayOnlyItem = new WinForms.ToolStripMenuItem("仅系统托盘", null, (_, _) =>
                 _window.Dispatcher.Invoke(() => _store.SetPinMode(WorkspaceCoordinator.WindowPinMode.TrayOnly)));
             pinMenu.DropDownItems.Add(_pinWallpaperItem);
             pinMenu.DropDownItems.Add(_pinTopItem);
             pinMenu.DropDownItems.Add(_pinTrayOnlyItem);
             menu.Items.Add(pinMenu);
 
-            var storageMenu = new WinForms.ToolStripMenuItem("数据存储模式");
-            _modeStandaloneItem = new WinForms.ToolStripMenuItem("单机本地存储", null, (_, _) =>
+            var storageMenu = new WinForms.ToolStripMenuItem("数据保存方式");
+            _modeStandaloneItem = new WinForms.ToolStripMenuItem("仅保存在本机", null, (_, _) =>
                 _window.Dispatcher.Invoke(() => _store.SwitchStorageMode(StorageMode.Standalone)));
-            _modeOnlineItem = new WinForms.ToolStripMenuItem("联机网络同步", null, (_, _) =>
+            _modeOnlineItem = new WinForms.ToolStripMenuItem("云端同步", null, (_, _) =>
                 _window.Dispatcher.Invoke(() =>
                 {
                     if (_store.AuthSession != null)
@@ -324,7 +347,7 @@ namespace GuoQianDesk.Windows.Interop
                     else
                         _onOpenSettings();
                 }));
-            _syncNowItem = new WinForms.ToolStripMenuItem("立即增量同步", null, (_, _) =>
+            _syncNowItem = new WinForms.ToolStripMenuItem("立即同步", null, (_, _) =>
                 _window.Dispatcher.Invoke(async () => await _store.TriggerSyncNowAsync()));
             storageMenu.DropDownItems.Add(_modeStandaloneItem);
             storageMenu.DropDownItems.Add(_modeOnlineItem);
@@ -337,7 +360,7 @@ namespace GuoQianDesk.Windows.Interop
             menu.Items.Add(_hotkeysToggleItem);
 
             menu.Items.Add(new WinForms.ToolStripSeparator());
-            menu.Items.Add("存储与外观设置 (Ctrl+,)…", null, (_, _) => _window.Dispatcher.Invoke(_onOpenSettings));
+            menu.Items.Add("设置与云同步 (Ctrl+,)…", null, (_, _) => _window.Dispatcher.Invoke(_onOpenSettings));
             menu.Items.Add(new WinForms.ToolStripSeparator());
             menu.Items.Add("退出果签桌面端", null, (_, _) => _window.Dispatcher.Invoke(_onExitApp));
 

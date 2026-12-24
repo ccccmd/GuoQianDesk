@@ -358,26 +358,21 @@ public struct QuickCaptureBarView: View {
             }
         }
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 10.5, style: .continuous)
                 .fill(isExpandedDock ? palette.cardRaised : palette.card)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 10.5, style: .continuous)
                 .strokeBorder(
-                    isExpandedDock ? palette.brand.opacity(palette.isDark ? 0.58 : 0.45) : palette.lineStrong.opacity(0.85),
-                    lineWidth: 1
+                    isExpandedDock ? palette.brand.opacity(palette.isDark ? 0.58 : 0.48) : palette.lineStrong.opacity(0.85),
+                    lineWidth: isExpandedDock ? 1.15 : 1
                 )
         )
-        .background(
-            RoundedRectangle(cornerRadius: 11.5, style: .continuous)
-                .stroke(isExpandedDock ? palette.brandSoft : Color.clear, lineWidth: 2.5)
-        )
         .shadow(
-            color: palette.ink.opacity(palette.isDark ? 0.22 : (isExpandedDock ? 0.06 : 0.03)),
-            radius: isExpandedDock ? 5 : 2.5,
-            y: 1
+            color: palette.raisedShadowColor,
+            radius: isExpandedDock ? 6 : 2.5,
+            y: isExpandedDock ? 2 : 1
         )
-        .clipped()
         .animation(reduceMotion ? nil : OrchardMotion.snappy, value: isExpandedDock)
         .onChange(of: isFocused) { _, focused in
             if focused {
@@ -457,12 +452,17 @@ public struct QuickCaptureBarView: View {
                         }
                         isFocused = true
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.inkFaint.opacity(0.75))
-                            .frame(width: 18, height: 18)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(palette.inkSoft)
+                            .frame(width: 17, height: 17)
+                            .background(palette.wellBg, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                    .strokeBorder(palette.line, lineWidth: 0.8)
+                            )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(OrchardPressScaleStyle())
                     .help("清空当前文字")
                 }
 
@@ -474,7 +474,7 @@ public struct QuickCaptureBarView: View {
                         .padding(.horizontal, 10)
                         .frame(height: 23)
                         .background(
-                            canSubmit ? (isSubmitHovered ? palette.brandDeep : palette.brand) : palette.trayBg,
+                            canSubmit ? (isSubmitHovered ? palette.brandDeep : palette.brand) : palette.wellBg,
                             in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                         )
                 }
@@ -484,24 +484,44 @@ public struct QuickCaptureBarView: View {
                 .onHover { isSubmitHovered = $0 }
                 .help("添加这条待办（回车）")
             }
-        } else if let openAI = onOpenAiComposer {
-            Button {
-                HapticsEngine.tick()
-                openAI("")
-            } label: {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(isAiHovered ? palette.brand : palette.inkFaint)
-                    .frame(width: 24, height: 24)
-                    .background(
-                        isAiHovered ? palette.brandSoft : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    )
+            .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .trailing)))
+        } else {
+            HStack(spacing: 2) {
+                if let openPal = onOpenPalette {
+                    Button {
+                        HapticsEngine.tick()
+                        openPal()
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(palette.inkFaint)
+                            .frame(width: 23, height: 23)
+                    }
+                    .buttonStyle(OrchardPressScaleStyle())
+                    .help("搜索待办与快捷命令（⌘K）")
+                }
+
+                if let openAI = onOpenAiComposer {
+                    Button {
+                        HapticsEngine.tick()
+                        openAI("")
+                    } label: {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(isAiHovered ? palette.brand : palette.inkFaint)
+                            .frame(width: 23, height: 23)
+                            .background(
+                                isAiHovered ? palette.brandSoft : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            )
+                    }
+                    .buttonStyle(OrchardPressScaleStyle())
+                    .animation(reduceMotion ? nil : OrchardMotion.microHover, value: isAiHovered)
+                    .onHover { isAiHovered = $0 }
+                    .help("AI 批量添加：粘贴多行消息或计划，自动识别拆成多条待办")
+                }
             }
-            .buttonStyle(OrchardPressScaleStyle())
-            .animation(reduceMotion ? nil : OrchardMotion.microHover, value: isAiHovered)
-            .onHover { isAiHovered = $0 }
-            .help("AI 批量添加：粘贴多行消息或计划，自动识别拆成多条待办")
+            .transition(.opacity)
         }
     }
 
@@ -519,17 +539,18 @@ public struct QuickCaptureBarView: View {
             HStack(spacing: 3) {
                 Image(systemName: "calendar")
                     .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(info.isHighlighted ? palette.brand : palette.inkSoft)
                 Text(info.label)
                     .font(.system(size: 9.8, weight: info.isHighlighted ? .semibold : .medium))
+                    .foregroundStyle(palette.ink)
                     .lineLimit(1)
             }
-            .foregroundStyle(info.isHighlighted ? (palette.isDark ? palette.brandDeep : palette.brandDeep) : palette.inkSoft)
             .padding(.horizontal, 6.5)
             .frame(height: 20)
-            .background(info.isHighlighted ? palette.brandSoft : palette.trayBg, in: Capsule(style: .circular))
+            .background(info.isHighlighted ? palette.card : palette.wellBg, in: Capsule(style: .circular))
             .overlay(
                 Capsule(style: .circular).strokeBorder(
-                    info.isHighlighted ? palette.brand.opacity(0.40) : palette.line,
+                    info.isHighlighted ? palette.brand.opacity(0.38) : palette.line,
                     lineWidth: 0.85
                 )
             )
@@ -594,7 +615,7 @@ public struct QuickCaptureBarView: View {
                 .foregroundStyle(active ? palette.onBrand : palette.ink)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(active ? palette.brand : palette.trayBg, in: Capsule())
+                .background(active ? palette.brand : palette.trayBg, in: Capsule(style: .circular))
         }
         .buttonStyle(OrchardPressScaleStyle())
     }
@@ -620,10 +641,11 @@ public struct QuickCaptureBarView: View {
                         .strokeBorder(palette.inkSoft, lineWidth: 1.1)
                         .frame(width: 8.5, height: 8.5)
                 }
-                Text(labelText)
+                let displayLabel = labelText.count > 7 ? String(labelText.prefix(6)) + "…" : labelText
+                Text(displayLabel)
                     .font(.system(size: 9.8, weight: target.isExplicitOrParsed ? .semibold : .medium))
                     .lineLimit(1)
-                    .frame(maxWidth: 62)
+                    .fixedSize(horizontal: true, vertical: false)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 7.5, weight: .bold))
                     .foregroundStyle(palette.inkFaint)
@@ -632,14 +654,12 @@ public struct QuickCaptureBarView: View {
             .padding(.horizontal, 6.5)
             .frame(height: 20)
             .background(
-                fruit.map { target.isExplicitOrParsed ? palette.fruitTone($0) : palette.trayBg } ?? palette.trayBg,
+                target.isExplicitOrParsed ? palette.card : palette.wellBg,
                 in: Capsule(style: .circular)
             )
             .overlay(
                 Capsule(style: .circular).strokeBorder(
-                    target.isExplicitOrParsed
-                        ? (fruit.map { palette.fruitCat($0).opacity(0.48) } ?? palette.lineStrong)
-                        : palette.line,
+                    target.isExplicitOrParsed ? palette.lineStrong : palette.line,
                     lineWidth: 0.85
                 )
             )
@@ -724,25 +744,27 @@ public struct QuickCaptureBarView: View {
         let p = resolvedEffectivePriority
         let label = p >= 2 ? "紧急" : (p == 1 ? "重要" : "普通")
         let tint: Color = p >= 2 ? palette.sealVermilion : (p == 1 ? palette.priorityImportantInk : palette.inkSoft)
-        let bg: Color = p >= 2 ? palette.sealVermilion.opacity(0.13) : (p == 1 ? palette.priorityImportantInk.opacity(0.13) : palette.trayBg)
 
         return Button {
             HapticsEngine.tick()
-            quickPriority = (quickPriority + 1) % 3
+            withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                quickPriority = (quickPriority + 1) % 3
+            }
             isFocused = true
         } label: {
             HStack(spacing: 2.5) {
                 Image(systemName: p > 0 ? "flag.fill" : "flag")
                     .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(tint)
                 Text(label)
                     .font(.system(size: 9.8, weight: p > 0 ? .semibold : .medium))
+                    .foregroundStyle(p >= 2 ? palette.sealVermilion : palette.ink)
             }
-            .foregroundStyle(tint)
             .padding(.horizontal, 6.5)
             .frame(height: 20)
-            .background(bg, in: Capsule(style: .circular))
+            .background(p > 0 ? palette.card : palette.wellBg, in: Capsule(style: .circular))
             .overlay(
-                Capsule(style: .circular).strokeBorder(p > 0 ? tint.opacity(0.45) : palette.line, lineWidth: 0.85)
+                Capsule(style: .circular).strokeBorder(p > 0 ? tint.opacity(0.42) : palette.line, lineWidth: 0.85)
             )
         }
         .buttonStyle(OrchardPressScaleStyle())

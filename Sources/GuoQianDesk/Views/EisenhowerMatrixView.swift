@@ -176,8 +176,16 @@ private struct QuadrantCellCard: View {
     let onApplyServePreset: ((TaskItem, TennisServePreset) -> Void)?
     let onSaveDetailedTask: ((TaskItem, TaskDetailedEditSubmission) -> Void)?
 
+    private var pendingItems: [TaskItem] {
+        items.filter { $0.status == .pending }
+    }
+
+    private var doneCountInQuadrant: Int {
+        items.filter { $0.status == .done }.count
+    }
+
     private var pendingCount: Int {
-        items.filter { $0.status == .pending }.count
+        pendingItems.count
     }
 
     private var isDropTarget: Bool {
@@ -219,27 +227,33 @@ private struct QuadrantCellCard: View {
 
                 Spacer(minLength: 2)
 
+                if doneCountInQuadrant > 0 {
+                    Text("✓\(doneCountInQuadrant)")
+                        .font(.system(size: 8.8, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.statusJade)
+                        .help("本象限今日已完成 \(doneCountInQuadrant) 项")
+                }
+
                 Text("\(pendingCount)")
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(pendingCount > 0 ? quadrantAccent : palette.inkFaint)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
                     .background(
-                        pendingCount > 0 ? quadrantAccent.opacity(0.14) : palette.trayBg,
-                        in: Capsule()
+                        pendingCount > 0 ? quadrantAccent.opacity(0.14) : palette.wellBg,
+                        in: Capsule(style: .circular)
                     )
             }
 
             OrchardHairline(palette: palette, opacity: 0.78)
 
-            if items.isEmpty {
-                // 满对比度 `--ink-faint` 无障碍空态（杜绝 opacity 稀释后低于 4.5:1）
+            if pendingItems.isEmpty {
                 VStack(spacing: 3) {
                     Spacer(minLength: 4)
-                    Text("暂无此类待办")
+                    Text(doneCountInQuadrant > 0 ? "本象限待办已清空" : "暂无此类待办")
                         .font(.system(size: 9.8, weight: .semibold))
                         .foregroundStyle(palette.inkSoft)
-                    Text("把任务拖到这里可调整优先级")
+                    Text(doneCountInQuadrant > 0 ? "已完成 \(doneCountInQuadrant) 项 · 可将其他任务拖入此处" : "把任务拖到这里可调整优先级")
                         .font(.system(size: 8.8, weight: .medium))
                         .foregroundStyle(palette.inkFaint)
                     Spacer(minLength: 4)
@@ -247,8 +261,8 @@ private struct QuadrantCellCard: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(items) { item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(pendingItems) { item in
                             QuadrantCompactTaskRow(
                                 task: item,
                                 subtasks: subtasksByParent[item.id] ?? [],
@@ -529,13 +543,19 @@ private struct QuadrantCompactTaskRow: View {
                 : nil
         )
         .background(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(isHovered ? palette.cardRaised : palette.trayBg.opacity(0.42))
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isHovered ? palette.cardRaised : Color.clear)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .strokeBorder(isHovered ? palette.lineStrong : palette.line.opacity(0.45), lineWidth: 0.8)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(isHovered ? palette.lineStrong : Color.clear, lineWidth: 0.85)
         )
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(palette.line.opacity(isHovered ? 0.0 : 0.55))
+                .frame(height: 0.8)
+                .padding(.leading, 20)
+        }
         .onHover { isHovered = $0 }
         .popover(isPresented: $showEditPopover, arrowEdge: .trailing) {
             TaskEditPopoverView(

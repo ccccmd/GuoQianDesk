@@ -337,8 +337,8 @@ namespace GuoQianDesk.Windows.Views
 
             var cdBtn = BuildToolbarCapsule(
                 VectorIconKind.Hourglass,
-                countdownCount > 0 ? $"吉日·{countdownCount}" : "吉日",
-                "吉日倒数签与纪念日管理匣",
+                countdownCount > 0 ? $"倒数日·{countdownCount}" : "倒数日",
+                "倒数日与纪念日管理",
                 palette,
                 isHighlight: false,
                 onOpenCountdowns);
@@ -349,8 +349,8 @@ namespace GuoQianDesk.Windows.Views
             {
                 var planBtn = BuildToolbarCapsule(
                     VectorIconKind.Sundial,
-                    "朝排",
-                    "朝理辰光：智能将待办排入今日空闲时间盒",
+                    "自动排时间",
+                    "自动避开日程，将待办排入今日空闲时段",
                     palette,
                     isHighlight: false,
                     onOpenDailyPlan);
@@ -360,8 +360,8 @@ namespace GuoQianDesk.Windows.Views
 
             var revBtn = BuildToolbarCapsule(
                 VectorIconKind.MoonStars,
-                "夕拾",
-                "夕拾复盘笺：日结收果、未完一键顺延明日与三言手札",
+                "今日小结",
+                "回顾今日完成情况，将未完事项移到明天",
                 palette,
                 isHighlight: false,
                 onOpenEveningReview);
@@ -630,7 +630,7 @@ namespace GuoQianDesk.Windows.Views
                 };
                 empty.Children.Add(new TextBlock
                 {
-                    Text = "暂无此象限果签",
+                    Text = "暂无此象限待办",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 9.5,
                     Foreground = OrchardTheme.Brush(palette.InkFaint, 0.85),
@@ -919,18 +919,18 @@ namespace GuoQianDesk.Windows.Views
                     ctx.Items.Add(tmrMi);
                 }
                 ctx.Items.Add(new Separator());
-                var focusMi = new MenuItem { Header = "开启宋式焚香专注" };
+                var focusMi = new MenuItem { Header = "开始番茄专注" };
                 focusMi.Click += (_, _) => onFocusTask(task);
                 ctx.Items.Add(focusMi);
 
-                var pinMi = new MenuItem { Header = "设为置顶吉日倒数签" };
+                var pinMi = new MenuItem { Header = "设为倒数日" };
                 pinMi.Click += (_, _) => onPinAsCountdown(task);
                 ctx.Items.Add(pinMi);
 
                 if (onEraseDelete != null)
                 {
                     ctx.Items.Add(new Separator());
-                    var delMi = new MenuItem { Header = "抹去任务（可摘回）" };
+                    var delMi = new MenuItem { Header = "删除任务（可撤销）" };
                     delMi.Click += (_, _) => onEraseDelete(task);
                     ctx.Items.Add(delMi);
                 }
@@ -1099,30 +1099,17 @@ namespace GuoQianDesk.Windows.Views
                     smart: false);
                 col.Children.Add(exRow);
 
-                // 3. 多行输入区
-                var inputBox = new TextBox
-                {
-                    Text = rawInput,
-                    FontFamily = OrchardTheme.PrimaryFont,
-                    FontSize = 11.5,
-                    Foreground = OrchardTheme.Brush(palette.Ink),
-                    CaretBrush = OrchardTheme.Brush(palette.Brand),
-                    Background = OrchardTheme.Brush(palette.CardRaised),
-                    BorderBrush = OrchardTheme.Brush(palette.LineStrong),
-                    BorderThickness = new Thickness(1),
-                    Padding = new Thickness(8, 6, 8, 6),
-                    AcceptsReturn = true,
-                    TextWrapping = TextWrapping.Wrap,
-                    Height = 68,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-                };
+                // 3. 多行输入区（圆角容器零直角穿刺）
+                var (inputHost, inputBox) = OrchardTheme.CreateRoundedTextBoxHost(
+                    rawInput,
+                    palette,
+                    "在这里粘贴聊天通知、会议安排或多行待办文字…",
+                    cornerRadius: OrchardRadius.S,
+                    multiline: true,
+                    fixedHeight: 70);
                 inputBox.TextChanged += (_, _) => rawInput = inputBox.Text;
-                col.Children.Add(new Border
-                {
-                    CornerRadius = new CornerRadius(OrchardRadius.S),
-                    Margin = new Thickness(0, 0, 0, 7),
-                    Child = inputBox
-                });
+                inputHost.Margin = new Thickness(0, 0, 0, 7);
+                col.Children.Add(inputHost);
 
                 // 4. 提炼触发栏（主动作在左，次动作在右，右侧提示精炼不折行，与 macOS 1:1 对齐）
                 var genRow = new Grid { Margin = new Thickness(0, 0, 0, 7) };
@@ -1272,7 +1259,7 @@ namespace GuoQianDesk.Windows.Views
                                 Foreground = OrchardTheme.Brush(palette.InkSoft)
                             }
                         };
-                        var cancelBtn = OrchardTheme.CreateBareButton(cancelPill, "关闭灵犀拟签台", onClick: onClose);
+                        var cancelBtn = OrchardTheme.CreateBareButton(cancelPill, "关闭批量添加窗口", onClick: onClose);
                         Grid.SetColumn(cancelBtn, 2);
                         foot.Children.Add(cancelBtn);
                     }
@@ -1291,7 +1278,7 @@ namespace GuoQianDesk.Windows.Views
                             Foreground = OrchardTheme.Brush(palette.OnBrand)
                         }
                     };
-                    var commitBtn = OrchardTheme.CreateBareButton(commitPill, "将勾选任务与子步骤批量写入清单（支持一键整批摘回）", onClick: () =>
+                    var commitBtn = OrchardTheme.CreateBareButton(commitPill, "将勾选任务与子任务批量写入清单（可一键撤销）", onClick: () =>
                     {
                         if (selectedCount <= 0) return;
                         store.CommitProposedBatch(drafts);
@@ -1527,7 +1514,7 @@ namespace GuoQianDesk.Windows.Views
         public AiDraftComposerWindow(Window owner, WorkspaceCoordinator store)
         {
             Owner = owner;
-            Title = "灵犀拟签 · 自然语言自动生签与拆解";
+            Title = "AI 批量添加待办";
             Width = 424;
             SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None;
@@ -1588,7 +1575,7 @@ namespace GuoQianDesk.Windows.Views
             _store = store;
             _newDateYmd = TimeZoneHelper.ShiftYmd(store.TodayYmd, 14);
 
-            Title = "吉日倒数匣 · 重要日子与纪念日";
+            Title = "倒数日与纪念日";
             Width = 396;
             SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None;
@@ -1981,7 +1968,7 @@ namespace GuoQianDesk.Windows.Views
             Owner = owner;
             _store = store;
 
-            Title = $"朝理辰光 · {store.SelectedDayYmd} 智能时间盒";
+            Title = $"自动排时间 · {store.SelectedDayYmd}";
             Width = 408;
             SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None;
@@ -2086,7 +2073,7 @@ namespace GuoQianDesk.Windows.Views
             titleRow.Children.Add(OrchardTheme.CreateVectorIcon(VectorIconKind.Sundial, 13, palette.Brand));
             titleRow.Children.Add(new TextBlock
             {
-                Text = $"朝理辰光 · {_store.SelectedDayYmd} 智能时间盒",
+                Text = $"自动安排今日时间 · {_store.SelectedDayYmd}",
                 FontFamily = OrchardTheme.SerifFont,
                 FontSize = 13.5,
                 FontWeight = FontWeights.Bold,
@@ -2326,7 +2313,7 @@ namespace GuoQianDesk.Windows.Views
 
             foot.Children.Add(new TextBlock
             {
-                Text = "采纳后自动切至十二时辰光轴，可一键整批摘回",
+                Text = "确认后将切换到「时间轴」视图，可随时撤销",
                 FontFamily = OrchardTheme.PrimaryFont,
                 FontSize = 9.5,
                 Foreground = OrchardTheme.Brush(palette.InkFaint),
@@ -2596,7 +2583,7 @@ namespace GuoQianDesk.Windows.Views
             noteHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             noteHead.Children.Add(new TextBlock
             {
-                Text = "写句今日小结（会同步显示在今日完成卡上）",
+                Text = "写句今日小结（会同步显示在今日分享卡上）",
                 FontFamily = OrchardTheme.SerifFont,
                 FontSize = 10.5,
                 FontWeight = FontWeights.SemiBold,
@@ -2616,7 +2603,7 @@ namespace GuoQianDesk.Windows.Views
                 {
                     if (string.IsNullOrWhiteSpace(_reflectionText))
                     {
-                        _reflectionText = "今日所得：\n明日首务：";
+                        _reflectionText = "今天开心的小事：\n明天最想做好的一件事：";
                         RebuildUi();
                     }
                 });
@@ -2624,36 +2611,25 @@ namespace GuoQianDesk.Windows.Views
             noteHead.Children.Add(seedBtn);
             col.Children.Add(noteHead);
 
-            var noteBox = new TextBox
-            {
-                Text = _reflectionText,
-                FontFamily = OrchardTheme.SerifFont,
-                FontSize = 11.5,
-                Foreground = OrchardTheme.Brush(palette.Ink),
-                CaretBrush = OrchardTheme.Brush(palette.Brand),
-                Background = OrchardTheme.Brush(palette.CardRaised),
-                BorderBrush = OrchardTheme.Brush(palette.Line),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(8, 6, 8, 6),
-                AcceptsReturn = true,
-                TextWrapping = TextWrapping.Wrap,
-                Height = 82,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-            };
+            var (noteHost, noteBox) = OrchardTheme.CreateRoundedTextBoxHost(
+                _reflectionText,
+                palette,
+                "记录一下今天的收获、心情或想法…",
+                cornerRadius: OrchardRadius.S,
+                multiline: true,
+                fixedHeight: 82);
+            noteHost.BorderBrush = OrchardTheme.Brush(palette.Line);
+            noteHost.Margin = new Thickness(0, 0, 0, 10);
             noteBox.TextChanged += (_, _) => _reflectionText = noteBox.Text;
-            col.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(OrchardRadius.S),
-                Margin = new Thickness(0, 0, 0, 10),
-                Child = noteBox
-            });
+            col.Children.Add(noteHost);
 
-            // 底栏操作
+            // 底栏操作（两个保存按钮均如实执行用户勾选的「移到明天」开关！）
             var foot = new Grid();
             foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             foot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            bool willDefer = _deferRemaining && deferrable.Count > 0;
             var posterPill = new Border
             {
                 CornerRadius = new CornerRadius(13),
@@ -2663,7 +2639,7 @@ namespace GuoQianDesk.Windows.Views
                 Padding = new Thickness(11, 5.5, 11, 5.5),
                 Child = new TextBlock
                 {
-                    Text = "保存并预览 2x 海报",
+                    Text = "保存并生成分享卡",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 10.5,
                     FontWeight = FontWeights.SemiBold,
@@ -2672,14 +2648,13 @@ namespace GuoQianDesk.Windows.Views
             };
             var posterBtn = OrchardTheme.CreateBareButton(posterPill, onClick: () =>
             {
-                _store.SaveEveningReview(_store.SelectedDayYmd, _reflectionText, deferRemainingToTomorrow: false);
+                _store.SaveEveningReview(_store.SelectedDayYmd, _reflectionText, deferRemainingToTomorrow: willDefer);
                 Close();
                 _onOpenPoster();
             });
             Grid.SetColumn(posterBtn, 0);
             foot.Children.Add(posterBtn);
 
-            bool willDefer = _deferRemaining && deferrable.Count > 0;
             var savePill = new Border
             {
                 CornerRadius = new CornerRadius(13),
@@ -2687,7 +2662,7 @@ namespace GuoQianDesk.Windows.Views
                 Padding = new Thickness(14, 5.5, 14, 5.5),
                 Child = new TextBlock
                 {
-                    Text = willDefer ? $"封存复盘并顺延 {deferrable.Count} 项" : "封存今日复盘",
+                    Text = willDefer ? $"保存并移到明天（{deferrable.Count} 项）" : "保存小结",
                     FontFamily = OrchardTheme.PrimaryFont,
                     FontSize = 11,
                     FontWeight = FontWeights.Bold,

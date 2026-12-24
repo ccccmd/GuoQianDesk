@@ -40,8 +40,8 @@ public struct SeasonalSealCabinetView: View {
         let unlockedTotal = seals.filter(\.unlocked).count
 
         OrchardSheetScaffold(
-            title: "节气纪念章",
-            subtitle: "在每个节气期间完成任意待办，即可点亮对应的节气纪念章",
+            title: "节气徽章",
+            subtitle: "在每个节气期间完成任意待办，即可点亮对应的节气徽章",
             badgeText: "已点亮 \(unlockedTotal)/24",
             width: 388,
             palette: palette,
@@ -110,16 +110,24 @@ public struct SeasonalSealCabinetView: View {
                     )
 
                     VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             Text("\(info.season)季 · \(info.name)（\(info.rangeLabel)）")
                                 .font(.system(size: 11.5, weight: .bold))
                                 .foregroundStyle(palette.ink)
-                            Text(info.unlocked ? "已点亮" : "未解锁")
+                            if info.name == currentTermName {
+                                Text("当前节气")
+                                    .font(.system(size: 8.8, weight: .bold))
+                                    .foregroundStyle(palette.goldInk)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(palette.goldSoft, in: Capsule())
+                            }
+                            Text(info.unlocked ? "已点亮" : "未点亮")
                                 .font(.system(size: 9, weight: .semibold))
                                 .foregroundStyle(info.unlocked ? palette.brand : palette.inkFaint)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
-                                .background(info.unlocked ? palette.brandSoft : palette.trayBg, in: Capsule())
+                                .background(info.unlocked ? palette.brandSoft : palette.wellBg, in: Capsule())
                         }
 
                         Text("「\(info.motto)」")
@@ -137,7 +145,7 @@ public struct SeasonalSealCabinetView: View {
                                 .foregroundStyle(palette.brand)
                                 .lineLimit(1)
                         } else {
-                            Text("待解锁 · 在 \(info.rangeLabel) 期间完成任意待办即可点亮")
+                            Text("未点亮 · 在 \(info.rangeLabel) 期间完成任意待办即可点亮")
                                 .font(.system(size: 9.5, weight: .medium))
                                 .foregroundStyle(palette.inkFaint)
                                 .lineLimit(1)
@@ -206,16 +214,16 @@ private struct SealStoneTileView: View {
                     .foregroundStyle(seal.isIntaglio ? palette.onSeal : palette.brand)
                 } else {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(palette.trayBg.opacity(0.82))
+                        .fill(hoverNormX != nil ? palette.cardRaised : palette.wellBg)
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(palette.line, lineWidth: 0.9)
+                        .strokeBorder(hoverNormX != nil ? palette.lineStrong : palette.line, lineWidth: 0.9)
 
                     VStack(spacing: -1) {
                         Text(firstChar)
                         Text(secondChar)
                     }
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(palette.inkFaint)
+                    .foregroundStyle(hoverNormX != nil ? palette.inkSoft : palette.inkFaint)
                 }
 
                 if isCurrentTerm {
@@ -339,7 +347,7 @@ public struct DaySummaryPosterSheetView: View {
 
     public var body: some View {
         OrchardSheetScaffold(
-            title: activeBirthdayProfile != nil ? "生日纪念卡" : "今日完成卡",
+            title: activeBirthdayProfile != nil ? "生日纪念卡" : "今日分享卡",
             width: 388,
             palette: palette,
             onClose: onClose,
@@ -615,24 +623,24 @@ public struct DaySummaryPosterCardContent: View {
                 } else {
                     ForEach(displayList) { item in
                         let isDone = (item.status == .done)
-                        HStack(spacing: 7) {
-                            ZStack {
-                                if isDone {
-                                    Circle()
-                                        .fill(palette.statusJade)
-                                        .frame(width: 13, height: 13)
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 7, weight: .bold))
-                                        .foregroundStyle(Color.white)
-                                } else {
-                                    Circle()
-                                        .strokeBorder(palette.lineStrong, lineWidth: 1.3)
-                                        .frame(width: 13, height: 13)
-                                }
-                            }
-
+                        HStack(spacing: 8) {
+                            // 严守 `AGENTS.md`：单果即状态（线稿未做 / 实色已完成，无果子任务走带色环 / 墨印，绝不出现圆勾 + 小果双图标）
                             if let fk = item.fruitKind {
-                                FruitEmblemCanvas(kind: fk, size: 10, mode: .flat, solo: true, tiny: true, palette: palette)
+                                FruitEmblemCanvas(
+                                    kind: fk,
+                                    size: 15,
+                                    mode: isDone ? .flat : .line,
+                                    solo: true,
+                                    tiny: true,
+                                    palette: palette
+                                )
+                            } else {
+                                PlainRingOrStampView(
+                                    size: 14,
+                                    isDone: isDone,
+                                    customColorHex: item.list?.color,
+                                    palette: palette
+                                )
                             }
 
                             Text(item.title)

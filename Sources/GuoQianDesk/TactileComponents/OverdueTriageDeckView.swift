@@ -72,7 +72,7 @@ public struct OverdueTriageDeckView: View {
         }
     }
 
-    private func activeGestureIntent(for offset: CGSize) -> (label: String, color: Color, decision: WorkspaceCoordinator.TriageDecision)? {
+    private func activeGestureIntent(for offset: CGSize, canSomeday: Bool) -> (label: String, color: Color, decision: WorkspaceCoordinator.TriageDecision)? {
         if abs(offset.width) >= abs(offset.height) {
             if offset.width > 24 {
                 return ("今天做", palette.brand, .doToday)
@@ -82,7 +82,7 @@ public struct OverdueTriageDeckView: View {
         } else {
             if offset.height < -22 {
                 return ("直接完成", palette.fruitCat(.tennis), .completeNow)
-            } else if offset.height > 22 {
+            } else if offset.height > 22 && canSomeday {
                 return ("放进待定", palette.inkSoft, .moveToSomeday)
             }
         }
@@ -155,7 +155,7 @@ public struct OverdueTriageDeckView: View {
                                             if g.translation.height < -44 {
                                                 commitWithFling(task: item, decision: .completeNow, flyX: 0, flyY: -220)
                                                 return
-                                            } else if g.translation.height > 44 {
+                                            } else if g.translation.height > 44 && item.recur == nil {
                                                 commitWithFling(task: item, decision: .moveToSomeday, flyX: 0, flyY: 220)
                                                 return
                                             }
@@ -171,11 +171,12 @@ public struct OverdueTriageDeckView: View {
                 .frame(height: isCompactStage ? 108 : 124)
                 .padding(.bottom, isCompactStage ? 2 : 4)
 
-                Text("← 改明天  ·  → 今天做  ·  ↑ 已完成  ·  ↓ 待定")
+                let canMoveSomeday = (topTask.recur == nil)
+                Text(canMoveSomeday ? "← 改到明天  ·  ↓ 放进待定  ·  → 今天做  ·  ↑ 直接完成" : "← 改到明天  ·  → 今天做  ·  ↑ 直接完成（循环任务不进待定）")
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(palette.inkFaint)
 
-                // 四枚一键分拣文房按钮（完备边框、悬停与按压三态）
+                // 四枚一键分拣文房按钮（与上方方向提示一一对应，循环任务禁用「放进待定」）
                 HStack(spacing: 5.5) {
                     triageActionButton(
                         key: "tmr",
@@ -194,8 +195,10 @@ public struct OverdueTriageDeckView: View {
                         icon: "tray.and.arrow.down",
                         tint: palette.inkSoft,
                         bg: palette.card,
-                        stroke: palette.lineStrong
+                        stroke: palette.lineStrong,
+                        isDisabled: !canMoveSomeday
                     ) {
+                        guard canMoveSomeday else { return }
                         commitWithFling(task: topTask, decision: .moveToSomeday, flyX: 0, flyY: 220)
                     }
 
@@ -235,7 +238,7 @@ public struct OverdueTriageDeckView: View {
             RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
                 .strokeBorder(palette.fruitCat(.lemon).opacity(0.55), lineWidth: 1.15)
         )
-        .shadow(color: Color.black.opacity(palette.isDark ? 0.48 : 0.16), radius: 14, y: 6)
+        .shadow(color: palette.popoverShadowColor, radius: 14, y: 6)
         .focusable()
         .focused($deckFocused)
         .onAppear { deckFocused = true }
@@ -256,7 +259,7 @@ public struct OverdueTriageDeckView: View {
             return .handled
         }
         .onKeyPress(.downArrow) {
-            if let top = queue.first {
+            if let top = queue.first, top.recur == nil {
                 commitWithFling(task: top, decision: .moveToSomeday, flyX: 0, flyY: 220)
             }
             return .handled
@@ -269,7 +272,7 @@ public struct OverdueTriageDeckView: View {
         }
         .onKeyPress(.return) {
             if let top = queue.first {
-                commitWithFling(task: top, decision: .completeNow, flyX: 0, flyY: -220)
+                commitWithFling(task: top, decision: .doToday, flyX: 280)
             }
             return .handled
         }
@@ -374,7 +377,7 @@ public struct OverdueTriageDeckView: View {
             .padding(11)
 
             // 四向甩卡双框金石篆印提示
-            if isTop, let intent = activeGestureIntent(for: offset) {
+            if isTop, let intent = activeGestureIntent(for: offset, canSomeday: task.recur == nil) {
                 let dist = max(abs(offset.width), abs(offset.height))
                 Text(intent.label)
                     .font(.system(size: 12.5, weight: .bold))
@@ -408,9 +411,10 @@ public struct OverdueTriageDeckView: View {
         tint: Color,
         bg: Color,
         stroke: Color,
+        isDisabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        let hov = (hoveredBtnKey == key)
+        let hov = (hoveredBtnKey == key && !isDisabled)
         return Button(action: action) {
             HStack(spacing: 3) {
                 Image(systemName: icon)
@@ -419,16 +423,18 @@ public struct OverdueTriageDeckView: View {
                     .font(.system(size: 10, weight: .bold))
                     .lineLimit(1)
             }
-            .foregroundStyle(tint)
+            .foregroundStyle(isDisabled ? palette.inkFaint : tint)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 5.5)
-            .background(bg.opacity(hov ? 1.0 : 0.90), in: RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous))
+            .background((isDisabled ? palette.wellBg : bg).opacity(hov ? 1.0 : 0.90), in: RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
-                    .strokeBorder(hov ? tint.opacity(0.75) : stroke, lineWidth: hov ? 1.15 : 0.9)
+                    .strokeBorder(isDisabled ? palette.line : (hov ? tint.opacity(0.75) : stroke), lineWidth: hov ? 1.15 : 0.9)
             )
+            .opacity(isDisabled ? 0.52 : 1.0)
         }
         .buttonStyle(OrchardPressScaleStyle())
+        .disabled(isDisabled)
         .onHover { h in
             if h { hoveredBtnKey = key } else if hoveredBtnKey == key { hoveredBtnKey = nil }
         }

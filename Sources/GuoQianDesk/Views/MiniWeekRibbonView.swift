@@ -1,7 +1,50 @@
 import GuoQianDeskCore
 import SwiftUI
 
-/// 无外框现代极简 7 日周历条（无包裹卡片框、无橙金流逝底线、高对比选中日胶囊 + 微缩分类色点）。
+/// 日历与周历共用的四果圆点 / 无果圆角小方印微标（严格遵循 `AGENTS.md`：
+/// - 四果清单画圆果点：未做为淡果色线稿 + 果色描边，做完为 100% 饱满实色；
+/// - 无果/自建清单画圆角小方块：未做为空心描边，做完填满清单色）。
+public struct CalendarMicroMarkerView: View {
+    public let dot: LocalTaskRepository.CalendarCellDot
+    public var size: CGFloat = 5.2
+    public let palette: OrchardPalette
+
+    public init(dot: LocalTaskRepository.CalendarCellDot, size: CGFloat = 5.2, palette: OrchardPalette) {
+        self.dot = dot
+        self.size = size
+        self.palette = palette
+    }
+
+    public var body: some View {
+        if let fk = dot.listKind.fruit {
+            Circle()
+                .fill(dot.isDone ? palette.fruitFill(fk) : palette.fruitLineFill(fk))
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            dot.isDone ? palette.fruitDeep(fk).opacity(0.65) : palette.fruitCat(fk),
+                            lineWidth: 0.85
+                        )
+                )
+                .frame(width: size, height: size)
+        } else {
+            let col = dot.colorHex.isEmpty ? palette.inkSoft : Color(hex: dot.colorHex)
+            let side = max(4.4, size * 0.88)
+            RoundedRectangle(cornerRadius: 1.4, style: .continuous)
+                .fill(dot.isDone ? col : col.opacity(0.16))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 1.4, style: .continuous)
+                        .strokeBorder(col, lineWidth: dot.isDone ? 0 : 0.9)
+                )
+                .frame(width: side, height: side)
+        }
+    }
+}
+
+/// 100% 居中对称 7 日周历条：
+/// - 移除挤占右侧、导致大小屏切换宽度跳变的第 8 列小按钮，7 列星期在紧凑态与展开态下恒定等分全宽，周四与顶栏中央灵动岛严格同轴；
+/// - 选中滑块 `selectedWeekDay` 挂载根级动画兜底，任意途径切日（点选、顶栏回今天）均平滑游走；
+/// - 底栏纤巧分割线上居中悬浮轻巧可点的月历展开微把手（紧凑态可一键展开月历，亦支持拖拽悬停弹簧触发）。
 public struct MiniWeekRibbonView: View {
     public let weekDays: [String]
     public let selectedDayYMD: String
@@ -10,6 +53,7 @@ public struct MiniWeekRibbonView: View {
     public let summaries: [String: LocalTaskRepository.DaySummary]
     public let palette: OrchardPalette
     public var showBirthdayHighlight: Bool = false
+    public var isAnimatingMorph: Bool = false
     public var dragSession: StickerDragSession?
     public var isFoldedMonthBanner: Bool = false
     public var onSwitchToTimeline: (() -> Void)?
@@ -19,6 +63,7 @@ public struct MiniWeekRibbonView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var weekPillNS
     @ViewState private var hoveredDayYMD: String? = nil
+    @ViewState private var isPullHandleHovered: Bool = false
     private let weekLabels = ["一", "二", "三", "四", "五", "六", "日"]
 
     public init(
@@ -29,6 +74,7 @@ public struct MiniWeekRibbonView: View {
         summaries: [String: LocalTaskRepository.DaySummary],
         palette: OrchardPalette,
         showBirthdayHighlight: Bool = false,
+        isAnimatingMorph: Bool = false,
         dragSession: StickerDragSession? = nil,
         isFoldedMonthBanner: Bool = false,
         onSwitchToTimeline: (() -> Void)? = nil,
@@ -42,6 +88,7 @@ public struct MiniWeekRibbonView: View {
         self.summaries = summaries
         self.palette = palette
         self.showBirthdayHighlight = showBirthdayHighlight
+        self.isAnimatingMorph = isAnimatingMorph
         self.dragSession = dragSession
         self.isFoldedMonthBanner = isFoldedMonthBanner
         self.onSwitchToTimeline = onSwitchToTimeline
@@ -49,19 +96,9 @@ public struct MiniWeekRibbonView: View {
         self.onExpandMonth = onExpandMonth
     }
 
-    private func microDotColor(for dot: LocalTaskRepository.CalendarCellDot) -> Color {
-        if let fk = dot.listKind.fruit {
-            return palette.fruitFill(fk)
-        }
-        if !dot.colorHex.isEmpty {
-            return Color(hex: dot.colorHex)
-        }
-        return palette.inkSoft
-    }
-
     public var body: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 3) {
+        VStack(spacing: 3) {
+            HStack(spacing: 3.5) {
                 ForEach(Array(weekDays.enumerated()), id: \.element) { idx, ymd in
                     let isSelected = (ymd == selectedDayYMD)
                     let isToday = (ymd == todayYMD)
@@ -84,7 +121,7 @@ public struct MiniWeekRibbonView: View {
                                     .foregroundStyle(
                                         isSelected
                                             ? (palette.isDark ? palette.brandDeep : palette.brand)
-                                            : palette.inkFaint
+                                            : (isHovered ? palette.inkSoft : palette.inkFaint)
                                     )
                                 if let b = badge {
                                     Text(b.rawValue)
@@ -109,16 +146,20 @@ public struct MiniWeekRibbonView: View {
                             HStack(spacing: 2.5) {
                                 let dots = Array((summary?.dots ?? []).prefix(3))
                                 if dots.isEmpty {
-                                    Color.clear.frame(width: 4.5, height: 4.5)
+                                    if isToday && !isSelected {
+                                        Circle()
+                                            .fill(palette.brand.opacity(0.65))
+                                            .frame(width: 3.8, height: 3.8)
+                                    } else {
+                                        Color.clear.frame(width: 5, height: 5)
+                                    }
                                 } else {
                                     ForEach(dots) { dot in
-                                        Circle()
-                                            .fill(microDotColor(for: dot).opacity(dot.isDone ? 1.0 : 0.46))
-                                            .frame(width: 4.5, height: 4.5)
+                                        CalendarMicroMarkerView(dot: dot, size: 5.0, palette: palette)
                                     }
                                 }
                             }
-                            .frame(height: 5)
+                            .frame(height: 5.5)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4.5)
@@ -131,17 +172,22 @@ public struct MiniWeekRibbonView: View {
                                             RoundedRectangle(cornerRadius: 8.5, style: .continuous)
                                                 .strokeBorder(palette.brand.opacity(palette.isDark ? 0.52 : 0.36), lineWidth: 1)
                                         )
+                                        .shadow(color: palette.raisedShadowColor, radius: 2, y: 0.8)
                                         .matchedGeometryEffect(id: "selectedWeekDay", in: weekPillNS)
                                 } else if isToday {
                                     RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                        .fill(palette.trayBg)
+                                        .fill(palette.wellBg)
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                                .strokeBorder(palette.line, lineWidth: 0.85)
+                                                .strokeBorder(palette.brand.opacity(0.30), lineWidth: 0.85)
                                         )
                                 } else if isHovered {
                                     RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                        .fill(palette.trayBg.opacity(0.75))
+                                        .fill(palette.cardRaised.opacity(0.85))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                                .strokeBorder(palette.line, lineWidth: 0.8)
+                                        )
                                 }
 
                                 if isDropHovered {
@@ -153,6 +199,7 @@ public struct MiniWeekRibbonView: View {
                             GeometryReader { cellGeo in
                                 Color.clear
                                     .onAppear {
+                                        guard !isAnimatingMorph else { return }
                                         dragSession?.registerDayCell(
                                             ymd: ymd,
                                             source: "week",
@@ -160,6 +207,7 @@ public struct MiniWeekRibbonView: View {
                                         )
                                     }
                                     .onChange(of: cellGeo.frame(in: .named("StickerCardSpace"))) { _, next in
+                                        guard !isAnimatingMorph else { return }
                                         dragSession?.registerDayCell(ymd: ymd, source: "week", frame: next)
                                     }
                                     .onChange(of: ymd) { oldVal, newVal in
@@ -185,77 +233,64 @@ public struct MiniWeekRibbonView: View {
                         }
                     }
                 }
+            }
+            .animation(reduceMotion ? nil : OrchardMotion.snappy, value: selectedDayYMD)
+
+            // 底部分割线 + 紧凑态居中微型月历展开舌签（不占任何列宽，保持 7 日 100% 轴对称）
+            ZStack {
+                OrchardHairline(palette: palette, opacity: 0.72)
 
                 if !isFoldedMonthBanner {
-                    VStack(spacing: 2) {
-                        if let toTimeline = onSwitchToTimeline {
-                            Button {
-                                HapticsEngine.tick()
-                                toTimeline()
-                            } label: {
-                                Image(systemName: "clock")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(palette.inkFaint)
-                                    .frame(width: 20, height: 20)
-                                    .background(palette.trayBg.opacity(0.6), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    Button {
+                        HapticsEngine.snap()
+                        onExpandMonth()
+                    } label: {
+                        HStack(spacing: 2.5) {
+                            if isPullHandleHovered {
+                                Text("月历")
+                                    .font(.system(size: 8.5, weight: .semibold))
                             }
-                            .buttonStyle(OrchardPressScaleStyle())
-                            .background(
-                                GeometryReader { btnGeo in
-                                    Color.clear
-                                        .onAppear {
-                                            dragSession?.registerSpringTrigger(
-                                                id: "week-to-timeline",
-                                                frame: btnGeo.frame(in: .named("StickerCardSpace")),
-                                                action: toTimeline
-                                            )
-                                        }
-                                        .onChange(of: btnGeo.frame(in: .named("StickerCardSpace"))) { _, nf in
-                                            dragSession?.registerSpringTrigger(id: "week-to-timeline", frame: nf, action: toTimeline)
-                                        }
-                                        .onDisappear {
-                                            dragSession?.unregisterSpringTrigger(id: "week-to-timeline")
-                                        }
-                                }
-                            )
-                            .help("切换到今日时间轴")
+                            Image(systemName: "chevron.compact.down")
+                                .font(.system(size: 9.5, weight: .bold))
                         }
-
-                        Button {
-                            HapticsEngine.snap()
-                            onExpandMonth()
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(palette.inkFaint)
-                                .frame(width: 20, height: 20)
-                                .background(palette.trayBg.opacity(0.6), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        }
-                        .buttonStyle(OrchardPressScaleStyle())
+                        .foregroundStyle(isPullHandleHovered ? palette.brand : palette.inkFaint.opacity(0.82))
+                        .padding(.horizontal, isPullHandleHovered ? 7 : 8)
+                        .frame(height: 12)
                         .background(
-                            GeometryReader { btnGeo in
-                                Color.clear
-                                    .onAppear {
-                                        dragSession?.registerSpringTrigger(
-                                            id: "week-expand-month",
-                                            frame: btnGeo.frame(in: .named("StickerCardSpace")),
-                                            action: onExpandMonth
-                                        )
-                                    }
-                                    .onChange(of: btnGeo.frame(in: .named("StickerCardSpace"))) { _, nf in
-                                        dragSession?.registerSpringTrigger(id: "week-expand-month", frame: nf, action: onExpandMonth)
-                                    }
-                                    .onDisappear {
-                                        dragSession?.unregisterSpringTrigger(id: "week-expand-month")
-                                    }
-                            }
+                            isPullHandleHovered ? palette.cardRaised : palette.bg,
+                            in: Capsule(style: .circular)
                         )
-                        .help("展开完整月历")
+                        .overlay(
+                            Capsule(style: .circular)
+                                .strokeBorder(isPullHandleHovered ? palette.brand.opacity(0.38) : palette.line, lineWidth: 0.8)
+                        )
                     }
+                    .buttonStyle(.plain)
+                    .animation(reduceMotion ? nil : OrchardMotion.microHover, value: isPullHandleHovered)
+                    .onHover { isPullHandleHovered = $0 }
+                    .background(
+                        GeometryReader { btnGeo in
+                            Color.clear
+                                .onAppear {
+                                    dragSession?.registerSpringTrigger(
+                                        id: "week-expand-month",
+                                        frame: btnGeo.frame(in: .named("StickerCardSpace")),
+                                        action: onExpandMonth
+                                    )
+                                }
+                                .onChange(of: btnGeo.frame(in: .named("StickerCardSpace"))) { _, nf in
+                                    guard !isAnimatingMorph else { return }
+                                    dragSession?.registerSpringTrigger(id: "week-expand-month", frame: nf, action: onExpandMonth)
+                                }
+                                .onDisappear {
+                                    dragSession?.unregisterSpringTrigger(id: "week-expand-month")
+                                }
+                        }
+                    )
+                    .help("展开整月日历视图")
                 }
             }
-
-            OrchardHairline(palette: palette, opacity: 0.72)
+            .frame(height: 12)
         }
         .onDisappear {
             dragSession?.unregisterAllDayCells(source: "week")

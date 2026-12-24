@@ -21,11 +21,14 @@ public struct CountdownPinnedRibbonView: View {
         self.onOpenCabinet = onOpenCabinet
     }
 
+    @ViewState private var hoveredID: Int? = nil
+
     public var body: some View {
         if !pinnedItems.isEmpty {
             HStack(spacing: 6) {
                 ForEach(pinnedItems.prefix(2)) { item in
                     let delta = item.daysDelta(from: todayYMD)
+                    let isHov = (hoveredID == item.id)
                     Button {
                         HapticsEngine.tick()
                         onOpenCabinet()
@@ -49,9 +52,19 @@ public struct CountdownPinnedRibbonView: View {
                         .padding(.horizontal, 8)
                         .frame(height: 24)
                         .frame(maxWidth: .infinity)
-                        .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .background(
+                            isHov ? palette.cardRaised : palette.wellBg,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(isHov ? palette.lineStrong : palette.line, lineWidth: 0.85)
+                        )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(OrchardPressScaleStyle())
+                    .onHover { h in
+                        if h { hoveredID = item.id } else if hoveredID == item.id { hoveredID = nil }
+                    }
                     .help("\(item.badgeSummary(from: todayYMD))（点击管理倒数日）")
                 }
             }
@@ -169,7 +182,7 @@ public struct CountdownCabinetSheetView: View {
                                 )
                         }
                         .buttonStyle(OrchardPressScaleStyle())
-                        .help("选用「\(fk.roleTag)」图标")
+                        .help("选用「\(fk.label)」果标")
                     }
 
                     OrchardSegmentedControl(
@@ -242,7 +255,7 @@ public struct CountdownCabinetSheetView: View {
                                             .foregroundStyle(palette.ink)
                                             .lineLimit(1)
                                         if isBirthdayGift {
-                                            Text("12月26日 生日")
+                                            Text("\(store.birthdayProfile.formattedBirthdayLabel) 生日")
                                                 .font(.system(size: 9, weight: .bold))
                                                 .foregroundStyle(palette.goldInk)
                                                 .lineLimit(1)
@@ -309,9 +322,26 @@ public struct CountdownCabinetSheetView: View {
                                     .buttonStyle(StationeryIconButtonStyle(palette: palette, isHighlighted: isEditingThis, size: 22))
                                     .help("编辑此纪念日")
 
-                                    Button {
-                                        if NSApp.currentEvent?.type == .keyDown && NSApp.currentEvent?.isARepeat == true { return }
-                                        if !isConfirmingDel {
+                                    if isConfirmingDel {
+                                        Button {
+                                            if NSApp.currentEvent?.type == .keyDown && NSApp.currentEvent?.isARepeat == true { return }
+                                            confirmDeleteID = nil
+                                            if editingID == item.id { resetFormToCreate() }
+                                            HapticsEngine.snap()
+                                            store.deleteCountdown(id: item.id)
+                                        } label: {
+                                            Text("确认删除")
+                                                .font(.system(size: 9.2, weight: .bold))
+                                                .foregroundStyle(palette.onSeal)
+                                                .padding(.horizontal, 7)
+                                                .frame(height: 22)
+                                                .background(palette.sealVermilion, in: Capsule())
+                                        }
+                                        .buttonStyle(OrchardPressScaleStyle())
+                                        .help("再次点击确认删除此纪念日")
+                                    } else {
+                                        Button {
+                                            if NSApp.currentEvent?.type == .keyDown && NSApp.currentEvent?.isARepeat == true { return }
                                             HapticsEngine.tick()
                                             confirmDeleteID = item.id
                                             let tid = item.id
@@ -319,28 +349,14 @@ public struct CountdownCabinetSheetView: View {
                                                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                                                 if confirmDeleteID == tid { confirmDeleteID = nil }
                                             }
-                                        } else {
-                                            confirmDeleteID = nil
-                                            if editingID == item.id { resetFormToCreate() }
-                                            HapticsEngine.snap()
-                                            store.deleteCountdown(id: item.id)
-                                        }
-                                    } label: {
-                                        if isConfirmingDel {
-                                            Text("确认")
-                                                .font(.system(size: 9, weight: .bold))
-                                                .foregroundStyle(palette.onBrand)
-                                                .padding(.horizontal, 5.5)
-                                                .frame(height: 22)
-                                                .background(palette.brand, in: Capsule())
-                                        } else {
+                                        } label: {
                                             Image(systemName: "trash")
                                                 .font(.system(size: 9.5, weight: .medium))
                                                 .foregroundStyle(palette.inkSoft)
                                         }
+                                        .buttonStyle(StationeryIconButtonStyle(palette: palette, isHighlighted: false, size: 22))
+                                        .help("两步确认删除此纪念日")
                                     }
-                                    .buttonStyle(StationeryIconButtonStyle(palette: palette, isHighlighted: isConfirmingDel, size: isConfirmingDel ? 34 : 22))
-                                    .help("两步确认删除此纪念日")
                                 }
                             }
                             .padding(9)

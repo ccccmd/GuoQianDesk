@@ -108,18 +108,18 @@ public struct OrchardPalette: Equatable, Sendable {
     public static func resolve(_ style: WorkspaceCoordinator.ThemeStyle) -> OrchardPalette {
         switch style {
         case .solarPaper:
-            // 1. 温润瓷白（默认：暖瓷白底 + 温润珊瑚朱砂点睛 + 青玉状态色）
+            // 1. 温润瓷白（默认：暖瓷白底 + 浮白瓷签层次 + 温润珊瑚朱砂点睛 + 青玉状态色）
             return OrchardPalette(
                 style: style,
                 isDark: false,
                 isHighGlass: false,
                 isFestiveGilded: false,
-                bg: Color(hex: "#FAF8F5"),
-                card: Color(hex: "#FFFFFF"),
+                bg: Color(hex: "#FAF8F4"),
+                card: Color(hex: "#FDFCFA"),
                 cardRaised: Color(hex: "#FFFFFF"),
-                trayBg: Color(hex: "#F1ECE4"),
-                recessedTop: Color(hex: "#F2EFE9"),
-                recessedBottom: Color(hex: "#E7E2D9"),
+                trayBg: Color(hex: "#EFEAE1"),
+                recessedTop: Color(hex: "#ECE7DD"),
+                recessedBottom: Color(hex: "#E5DFD4"),
                 ink: Color(hex: "#1F1D1A"),
                 inkSoft: Color(hex: "#4A453E"),
                 inkFaint: Color(hex: "#686158"),
@@ -316,18 +316,18 @@ public struct OrchardPalette: Equatable, Sendable {
             )
 
         case .emberNight:
-            // 5. 灯下曜石（微暖胡桃曜石夜读 + 暖珊瑚点睛 + 月影青玉）
+            // 5. 灯下曜石（微暖胡桃曜石夜读 + 真实下沉内凹槽 + 暖珊瑚点睛 + 月影青玉）
             return OrchardPalette(
                 style: style,
                 isDark: true,
                 isHighGlass: false,
                 isFestiveGilded: false,
-                bg: Color(hex: "#161615"),
+                bg: Color(hex: "#171615"),
                 card: Color(hex: "#1F1E1C"),
-                cardRaised: Color(hex: "#292825"),
-                trayBg: Color(hex: "#22211F"),
-                recessedTop: Color(hex: "#121211"),
-                recessedBottom: Color(hex: "#0E0E0D"),
+                cardRaised: Color(hex: "#2A2825"),
+                trayBg: Color(hex: "#121211"),
+                recessedTop: Color(hex: "#111110"),
+                recessedBottom: Color(hex: "#0D0D0C"),
                 ink: Color(hex: "#EFECE6"),
                 inkSoft: Color(hex: "#BDB7AD"),
                 inkFaint: Color(hex: "#9A948A"),
@@ -346,11 +346,11 @@ public struct OrchardPalette: Equatable, Sendable {
                 statusJade: Color(hex: "#58B895"),
                 completedFill: Color(hex: "#1F332B"),
                 completedStroke: Color(hex: "#366352"),
-                islandBg: Color(hex: "#242320"),
+                islandBg: Color(hex: "#121211"),
                 islandCardBg: Color(hex: "#22211E"),
-                islandWellBg: Color(hex: "#171614"),
-                islandRim: Color(hex: "#3A3834"),
-                islandTrack: Color(hex: "#35332F"),
+                islandWellBg: Color(hex: "#151413"),
+                islandRim: Color(hex: "#363430"),
+                islandTrack: Color(hex: "#2C2B27"),
                 islandGlowStart: Color(hex: "#388E6F"),
                 islandGlowEnd: Color(hex: "#58B895"),
                 islandInk: Color(hex: "#F2EFE9"),
@@ -368,7 +368,7 @@ public struct OrchardPalette: Equatable, Sendable {
             )
 
         case .indigoStarlight:
-            // 6. 星夜黛蓝（深空岩黛灰蓝 + 星辉霁蓝）
+            // 6. 星夜黛蓝（深空岩黛灰蓝 + 真实下沉内凹槽 + 星辉霁蓝）
             return OrchardPalette(
                 style: style,
                 isDark: true,
@@ -376,10 +376,10 @@ public struct OrchardPalette: Equatable, Sendable {
                 isFestiveGilded: false,
                 bg: Color(hex: "#121721"),
                 card: Color(hex: "#1A212E"),
-                cardRaised: Color(hex: "#242D3E"),
-                trayBg: Color(hex: "#1D2534"),
-                recessedTop: Color(hex: "#0F131C"),
-                recessedBottom: Color(hex: "#0B0E15"),
+                cardRaised: Color(hex: "#252F42"),
+                trayBg: Color(hex: "#0D121A"),
+                recessedTop: Color(hex: "#0C1018"),
+                recessedBottom: Color(hex: "#090C12"),
                 ink: Color(hex: "#EBF0F7"),
                 inkSoft: Color(hex: "#B2BFD1"),
                 inkFaint: Color(hex: "#91A1B7"),
@@ -398,11 +398,11 @@ public struct OrchardPalette: Equatable, Sendable {
                 statusJade: Color(hex: "#58BFA0"),
                 completedFill: Color(hex: "#193232"),
                 completedStroke: Color(hex: "#2E615B"),
-                islandBg: Color(hex: "#1E2736"),
+                islandBg: Color(hex: "#0D121A"),
                 islandCardBg: Color(hex: "#1C2432"),
-                islandWellBg: Color(hex: "#131924"),
-                islandRim: Color(hex: "#334158"),
-                islandTrack: Color(hex: "#2D394D"),
+                islandWellBg: Color(hex: "#111722"),
+                islandRim: Color(hex: "#303E55"),
+                islandTrack: Color(hex: "#263245"),
                 islandGlowStart: Color(hex: "#3D7CC9"),
                 islandGlowEnd: Color(hex: "#58BFA0"),
                 islandInk: Color(hex: "#EDF2F8"),
@@ -516,7 +516,22 @@ public struct OrchardPalette: Equatable, Sendable {
         }
     }
 
-    // MARK: - 语义辅助令牌
+    // MARK: - 语义辅助令牌（三层精密微高差：柔和铣削内凹槽 wellBg + 贴地纯黑柔和阴影，严禁暗色用亮色 ink 画阴影）
+
+    /// 铣削内凹轨道底色（在浅色与深色主题下均严格比主画布 `bg` 更深/更暗，用于分段器底槽、灵动岛槽与次级凹槽）
+    public var wellBg: Color {
+        isDark ? recessedTop : trayBg
+    }
+
+    /// 浮起控件贴地微影（恒为纯黑透明色，彻底根除暗色模式下的灰白雾晕）
+    public var raisedShadowColor: Color {
+        Color.black.opacity(isDark ? 0.36 : 0.055)
+    }
+
+    /// 悬浮弹卡立体投影
+    public var popoverShadowColor: Color {
+        Color.black.opacity(isDark ? 0.48 : 0.11)
+    }
 
     public var statusJadeFill: Color {
         statusJade
@@ -526,9 +541,9 @@ public struct OrchardPalette: Equatable, Sendable {
         isDark ? Color(hex: "#071A13") : Color(hex: "#FFFFFF")
     }
 
-    /// 重要优先级温润赭石/暖琥珀语义色（深浅色均 >= 5.4:1 对比度）
+    /// 重要优先级温润朱砂掺墨语义色（深浅色均 >= 5.6:1 对比度，严守 AGENTS.md 归属朱砂系）
     public var priorityImportantInk: Color {
-        isDark ? Color(hex: "#EBB97E") : Color(hex: "#9A581C")
+        isDark ? Color(hex: "#EE9B7A") : Color(hex: "#9A581C")
     }
 
     public var focusBrocadeTop: Color { islandBg }

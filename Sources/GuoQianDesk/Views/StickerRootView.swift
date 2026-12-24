@@ -18,7 +18,10 @@ public struct StickerRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var primaryTabNS
     @Namespace private var rightLensNS
+    @Namespace private var islandNS
+    @Namespace private var basketChipNS
     @ViewState private var showSettings: Bool = false
+    @ViewState private var settingsInitialTab: StorageSettingsSheet.SettingsTab = .appearance
     @ViewState private var showControlCenterPopover: Bool = false
     @ViewState private var isDynamicIslandPopoverOpen: Bool = false
     @ViewState private var showSealCabinet: Bool = false
@@ -29,6 +32,11 @@ public struct StickerRootView: View {
     @ViewState private var editingCustomList: TaskList? = nil
     @ViewState private var showCommemorativePopover: Bool = false
     @ViewState private var isCommemorativeCountdownHovered: Bool = false
+    @ViewState private var isDateAnchorHovered: Bool = false
+    @ViewState private var isCompletedHeaderHovered: Bool = false
+    @ViewState private var compactDoneExpanded: Bool = false
+    @ViewState private var expandedDoneCollapsed: Bool = false
+    @ViewState private var hoveredPrimaryTab: PrimaryWorkspaceTab? = nil
     @ViewState private var highlightedTaskID: Int? = nil
     @ViewState private var dragSession = StickerDragSession()
     @ViewState private var cardSize: CGSize = CGSize(width: 368, height: 384)
@@ -124,6 +132,20 @@ public struct StickerRootView: View {
         }
     }
 
+    /// 解决小窗(368×384)弹出 388pt Sheet 时的「窗口缩放 + 子 Sheet 下拉」同帧互搏：
+    /// 若当前处于紧凑小窗，先完成 120Hz 窗口展卷形变，落定后再丝滑拉出模态面板；若已在大窗则 0ms 即刻打开。
+    private func presentAfterExpandIfNeeded(_ action: @escaping () -> Void) {
+        if effectiveStage != .expanded {
+            switchStage(to: .expanded)
+            let delay: TimeInterval = reduceMotion ? 0.01 : 0.21
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                action()
+            }
+        } else {
+            action()
+        }
+    }
+
     private func exitBatchSelection() {
         isBatchSelecting = false
         batchSelectedIDs.removeAll()
@@ -141,14 +163,16 @@ public struct StickerRootView: View {
                       let req = SurfaceSheetRequest(rawValue: raw) else { return }
                 switch req {
                 case .settings:
-                    openSettingsStudio()
+                    openSettingsStudio(tab: .appearance)
+                case .settingsAI:
+                    openSettingsStudio(tab: .intelligence)
                 case .sealCabinet:
-                    ensureExpandedForTallModal()
-                    showSealCabinet = true
+                    presentAfterExpandIfNeeded { showSealCabinet = true }
                 case .dayPoster:
-                    ensureExpandedForTallModal()
-                    posterForceBirthdayStyle = false
-                    showDayPoster = true
+                    presentAfterExpandIfNeeded {
+                        posterForceBirthdayStyle = false
+                        showDayPoster = true
+                    }
                 }
             }
             .onChange(of: store.isAiComposerOpen) { _, open in if open { ensureExpandedForTallModal() } }
@@ -163,10 +187,15 @@ public struct StickerRootView: View {
 
     @ViewBuilder
     private var stageSwitchContent: some View {
-        ZStack {
+        let anchorAlign: Alignment = (store.dockedEdgeRaw == "left") ? .topLeading : .topTrailing
+        let anchorUnit: UnitPoint = (store.dockedEdgeRaw == "left") ? .topLeading : .topTrailing
+
+        ZStack(alignment: anchorAlign) {
             switch effectiveStage {
             case .edgeRibbon:
                 edgeBreathingRibbonBody
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: anchorAlign)
+                    .transition(.opacity.combined(with: .scale(scale: 0.88, anchor: anchorUnit)))
             case .focusPill:
                 FocusIncensePillStageView(
                     focusSession: store.focusSession,
@@ -176,25 +205,35 @@ public struct StickerRootView: View {
                     themeStyle: store.themeStyle,
                     paperOpacity: store.paperOpacity,
                     onExpandBack: {
-                        store.exitFocusPill()
-                        onRequestStageResize?(store.desktopStage)
+                        let target: WorkspaceCoordinator.CardStage = (store.stageBeforeFocusPill == .expanded) ? .expanded : .compact
+                        onRequestStageResize?(target)
+                        withAnimation(reduceMotion ? nil : OrchardMotion.stageMorph) {
+                            store.exitFocusPill()
+                        }
                     },
                     onStopFocus: {
-                        store.toggleFocusZipper(locked: false)
-                        onRequestStageResize?(store.desktopStage)
+                        let target: WorkspaceCoordinator.CardStage = (store.stageBeforeFocusPill == .expanded) ? .expanded : .compact
+                        onRequestStageResize?(target)
+                        withAnimation(reduceMotion ? nil : OrchardMotion.stageMorph) {
+                            store.toggleFocusZipper(locked: false)
+                        }
                     },
                     onHideDesktop: {
                         store.hideDesktopSticker()
                     }
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .transition(.opacity.combined(with: .scale(scale: 0.88, anchor: .top)))
             case .compact, .expanded:
                 mainCardBody
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: anchorUnit)))
             }
         }
         .sheet(isPresented: $showSettings) {
             StorageSettingsSheet(
                 store: store,
                 palette: palette,
+                initialTab: settingsInitialTab,
                 onOpenBirthdayPoster: shouldShowBirthdayFeatures ? {
                     ensureExpandedForTallModal()
                     posterForceBirthdayStyle = true
@@ -407,45 +446,44 @@ public struct StickerRootView: View {
                     paperOpacity: store.paperOpacity,
                     cornerRadius: OrchardRadius.l,
                     trackHoverRim: false,
-                    visualIntensity: .subtle,
+                    visualIntensity: store.ambientVisualIntensity,
                     particleKind: store.currentAtmosphericParticle,
                     timeZone: store.activeTimeZone,
                     isSurfaceVisible: visibilityBox.canRunContinuousAnimation
                 )
 
-                VStack(spacing: isExpanded ? 8 : 7) {
-                    // 1. 三段式极简顶栏（左日期锚点 · 中央灵动岛流光胶囊 · 右侧展开与菜单）
+                VStack(spacing: isExpanded ? 7.5 : 6.5) {
+                    // 1. 恒定存活三段式精工顶栏（左微台历与节气题款 · 中灵动岛胶囊 · 右工具簇，大小屏切换 0 销毁）
                     headerToolbar(isExpanded: isExpanded)
 
-                    // 1a. 置顶倒数日轻量单行条（仅在存在置顶倒数日时安静展示）
+                    // 1a. 置顶倒数日轻量单行条
                     if !store.pinnedCountdowns.isEmpty && !shouldShowBirthdayFeatures {
                         CountdownPinnedRibbonView(
                             pinnedItems: store.pinnedCountdowns,
                             todayYMD: store.todayYMD,
                             palette: palette
                         ) {
-                            ensureExpandedForTallModal()
-                            store.isCountdownCabinetOpen = true
+                            presentAfterExpandIfNeeded {
+                                store.isCountdownCabinetOpen = true
+                            }
                         }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
 
                     // 1b. 准点提醒内联条
                     if let dueAlert = store.activeReminderAlerts.first {
                         inlineReminderAlertBar(dueAlert)
-                    }
-
-                    // 2. 核心内容主舞台
-                    if isExpanded {
-                        expandedPrimaryNavRow
                             .transition(.opacity.combined(with: .move(edge: .top)))
-                        expandedSinglePrimaryStage(scrollProxy: scrollProxy)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        compactPrimaryStage(scrollProxy: scrollProxy)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
 
-                    // 3. 底部零遮挡内联双态新建待办坞
+                    // 2. 零挤压一级导航卷轴抽屉（内部锁最小净宽 378pt，高度 0 <-> 28pt 平滑卷展，彻底消灭 368pt 过渡期水平挤压）
+                    expandedPrimaryNavDrawer(isExpanded: isExpanded)
+
+                    // 3. 同源持久化核心主舞台（今日周历 + 任务列表 ScrollView 在 compact <-> expanded 切换时 100% 存活、0 丢滚动偏移！）
+                    unifiedPrimaryStage(isExpanded: isExpanded, scrollProxy: scrollProxy)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    // 4. 恒定存活底部零遮挡内联双态新建待办坞（大小屏切换不丢焦点与输入草稿）
                     QuickCaptureBarView(
                         lists: store.lists,
                         tags: store.tags,
@@ -478,9 +516,10 @@ public struct StickerRootView: View {
                             }
                         },
                         onOpenAiComposer: { seed in
-                            ensureExpandedForTallModal()
-                            store.aiComposerSeedText = seed
-                            store.isAiComposerOpen = true
+                            presentAfterExpandIfNeeded {
+                                store.aiComposerSeedText = seed
+                                store.isAiComposerOpen = true
+                            }
                         },
                         onCreateDetailedTask: { sub in
                             withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
@@ -525,20 +564,25 @@ public struct StickerRootView: View {
                 }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // 从 26×192 或 186×38 展开时锁定最小内部画布 368×340，随窗口平滑显露而不夹扁文字
+                .frame(minWidth: 368, minHeight: 340)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-                // 前景交互层：灵动岛同源下拉悬浮卡、拖拽幽灵卡、逾期整理卡与命令面板
+                // 前景交互层：飞果抛物线、拖拽幽灵卡、同源灵动岛悬浮卡、沉浸焚香专注幕、满串归档礼与命令面板
+                if let flight = store.activeFlight, store.ambientVisualIntensity == .full {
+                    FlyingFruitArcOverlay(event: flight, palette: palette)
+                        .zIndex(50)
+                }
+
                 PendulumDraggingTaskOverlay(dragSession: dragSession, palette: palette)
 
-                if isDynamicIslandPopoverOpen || store.isIncenseCurtainOpen {
+                if isDynamicIslandPopoverOpen {
                     ZStack(alignment: .top) {
-                        palette.ink.opacity(palette.isDark ? 0.36 : 0.06)
+                        Color.black.opacity(palette.isDark ? 0.36 : 0.08)
                             .clipShape(RoundedRectangle(cornerRadius: OrchardRadius.l, style: .continuous))
-                            .padding(.bottom, 48)
                             .onTapGesture {
                                 withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                                     isDynamicIslandPopoverOpen = false
-                                    store.isIncenseCurtainOpen = false
                                 }
                             }
 
@@ -552,6 +596,7 @@ public struct StickerRootView: View {
                             boundTaskTitle: store.focusBoundTaskTitle,
                             boundTaskID: store.focusBoundTaskID,
                             timeZone: store.activeTimeZone,
+                            islandNamespace: islandNS,
                             palette: palette,
                             onSelectCategory: { fk in
                                 if !isExpanded {
@@ -591,18 +636,27 @@ public struct StickerRootView: View {
                                 }
                             },
                             onShrinkToMiniPill: isMenuBarPopover ? nil : {
-                                store.isIncenseCurtainOpen = false
-                                store.enterFocusPill()
+                                onRequestStageResize?(.focusPill)
+                                withAnimation(reduceMotion ? nil : OrchardMotion.stageMorph) {
+                                    isDynamicIslandPopoverOpen = false
+                                    store.isIncenseCurtainOpen = false
+                                    store.enterFocusPill()
+                                }
+                            },
+                            onOpenIncenseCurtain: {
+                                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                                    isDynamicIslandPopoverOpen = false
+                                    store.isIncenseCurtainOpen = true
+                                }
                             },
                             onOpenDailySummary: {
-                                ensureExpandedForTallModal()
-                                posterForceBirthdayStyle = false
-                                showDayPoster = true
+                                presentAfterExpandIfNeeded {
+                                    store.isDailyReviewSheetOpen = true
+                                }
                             },
                             onClose: {
                                 withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                                     isDynamicIslandPopoverOpen = false
-                                    store.isIncenseCurtainOpen = false
                                 }
                             }
                         )
@@ -610,6 +664,55 @@ public struct StickerRootView: View {
                     }
                     .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)).combined(with: .offset(y: -4)))
                     .zIndex(52)
+                }
+
+                if store.isIncenseCurtainOpen {
+                    IncenseZenCurtainView(
+                        focusSession: store.focusSession,
+                        durationMinutes: store.isFocusLocked ? store.activeFocusSessionMinutes : store.focusDurationMinutes,
+                        boundTaskTitle: store.focusBoundTaskTitle,
+                        palette: palette,
+                        allowContinuousAnimation: visibilityBox.canRunContinuousAnimation,
+                        onCollapseCurtain: {
+                            withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                                store.isIncenseCurtainOpen = false
+                            }
+                        },
+                        onShrinkToPill: {
+                            if isMenuBarPopover {
+                                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                                    store.isIncenseCurtainOpen = false
+                                }
+                            } else {
+                                onRequestStageResize?(.focusPill)
+                                withAnimation(reduceMotion ? nil : OrchardMotion.stageMorph) {
+                                    store.isIncenseCurtainOpen = false
+                                    store.enterFocusPill()
+                                }
+                            }
+                        },
+                        onUnlockStop: {
+                            withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                                store.toggleFocusZipper(locked: false)
+                                store.isIncenseCurtainOpen = false
+                            }
+                        }
+                    )
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    .zIndex(58)
+                }
+
+                if let sealedTitle = store.activeSealCeremonyTitle {
+                    TanghuluSealCeremonyOverlay(
+                        projectTitle: sealedTitle,
+                        palette: palette
+                    ) {
+                        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                            store.dismissSealCeremony()
+                        }
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                    .zIndex(65)
                 }
 
                 if store.isOverdueTriageOpen && !store.overdueTriageQueue.isEmpty {
@@ -735,7 +838,16 @@ public struct StickerRootView: View {
                 GeometryReader { rootGeo in
                     Color.clear
                         .onAppear { cardSize = rootGeo.size }
-                        .onChange(of: rootGeo.size) { _, next in cardSize = next }
+                        .onChange(of: rootGeo.size) { _, next in
+                            if !visibilityBox.isAnimatingWindowMorph {
+                                cardSize = next
+                            }
+                        }
+                        .onChange(of: visibilityBox.isAnimatingWindowMorph) { _, morphing in
+                            if !morphing {
+                                cardSize = FloatingStickerPanel.size(for: effectiveStage)
+                            }
+                        }
                 }
             )
             .background(keyboardShortcutsLayer(isExpanded: isExpanded))
@@ -745,11 +857,24 @@ public struct StickerRootView: View {
 
     // MARK: - 展卷态一级导航带（`今日 | 日程 | 清单` + 当前视角专属右侧透镜）
 
+    @ViewBuilder
+    private func expandedPrimaryNavDrawer(isExpanded: Bool) -> some View {
+        expandedPrimaryNavRow
+            .frame(minWidth: 378, maxWidth: .infinity, alignment: .leading)
+            .frame(height: isExpanded ? 27 : 0, alignment: .top)
+            .opacity(isExpanded ? 1.0 : 0.0)
+            .scaleEffect(y: isExpanded ? 1.0 : 0.94, anchor: .top)
+            .clipped()
+            .allowsHitTesting(isExpanded)
+            .accessibilityHidden(!isExpanded)
+    }
+
     private var expandedPrimaryNavRow: some View {
         HStack(spacing: 4) {
             HStack(spacing: 1.5) {
                 ForEach(PrimaryWorkspaceTab.allCases) { tab in
                     let active = (store.primaryTab == tab)
+                    let hovered = (hoveredPrimaryTab == tab)
                     Button {
                         HapticsEngine.tick()
                         withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
@@ -762,10 +887,10 @@ public struct StickerRootView: View {
                         HStack(spacing: 3) {
                             Image(systemName: tab.iconName)
                                 .font(.system(size: 9.2, weight: .semibold))
-                                .foregroundStyle(active ? palette.brand : palette.inkSoft)
+                                .foregroundStyle(active ? palette.brand : (hovered ? palette.ink : palette.inkSoft))
                             Text(tab.label)
                                 .font(.system(size: 10.2, weight: active ? .semibold : .medium))
-                                .foregroundStyle(active ? palette.ink : palette.inkSoft)
+                                .foregroundStyle(active ? palette.ink : (hovered ? palette.ink : palette.inkSoft))
                             if tab == .today && store.selectedDayTotalPendingCount > 0 {
                                 Text("\(store.selectedDayTotalPendingCount)")
                                     .font(.system(size: 9, weight: .bold, design: .monospaced))
@@ -782,27 +907,31 @@ public struct StickerRootView: View {
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 7)
-                        .padding(.vertical, 3.5)
+                        .frame(height: 22)
                         .background {
                             if active {
-                                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
                                     .fill(palette.cardRaised)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
                                             .strokeBorder(palette.lineStrong, lineWidth: 0.9)
                                     )
-                                    .shadow(color: palette.ink.opacity(palette.isDark ? 0.24 : 0.05), radius: 1.8, y: 0.8)
+                                    .shadow(color: palette.raisedShadowColor, radius: 1.8, y: 0.8)
                                     .matchedGeometryEffect(id: "primary_stage_pill", in: primaryTabNS)
+                            } else if hovered {
+                                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                    .fill(palette.card.opacity(0.6))
                             }
                         }
                     }
                     .buttonStyle(.plain)
+                    .onHover { h in hoveredPrimaryTab = h ? tab : (hoveredPrimaryTab == tab ? nil : hoveredPrimaryTab) }
                 }
             }
             .padding(2)
-            .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 10.5, style: .continuous))
+            .background(palette.wellBg, in: RoundedRectangle(cornerRadius: 9.5, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
                     .strokeBorder(palette.line, lineWidth: 0.85)
             )
 
@@ -890,9 +1019,9 @@ public struct StickerRootView: View {
                     }
                 }
                 .padding(2)
-                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(palette.wellBg, in: RoundedRectangle(cornerRadius: 9.5, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: 9.5, style: .continuous)
                         .strokeBorder(palette.line, lineWidth: 0.85)
                 )
 
@@ -915,10 +1044,10 @@ public struct StickerRootView: View {
                                 .padding(.vertical, 3)
                                 .background {
                                     if active {
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
                                             .fill(palette.cardRaised)
-                                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(palette.lineStrong, lineWidth: 0.9))
-                                            .shadow(color: Color.black.opacity(palette.isDark ? 0.24 : 0.05), radius: 1.5, y: 0.8)
+                                            .overlay(RoundedRectangle(cornerRadius: 7.5, style: .continuous).strokeBorder(palette.lineStrong, lineWidth: 0.9))
+                                            .shadow(color: palette.raisedShadowColor, radius: 1.5, y: 0.8)
                                             .matchedGeometryEffect(id: "right_lens_sched", in: rightLensNS)
                                     }
                                 }
@@ -927,9 +1056,9 @@ public struct StickerRootView: View {
                     }
                 }
                 .padding(2)
-                .background(palette.trayBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .background(palette.wellBg, in: RoundedRectangle(cornerRadius: 9.5, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    RoundedRectangle(cornerRadius: 9.5, style: .continuous)
                         .strokeBorder(palette.line, lineWidth: 0.85)
                 )
 
@@ -1103,17 +1232,17 @@ public struct StickerRootView: View {
         }
     }
 
-    // MARK: - 展卷态单一主舞台（`今日` / `日程` / `清单`）
+    // MARK: - 同源持久化主舞台（`compact` 与 `expanded` 共用同一棵 `MiniWeekRibbonView + taskListScrollArea` 树，0 销毁、0 丢滚动偏移！）
 
     @ViewBuilder
-    private func expandedSinglePrimaryStage(scrollProxy: ScrollViewProxy) -> some View {
-        switch store.primaryTab {
+    private func unifiedPrimaryStage(isExpanded: Bool, scrollProxy: ScrollViewProxy) -> some View {
+        let activeTab: PrimaryWorkspaceTab = isExpanded ? store.primaryTab : .today
+
+        switch activeTab {
         case .today:
-            if store.taskListDisplayMode == .quadrantMatrix {
+            if isExpanded && store.taskListDisplayMode == .quadrantMatrix {
                 EisenhowerMatrixView(
-                    tasks: store.selectedDayTasks.filter {
-                        !($0.status == .done && !store.isShowingFoldedCompleted && store.foldedCompletedCountForSelectedDay > 0)
-                    },
+                    tasks: store.selectedDayTasks,
                     subtasksByParent: store.subtasksByParent,
                     lists: store.lists,
                     availableTags: store.tags,
@@ -1202,9 +1331,43 @@ public struct StickerRootView: View {
                         )
                     }
                 )
+                .transition(.opacity.combined(with: .scale(scale: 0.98)))
             } else {
-                VStack(spacing: 6) {
-                    if !store.isTodayWeekStripCollapsed {
+                VStack(spacing: 5.5) {
+                    if !isExpanded && store.calendarDisplayMode == .daylightTimeline {
+                        DaylightTimelineView(
+                            dayYMD: store.selectedDayYMD,
+                            isToday: store.selectedDayYMD == store.todayYMD,
+                            isExpanded: false,
+                            fillsAvailableHeight: false,
+                            calendarReturnLabel: "周历",
+                            tasks: store.selectedDayTasks,
+                            icsEvents: store.selectedDayIcsEvents,
+                            timeZone: store.activeTimeZone,
+                            palette: palette,
+                            dragSession: dragSession,
+                            onEndDragSession: {
+                                dragSession.endDrag(coordinator: store, cardSize: cardSize)
+                            },
+                            onOpenSmartPlan: {
+                                presentAfterExpandIfNeeded {
+                                    store.isDailyPlanSheetOpen = true
+                                }
+                            },
+                            onResizeTaskDuration: { task, nextMinutes in
+                                store.resizeTaskDuration(task, minutes: nextMinutes)
+                            },
+                            onSwitchToCalendar: {
+                                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                                    store.calendarDisplayMode = .weekOrMonth
+                                }
+                            },
+                            onSelectTask: { tapped in
+                                focusAndHighlightTask(tapped, scrollProxy: scrollProxy)
+                            }
+                        )
+                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                    } else if !store.isTodayWeekStripCollapsed || !isExpanded {
                         MiniWeekRibbonView(
                             weekDays: store.currentWeekDays,
                             selectedDayYMD: store.selectedDayYMD,
@@ -1213,95 +1376,117 @@ public struct StickerRootView: View {
                             summaries: store.monthSummaries,
                             palette: palette,
                             showBirthdayHighlight: shouldShowBirthdayFeatures,
+                            isAnimatingMorph: visibilityBox.isAnimatingWindowMorph,
                             dragSession: dragSession,
-                            isFoldedMonthBanner: true,
+                            isFoldedMonthBanner: isExpanded,
                             onSwitchToTimeline: {
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
-                                    store.primaryTab = .schedule
-                                    store.scheduleLens = .timeline
+                                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                                    if isExpanded {
+                                        store.primaryTab = .schedule
+                                        store.scheduleLens = .timeline
+                                    } else {
+                                        store.calendarDisplayMode = .daylightTimeline
+                                    }
                                 }
                             },
-                            onSelectDay: { store.selectDay($0) },
+                            onSelectDay: { nextYMD in
+                                withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                                    store.selectDay(nextYMD)
+                                }
+                            },
                             onExpandMonth: {
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
+                                withAnimation(reduceMotion ? nil : OrchardMotion.stageMorph) {
                                     store.primaryTab = .schedule
                                     store.scheduleLens = .monthSplit
                                 }
+                                if !isExpanded {
+                                    switchStage(to: .expanded)
+                                }
                             }
                         )
+                        .clipped()
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
+
+                    // 恒定存活的任务列表 ScrollView：大小屏切换滚动位置 100% 保留！
                     taskListScrollArea(items: store.filteredTasksForDisplay)
                 }
             }
 
         case .schedule:
-            switch store.scheduleLens {
-            case .monthSplit:
-                VStack(spacing: 6) {
-                    MonthCalendarFolioView(
-                        year: store.viewingYear,
-                        month: store.viewingMonth,
-                        gridDays: store.monthGridDays,
-                        selectedDayYMD: store.selectedDayYMD,
-                        todayYMD: store.todayYMD,
-                        summaries: store.monthSummaries,
-                        icsEventsByDay: store.monthIcsEventsByDay,
-                        palette: palette,
-                        showBirthdayHighlight: shouldShowBirthdayFeatures,
+            ZStack {
+                switch store.scheduleLens {
+                case .monthSplit:
+                    VStack(spacing: 6) {
+                        MonthCalendarFolioView(
+                            year: store.viewingYear,
+                            month: store.viewingMonth,
+                            gridDays: store.monthGridDays,
+                            selectedDayYMD: store.selectedDayYMD,
+                            todayYMD: store.todayYMD,
+                            summaries: store.monthSummaries,
+                            icsEventsByDay: store.monthIcsEventsByDay,
+                            palette: palette,
+                            showBirthdayHighlight: shouldShowBirthdayFeatures,
+                            isEmbeddedInScheduleStage: true,
+                            dragSession: dragSession,
+                            onSwitchToTimeline: {
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
+                                    store.scheduleLens = .timeline
+                                }
+                            },
+                            onSelectDay: { store.selectDay($0) },
+                            onShiftMonth: { store.shiftMonth(by: $0) },
+                            onJumpToday: { store.jumpToToday() },
+                            onCollapse: {
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
+                                    store.primaryTab = .today
+                                }
+                            }
+                        )
+                        taskListScrollArea(items: store.selectedDayTasks)
+                    }
+                    .transition(.opacity.combined(with: .offset(x: -8)))
+
+                case .timeline:
+                    DaylightTimelineView(
+                        dayYMD: store.selectedDayYMD,
+                        isToday: store.selectedDayYMD == store.todayYMD,
+                        isExpanded: true,
+                        fillsAvailableHeight: true,
                         isEmbeddedInScheduleStage: true,
+                        calendarReturnLabel: "月历",
+                        tasks: store.selectedDayTasks,
+                        icsEvents: store.selectedDayIcsEvents,
+                        timeZone: store.activeTimeZone,
+                        palette: palette,
                         dragSession: dragSession,
-                        onSwitchToTimeline: {
-                            withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
-                                store.scheduleLens = .timeline
+                        onEndDragSession: {
+                            dragSession.endDrag(coordinator: store, cardSize: cardSize)
+                        },
+                        onOpenSmartPlan: {
+                            presentAfterExpandIfNeeded {
+                                store.isDailyPlanSheetOpen = true
                             }
                         },
-                        onSelectDay: { store.selectDay($0) },
-                        onShiftMonth: { store.shiftMonth(by: $0) },
-                        onJumpToday: { store.jumpToToday() },
-                        onCollapse: {
+                        onResizeTaskDuration: { task, nextMinutes in
+                            store.resizeTaskDuration(task, minutes: nextMinutes)
+                        },
+                        onSwitchToCalendar: {
                             withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
-                                store.primaryTab = .today
+                                store.scheduleLens = .monthSplit
                             }
+                        },
+                        onSelectTask: { tapped in
+                            focusAndHighlightTask(tapped, scrollProxy: scrollProxy)
                         }
                     )
-                    taskListScrollArea(items: store.selectedDayTasks)
+                    .transition(.opacity)
+
+                case .upcoming14:
+                    upcoming14DaysStageView
+                        .transition(.opacity.combined(with: .offset(x: 8)))
                 }
-
-            case .timeline:
-                DaylightTimelineView(
-                    dayYMD: store.selectedDayYMD,
-                    isToday: store.selectedDayYMD == store.todayYMD,
-                    isExpanded: true,
-                    fillsAvailableHeight: true,
-                    isEmbeddedInScheduleStage: true,
-                    calendarReturnLabel: "月历",
-                    tasks: store.selectedDayTasks,
-                    icsEvents: store.selectedDayIcsEvents,
-                    timeZone: store.activeTimeZone,
-                    palette: palette,
-                    dragSession: dragSession,
-                    onEndDragSession: {
-                        dragSession.endDrag(coordinator: store, cardSize: cardSize)
-                    },
-                    onOpenSmartPlan: {
-                        ensureExpandedForTallModal()
-                        store.isDailyPlanSheetOpen = true
-                    },
-                    onResizeTaskDuration: { task, nextMinutes in
-                        store.resizeTaskDuration(task, minutes: nextMinutes)
-                    },
-                    onSwitchToCalendar: {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
-                            store.scheduleLens = .monthSplit
-                        }
-                    },
-                    onSelectTask: { tapped in
-                        focusAndHighlightTask(tapped, scrollProxy: scrollProxy)
-                    }
-                )
-
-            case .upcoming14:
-                upcoming14DaysStageView
             }
 
         case .lists:
@@ -1319,6 +1504,7 @@ public struct StickerRootView: View {
                             focusAndHighlightTask(tapped, scrollProxy: scrollProxy)
                         }
                     )
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 } else if store.basketFilter == .someday {
                     listSignboardBanner(for: store.somedayTasks)
                     somedayTasksStageView
@@ -1328,6 +1514,7 @@ public struct StickerRootView: View {
                     taskListScrollArea(items: visibleItems)
                 }
             }
+            .transition(.opacity.combined(with: .offset(x: 8)))
         }
     }
 
@@ -1337,60 +1524,101 @@ public struct StickerRootView: View {
     private func listSignboardBanner(for items: [TaskItem]) -> some View {
         let doneCount = items.filter { $0.status == .done }.count
         let totalCount = items.count
+        let activeFruit: FruitKind? = {
+            if case .fruit(let fk) = store.basketFilter { return fk }
+            return nil
+        }()
 
-        HStack(spacing: 8) {
+        HStack(spacing: 9) {
             ZStack {
                 switch store.basketFilter {
                 case .all:
-                    HStack(spacing: -2) {
+                    HStack(spacing: -3) {
                         ForEach([FruitKind.tanghulu, .tennis, .bread]) { fk in
-                            FruitEmblemCanvas(kind: fk, size: 12, mode: .flat, solo: true, tiny: true, palette: palette)
+                            FruitEmblemCanvas(kind: fk, size: 15, mode: .flat, solo: true, tiny: true, palette: palette)
                         }
                     }
                 case .inbox:
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                        .strokeBorder(palette.inkSoft, lineWidth: 1.4)
-                        .frame(width: 14, height: 14)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(palette.inkSoft, lineWidth: 1.5)
+                        .frame(width: 19, height: 19)
                 case .someday:
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                        .strokeBorder(palette.lineStrong, style: StrokeStyle(lineWidth: 1.2, dash: [2.5, 2]))
-                        .frame(width: 14, height: 14)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(palette.lineStrong, style: StrokeStyle(lineWidth: 1.4, dash: [3, 2]))
+                        .frame(width: 19, height: 19)
                 case .fruit(let fk):
-                    FruitEmblemCanvas(kind: fk, size: 15, mode: .flat, solo: true, tiny: true, palette: palette)
+                    FruitEmblemCanvas(kind: fk, size: 22, mode: .flat, solo: true, palette: palette)
                 case .customList(let lid):
                     let colHex = store.lists.first(where: { $0.id == lid })?.color ?? "#64748B"
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(Color(hex: colHex))
-                        .frame(width: 13, height: 13)
+                        .frame(width: 19, height: 19)
                 }
             }
-            .frame(width: 18, height: 18)
+            .frame(width: 22, height: 24)
 
-            Text(signboardTitleText)
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(palette.ink)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(signboardTitleText)
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
 
-            Text(store.basketFilter != .someday ? "\(doneCount)/\(totalCount)" : "\(totalCount) 项")
-                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(palette.inkFaint)
+                    if store.basketFilter == .someday {
+                        Text("\(totalCount) 项")
+                            .font(.system(size: 9.8, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.inkSoft)
+                    } else if totalCount > 0 {
+                        MiniSubtaskSkewerBadge(
+                            done: doneCount,
+                            total: totalCount,
+                            fruit: activeFruit ?? .tanghulu,
+                            maxBerries: 4,
+                            palette: palette
+                        )
+                    }
+                }
+
+                Text(signboardSubtitleText)
+                    .font(.system(size: 9.5, weight: .regular))
+                    .foregroundStyle(palette.inkFaint)
+                    .lineLimit(1)
+            }
 
             Spacer(minLength: 4)
 
             if case .fruit(.lemon) = store.basketFilter, !store.overdueTriageQueue.isEmpty {
-                OrchardButton("逐条处理", systemImage: "rectangle.stack", variant: .subtleTint, compact: true, palette: palette) {
-                    store.isOverdueTriageOpen = true
+                OrchardButton("逐条整理", systemImage: "rectangle.stack", variant: .subtleTint, compact: true, palette: palette) {
+                    withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                        store.isOverdueTriageOpen = true
+                    }
                 }
             } else if case .customList(let lid) = store.basketFilter,
                       let target = store.lists.first(where: { $0.id == lid && $0.kind == .custom }) {
                 OrchardButton("编辑", systemImage: "slider.horizontal.3", variant: .secondaryPaper, compact: true, palette: palette) {
                     editingCustomList = target
                 }
+            } else if totalCount == 0 {
+                Text("0 项")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.inkFaint)
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 2)
+        .padding(.leading, 7)
+        .padding(.trailing, 10)
+        .padding(.vertical, 8)
+        .background(
+            activeFruit.map { palette.fruitTone($0) } ?? palette.card,
+            in: RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: OrchardRadius.m, style: .continuous)
+                .strokeBorder(
+                    activeFruit.map { palette.fruitCat($0).opacity(0.32) } ?? palette.line,
+                    lineWidth: 0.95
+                )
+        )
     }
 
     private var signboardTitleText: String {
@@ -1421,7 +1649,9 @@ public struct StickerRootView: View {
             HStack(spacing: 5) {
                 Button {
                     HapticsEngine.tick()
-                    store.basketFilter = .all
+                    withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                        store.basketFilter = .all
+                    }
                 } label: {
                     let sel = (store.basketFilter == .all)
                     HStack(spacing: 3.5) {
@@ -1436,9 +1666,15 @@ public struct StickerRootView: View {
                     .foregroundStyle(sel ? (palette.isDark ? palette.ink : palette.brandDeep) : palette.inkSoft)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(sel ? palette.brandSoft : palette.trayBg, in: Capsule(style: .circular))
-                    .overlay(
-                        Capsule(style: .circular).strokeBorder(sel ? palette.brand.opacity(0.42) : Color.clear, lineWidth: 1)
+                    .background(
+                        ZStack {
+                            Capsule(style: .circular).fill(sel ? palette.brandSoft : palette.wellBg)
+                            if sel {
+                                Capsule(style: .circular)
+                                    .strokeBorder(palette.brand.opacity(0.45), lineWidth: 1)
+                                    .matchedGeometryEffect(id: "basket_chip_ring", in: basketChipNS)
+                            }
+                        }
                     )
                 }
                 .buttonStyle(OrchardPressScaleStyle())
@@ -1467,10 +1703,15 @@ public struct StickerRootView: View {
                         .foregroundStyle(sel ? palette.ink : palette.inkSoft)
                         .padding(.horizontal, 8.5)
                         .padding(.vertical, 4)
-                        .background(sel ? palette.fruitTone(fk) : palette.trayBg, in: Capsule(style: .circular))
-                        .overlay(
-                            Capsule(style: .circular)
-                                .strokeBorder(sel ? palette.fruitCat(fk).opacity(0.55) : Color.clear, lineWidth: 1)
+                        .background(
+                            ZStack {
+                                Capsule(style: .circular).fill(sel ? palette.fruitTone(fk) : palette.wellBg)
+                                if sel {
+                                    Capsule(style: .circular)
+                                        .strokeBorder(palette.fruitCat(fk).opacity(0.55), lineWidth: 1)
+                                        .matchedGeometryEffect(id: "basket_chip_ring", in: basketChipNS)
+                                }
+                            }
                         )
                     }
                     .buttonStyle(OrchardPressScaleStyle())
@@ -1592,10 +1833,18 @@ public struct StickerRootView: View {
                 }
             }
             .foregroundStyle(isSelected ? palette.ink : palette.inkSoft)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(isSelected ? palette.cardRaised : palette.card.opacity(0.84), in: Capsule(style: .circular))
-            .overlay(Capsule(style: .circular).strokeBorder(isSelected ? palette.inkSoft : palette.line, lineWidth: isSelected ? 1.1 : 0.85))
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 4)
+            .background(
+                ZStack {
+                    Capsule(style: .circular).fill(isSelected ? palette.cardRaised : palette.wellBg)
+                    if isSelected {
+                        Capsule(style: .circular)
+                            .strokeBorder(palette.inkSoft, lineWidth: 1)
+                            .matchedGeometryEffect(id: "basket_chip_ring", in: basketChipNS)
+                    }
+                }
+            )
         }
         .buttonStyle(OrchardPressScaleStyle())
     }
@@ -1643,8 +1892,10 @@ public struct StickerRootView: View {
                                     Spacer()
                                     Button("查看当天") {
                                         HapticsEngine.tick()
-                                        store.selectDay(group.ymd)
-                                        store.scheduleLens = .monthSplit
+                                        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                                            store.selectDay(group.ymd)
+                                            store.scheduleLens = .monthSplit
+                                        }
                                     }
                                     .buttonStyle(.plain)
                                     .font(.system(size: 9.5, weight: .semibold))
@@ -1701,76 +1952,6 @@ public struct StickerRootView: View {
                     .padding(.vertical, 2)
                 }
             }
-        }
-    }
-
-    // MARK: - 紧凑态舞台 (`368 × 384 pt`)
-
-    @ViewBuilder
-    private func compactPrimaryStage(scrollProxy: ScrollViewProxy) -> some View {
-        VStack(spacing: 6) {
-            if store.calendarDisplayMode == .daylightTimeline {
-                DaylightTimelineView(
-                    dayYMD: store.selectedDayYMD,
-                    isToday: store.selectedDayYMD == store.todayYMD,
-                    isExpanded: false,
-                    fillsAvailableHeight: false,
-                    calendarReturnLabel: "周历",
-                    tasks: store.selectedDayTasks,
-                    icsEvents: store.selectedDayIcsEvents,
-                    timeZone: store.activeTimeZone,
-                    palette: palette,
-                    dragSession: dragSession,
-                    onEndDragSession: {
-                        dragSession.endDrag(coordinator: store, cardSize: cardSize)
-                    },
-                    onOpenSmartPlan: {
-                        ensureExpandedForTallModal()
-                        store.isDailyPlanSheetOpen = true
-                    },
-                    onResizeTaskDuration: { task, nextMinutes in
-                        store.resizeTaskDuration(task, minutes: nextMinutes)
-                    },
-                    onSwitchToCalendar: {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-                            store.calendarDisplayMode = .weekOrMonth
-                        }
-                    },
-                    onSelectTask: { tapped in
-                        focusAndHighlightTask(tapped, scrollProxy: scrollProxy)
-                    }
-                )
-            } else if !store.isTodayWeekStripCollapsed {
-                MiniWeekRibbonView(
-                    weekDays: store.currentWeekDays,
-                    selectedDayYMD: store.selectedDayYMD,
-                    todayYMD: store.todayYMD,
-                    timeZone: store.activeTimeZone,
-                    summaries: store.monthSummaries,
-                    palette: palette,
-                    showBirthdayHighlight: shouldShowBirthdayFeatures,
-                    dragSession: dragSession,
-                    isFoldedMonthBanner: false,
-                    onSwitchToTimeline: {
-                        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
-                            store.calendarDisplayMode = .daylightTimeline
-                        }
-                    },
-                    onSelectDay: { nextYMD in
-                        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
-                            store.selectDay(nextYMD)
-                        }
-                    },
-                    onExpandMonth: {
-                        store.primaryTab = .schedule
-                        store.scheduleLens = .monthSplit
-                        switchStage(to: .expanded)
-                    }
-                )
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-
-            taskListScrollArea(items: store.filteredTasksForDisplay)
         }
     }
 
@@ -2012,42 +2193,72 @@ public struct StickerRootView: View {
         let weekdayText = cnWeeks[max(0, min(6, dow))]
         let isToday = (store.selectedDayYMD == store.todayYMD)
         let hasSyncDot = (store.storageMode == .online || store.syncErrorBanner != nil || store.failedOutboxCount > 0)
+        let almanacInfo = SolarAlmanac.compute(for: store.selectedDayYMD)
+        let subCaptionText: String? = {
+            if !isToday {
+                return "\(parsed.1)月 · 回今天"
+            }
+            if let comm = headerCommemorativeLabel, shouldShowBirthdayFeatures {
+                return comm
+            }
+            if let alm = almanacInfo {
+                return alm.isExactTermDay ? "\(alm.lunarText) · \(alm.currentTerm)" : alm.lunarText
+            }
+            return nil
+        }()
 
         return HStack(spacing: 6) {
-            // 1. 左侧温润同色系日期锚点（点击回今天，告别死黑/纯白刺眼色块）
+            // 1. 左侧微缩台历锚点（顶部 2.5pt 朱砂眉线 + 浮白瓷底 + 月份星期与农历/节气微题款）
             Button {
                 HapticsEngine.tick()
                 withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
                     store.jumpToToday()
                 }
             } label: {
-                HStack(spacing: 5.5) {
-                    Text("\(parsed.2)")
-                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(isToday ? palette.brandDeep : palette.inkSoft)
-                        .frame(width: 23, height: 23)
-                        .background(
-                            isToday ? palette.brandSoft : palette.trayBg,
-                            in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                HStack(spacing: 6) {
+                    ZStack(alignment: .top) {
+                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                            .fill(isDateAnchorHovered ? palette.cardRaised : (isToday ? palette.cardRaised : palette.wellBg))
+                            .frame(width: 25, height: 25)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                    .strokeBorder(
+                                        isDateAnchorHovered
+                                            ? palette.brand.opacity(0.55)
+                                            : (isToday ? palette.lineStrong : palette.line),
+                                        lineWidth: 0.9
+                                    )
+                            )
+                            .shadow(color: palette.raisedShadowColor, radius: 1.5, y: 0.8)
+
+                        // 台历顶眉细红线
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: 6,
+                            bottomLeadingRadius: 0,
+                            bottomTrailingRadius: 0,
+                            topTrailingRadius: 6,
+                            style: .continuous
                         )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                                .strokeBorder(
-                                    isToday ? palette.brand.opacity(palette.isDark ? 0.45 : 0.30) : palette.line,
-                                    lineWidth: 0.9
-                                )
-                        )
+                        .fill(isToday ? palette.brand : palette.inkFaint.opacity(0.45))
+                        .frame(width: 25, height: 3.2)
+
+                        Text("\(parsed.2)")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(isToday ? palette.ink : palette.inkSoft)
+                            .padding(.top, 5.5)
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                    }
 
                     VStack(alignment: .leading, spacing: 0.5) {
                         Text(weekdayText)
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(palette.ink)
                             .lineLimit(1)
-                        if !isToday {
-                            Text("\(parsed.1)月 · 回今天")
-                                .font(.system(size: 8.8, weight: .semibold))
-                                .foregroundStyle(palette.brand)
+                        if let sub = subCaptionText {
+                            Text(sub)
+                                .font(.system(size: 8.8, weight: (!isToday || almanacInfo?.isExactTermDay == true) ? .semibold : .medium))
+                                .foregroundStyle(!isToday ? palette.brand : (almanacInfo?.isExactTermDay == true ? palette.statusJade : palette.inkFaint))
                                 .lineLimit(1)
                         }
                     }
@@ -2055,12 +2266,15 @@ public struct StickerRootView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(OrchardPressScaleStyle())
-            .onHover { visibilityBox.updateInteractiveHover($0) }
+            .onHover { h in
+                isDateAnchorHovered = h
+                visibilityBox.setInteractiveHover(h, token: "header_date")
+            }
             .help(isToday ? "\(store.selectedDayYMD) \(weekdayText)" : "点击回到今天（\(store.todayYMD)）")
 
             Spacer(minLength: 2)
 
-            // 2. 中央「灵动岛」温润流光状态胶囊
+            // 2. 中央「灵动岛」精密状态胶囊（与下拉悬浮控制卡共享 islandNS 同源生长）
             DynamicIslandStatusPillView(
                 todayTasks: store.todayTasks,
                 overdueCount: store.overdueTriageQueue.count,
@@ -2068,15 +2282,14 @@ public struct StickerRootView: View {
                 isFocusLocked: store.isFocusLocked,
                 activeFocusMinutes: store.isFocusLocked ? store.activeFocusSessionMinutes : store.focusDurationMinutes,
                 boundTaskTitle: store.focusBoundTaskTitle,
-                isExpandedPopoverOpen: isDynamicIslandPopoverOpen || store.isIncenseCurtainOpen,
+                isExpandedPopoverOpen: isDynamicIslandPopoverOpen,
+                islandNamespace: islandNS,
                 palette: palette
             ) {
                 withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
-                    if isDynamicIslandPopoverOpen || store.isIncenseCurtainOpen {
-                        isDynamicIslandPopoverOpen = false
+                    isDynamicIslandPopoverOpen.toggle()
+                    if store.isIncenseCurtainOpen {
                         store.isIncenseCurtainOpen = false
-                    } else {
-                        isDynamicIslandPopoverOpen = true
                     }
                 }
             }
@@ -2086,24 +2299,39 @@ public struct StickerRootView: View {
             .onChange(of: store.isIncenseCurtainOpen) { _, open in
                 visibilityBox.isTopOverlayOpen = open || isDynamicIslandPopoverOpen
             }
-            .onHover { visibilityBox.updateInteractiveHover($0) }
+            .onHover { visibilityBox.setInteractiveHover($0, token: "header_island") }
 
             Spacer(minLength: 2)
 
-            // 3. 右侧两个安静的无框极简图标钮（展开/收起 + 更多菜单）
-            HStack(spacing: 3) {
+            // 3. 右侧精工器物动作钮（带完备 Hover 抬升与描边）
+            HStack(spacing: 4) {
+                if !isExpanded {
+                    let timelineOn = (store.calendarDisplayMode == .daylightTimeline)
+                    Button {
+                        HapticsEngine.tick()
+                        withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                            store.calendarDisplayMode = timelineOn ? .weekOrMonth : .daylightTimeline
+                        }
+                    } label: {
+                        Image(systemName: timelineOn ? "calendar" : "clock")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(timelineOn ? palette.brand : palette.inkSoft)
+                    }
+                    .buttonStyle(StationeryIconButtonStyle(palette: palette, isHighlighted: timelineOn, size: 24))
+                    .onHover { visibilityBox.setInteractiveHover($0, token: "header_timeline") }
+                    .help(timelineOn ? "切回 7 日周历" : "查看今日时间轴")
+                }
+
                 Button {
                     HapticsEngine.snap()
                     switchStage(to: isExpanded ? .compact : .expanded)
                 } label: {
                     Image(systemName: isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(palette.inkSoft)
-                        .frame(width: 24, height: 24)
-                        .background(palette.trayBg.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(OrchardPressScaleStyle())
-                .onHover { visibilityBox.updateInteractiveHover($0) }
+                .buttonStyle(StationeryIconButtonStyle(palette: palette, size: 24))
+                .onHover { visibilityBox.setInteractiveHover($0, token: "header_expand") }
                 .help(isExpanded ? "收起为简洁视图（⌘E）" : "展开完整视图（⌘E）")
 
                 Button {
@@ -2112,13 +2340,8 @@ public struct StickerRootView: View {
                 } label: {
                     ZStack(alignment: .topTrailing) {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(showControlCenterPopover ? palette.ink : palette.inkSoft)
-                            .frame(width: 24, height: 24)
-                            .background(
-                                showControlCenterPopover ? palette.recessedBottom : palette.trayBg.opacity(0.65),
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            )
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(showControlCenterPopover ? palette.brand : palette.inkSoft)
 
                         if hasSyncDot {
                             Circle()
@@ -2128,12 +2351,12 @@ public struct StickerRootView: View {
                                         : palette.statusJade
                                 )
                                 .frame(width: 5, height: 5)
-                                .offset(x: 1, y: -1)
+                                .offset(x: 4, y: -4)
                         }
                     }
                 }
-                .buttonStyle(OrchardPressScaleStyle())
-                .onHover { visibilityBox.updateInteractiveHover($0) }
+                .buttonStyle(StationeryIconButtonStyle(palette: palette, isHighlighted: showControlCenterPopover, size: 24))
+                .onHover { visibilityBox.setInteractiveHover($0, token: "header_more") }
                 .help("菜单：主题外观、窗口置顶、日历工具与同步设置（⌘,）")
                 .popover(isPresented: $showControlCenterPopover, arrowEdge: .bottom) {
                     OrchardControlCenterPopover(
@@ -2143,38 +2366,48 @@ public struct StickerRootView: View {
                         shouldShowBirthdayFeatures: shouldShowBirthdayFeatures,
                         onDismiss: { showControlCenterPopover = false },
                         onOpenEveningReview: {
-                            ensureExpandedForTallModal()
-                            store.isDailyReviewSheetOpen = true
+                            presentAfterExpandIfNeeded {
+                                store.isDailyReviewSheetOpen = true
+                            }
                         },
                         onOpenDayPoster: {
-                            ensureExpandedForTallModal()
-                            posterForceBirthdayStyle = false
-                            showDayPoster = true
+                            presentAfterExpandIfNeeded {
+                                posterForceBirthdayStyle = false
+                                showDayPoster = true
+                            }
                         },
                         onOpenCountdownCabinet: {
-                            ensureExpandedForTallModal()
-                            store.isCountdownCabinetOpen = true
+                            presentAfterExpandIfNeeded {
+                                store.isCountdownCabinetOpen = true
+                            }
                         },
                         onOpenSealCabinet: {
-                            ensureExpandedForTallModal()
-                            showSealCabinet = true
+                            presentAfterExpandIfNeeded {
+                                showSealCabinet = true
+                            }
                         },
                         onOpenSmartPlanner: {
-                            ensureExpandedForTallModal()
-                            store.isDailyPlanSheetOpen = true
+                            presentAfterExpandIfNeeded {
+                                store.isDailyPlanSheetOpen = true
+                            }
                         },
                         onCreateNewCustomList: {
                             if effectiveStage != .expanded {
                                 switchStage(to: .expanded)
                             }
-                            store.primaryTab = .lists
-                            showNewCustomListPopover = true
+                            withAnimation(reduceMotion ? nil : OrchardMotion.snappy) {
+                                store.primaryTab = .lists
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                                showNewCustomListPopover = true
+                            }
                         },
                         onOpenTrash: {
-                            ensureExpandedForTallModal()
-                            store.isTrashSheetOpen = true
+                            presentAfterExpandIfNeeded {
+                                store.isTrashSheetOpen = true
+                            }
                         },
-                        onOpenSettings: { openSettingsStudio() }
+                        onOpenSettings: { openSettingsStudio(tab: .appearance) }
                     )
                 }
             }
@@ -2402,7 +2635,23 @@ public struct StickerRootView: View {
     }
 
     private func taskListScrollArea(items: [TaskItem]) -> some View {
-        let visibleDoneCount = items.filter { $0.status == .done }.count
+        let pendingItems = items.filter { $0.status != .done }
+        let doneItems = items.filter { $0.status == .done }
+        let totalDoneCount = max(store.foldedCompletedCountForSelectedDay, doneItems.count)
+        let isCompactStage = (effectiveStage == .compact)
+        let localDrawerOpen: Bool = {
+            if isCompactStage {
+                return pendingItems.isEmpty ? !expandedDoneCollapsed : compactDoneExpanded
+            } else {
+                return !expandedDoneCollapsed
+            }
+        }()
+        let isDoneExpanded: Bool = {
+            if store.foldedCompletedCountForSelectedDay > 0 {
+                return store.isShowingFoldedCompleted && localDrawerOpen
+            }
+            return !doneItems.isEmpty && localDrawerOpen
+        }()
         let rowSignature = items.map { "\($0.id):\($0.status.rawValue):\($0.subtasks.done)/\($0.subtasks.total)" }
 
         return VStack(spacing: 4) {
@@ -2423,6 +2672,11 @@ public struct StickerRootView: View {
                 )
             }
 
+            if isBatchSelecting && !items.isEmpty {
+                batchActionBar(visibleItems: items)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
             if items.isEmpty && store.foldedCompletedCountForSelectedDay == 0 {
                 contextualEmptyListCard
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2436,13 +2690,8 @@ public struct StickerRootView: View {
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(spacing: 0) {
-                        if isBatchSelecting {
-                            batchActionBar(visibleItems: items)
-                                .padding(.bottom, 6)
-                                .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
-
-                        ForEach(items) { item in
+                        // 1. 待办任务流
+                        ForEach(pendingItems) { item in
                             buildTaskRow(for: item)
                                 .id(item.id)
                                 .transition(
@@ -2453,50 +2702,68 @@ public struct StickerRootView: View {
                                 )
                         }
 
-                        if store.foldedCompletedCountForSelectedDay > 0 {
-                            HStack(spacing: 5) {
-                                Image(systemName: store.isShowingFoldedCompleted ? "chevron.down" : "chevron.right")
-                                    .font(.system(size: 8.5, weight: .bold))
-                                    .foregroundStyle(palette.inkFaint)
-                                Text("已完成 \(store.foldedCompletedCountForSelectedDay) 项")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(palette.inkFaint)
-                                Spacer()
-                                Button(store.isShowingFoldedCompleted ? "收起" : "展开") {
-                                    HapticsEngine.tick()
-                                    withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
-                                        store.toggleShowFoldedCompleted()
+                        // 2. 已完成折叠抽屉眉栏（严格置于已完成任务上方，小窗默认优雅折叠避免半行截断，点击平滑展开/收起）
+                        if totalDoneCount > 0 {
+                            Button {
+                                HapticsEngine.tick()
+                                withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
+                                    if isDoneExpanded {
+                                        if isCompactStage && !pendingItems.isEmpty {
+                                            compactDoneExpanded = false
+                                        } else {
+                                            expandedDoneCollapsed = true
+                                        }
+                                    } else {
+                                        if store.foldedCompletedCountForSelectedDay > 0 && !store.isShowingFoldedCompleted {
+                                            store.toggleShowFoldedCompleted()
+                                        }
+                                        if isCompactStage && !pendingItems.isEmpty {
+                                            compactDoneExpanded = true
+                                        } else {
+                                            expandedDoneCollapsed = false
+                                        }
                                     }
                                 }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(palette.inkSoft)
-                            }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 7)
-                        } else if visibleDoneCount > 0 {
-                            HStack(spacing: 5) {
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 8.5, weight: .bold))
-                                    .foregroundStyle(palette.inkFaint)
-                                Text("已完成 \(visibleDoneCount) 项")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(palette.inkFaint)
-                                Spacer()
-                                Button("收起") {
-                                    HapticsEngine.tick()
-                                    withAnimation(reduceMotion ? nil : OrchardMotion.listSpring) {
-                                        store.sweepCompletedTodayWithEraser()
-                                    }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundStyle(isCompletedHeaderHovered ? palette.ink : palette.inkFaint)
+                                        .rotationEffect(.degrees(isDoneExpanded ? 90 : 0))
+
+                                    Text("已完成 \(totalDoneCount) 项")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(isCompletedHeaderHovered ? palette.ink : palette.inkSoft)
+
+                                    Rectangle()
+                                        .fill(palette.line.opacity(0.65))
+                                        .frame(height: 0.8)
+
+                                    Text(isDoneExpanded ? "收起" : "展开")
+                                        .font(.system(size: 9.8, weight: .semibold))
+                                        .foregroundStyle(isCompletedHeaderHovered ? palette.brand : palette.inkFaint)
                                 }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(palette.inkSoft)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 6)
+                                .background(
+                                    isCompletedHeaderHovered ? palette.wellBg.opacity(0.75) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                                .contentShape(Rectangle())
                             }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 7)
+                            .buttonStyle(.plain)
+                            .onHover { isCompletedHeaderHovered = $0 }
+                            .padding(.top, pendingItems.isEmpty ? 0 : 4)
+                        }
+
+                        // 3. 展开态下的已完成任务流
+                        if isDoneExpanded {
+                            ForEach(doneItems) { item in
+                                buildTaskRow(for: item)
+                                    .id(item.id)
+                                    .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
                         }
 
                         Color.clear
@@ -2511,11 +2778,11 @@ public struct StickerRootView: View {
                     .padding(.top, 2)
                     .padding(.bottom, 4)
                     .animation(reduceMotion ? nil : OrchardMotion.listSpring, value: rowSignature)
-                    .animation(reduceMotion ? nil : OrchardMotion.snappy, value: isBatchSelecting)
                     .animation(reduceMotion ? nil : OrchardMotion.listSpring, value: store.expandedSubtaskParentIDs)
                 }
             }
         }
+        .animation(reduceMotion ? nil : OrchardMotion.snappy, value: isBatchSelecting)
         .animation(reduceMotion ? nil : OrchardMotion.listSpring, value: store.undoStack.map(\.id))
     }
 
@@ -2697,21 +2964,32 @@ public struct StickerRootView: View {
         )
     }
 
-    private func openSettingsStudio() {
-        ensureExpandedForTallModal()
-        showSettings = true
+    private func openSettingsStudio(tab: StorageSettingsSheet.SettingsTab = .appearance) {
+        settingsInitialTab = tab
+        presentAfterExpandIfNeeded {
+            showSettings = true
+        }
     }
 
     private func switchStage(to next: WorkspaceCoordinator.CardStage) {
+        let resolvedNext: WorkspaceCoordinator.CardStage = isMenuBarPopover
+            ? ((next == .edgeRibbon || next == .focusPill) ? .compact : next)
+            : next
+
+        // 1. 在同一帧 t = 0 同步起跑宿主窗口 120Hz CADisplayLink / NSPopover 外框插值，彻底根除 RunLoop 1 帧滞后！
+        onRequestStageResize?(resolvedNext)
+
+        // 2. 在同一帧提交 SwiftUI 同源三次贝塞尔 Transaction（含收起为 compact 时的筛选归位）
         withAnimation(reduceMotion ? nil : OrchardMotion.stageMorph) {
-            if isMenuBarPopover {
-                store.popoverStage = (next == .edgeRibbon || next == .focusPill) ? .compact : next
-            } else {
-                store.desktopStage = next
+            if resolvedNext == .compact {
+                if store.basketFilter != .all { store.basketFilter = .all }
+                if store.primaryTab != .today { store.primaryTab = .today }
             }
-        }
-        if isMenuBarPopover {
-            onRequestStageResize?(next)
+            if isMenuBarPopover {
+                store.popoverStage = resolvedNext
+            } else {
+                store.desktopStage = resolvedNext
+            }
         }
     }
 }

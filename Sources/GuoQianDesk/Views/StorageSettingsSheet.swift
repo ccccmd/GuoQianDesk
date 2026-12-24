@@ -30,21 +30,32 @@ public struct StorageSettingsSheet: View {
     @ViewState private var isRegisterTab: Bool = false
 
     @ViewState private var probeText: String?
+    @ViewState private var isProbingServer: Bool = false
     @ViewState private var authStatusMessage: String?
     @ViewState private var backupStatusMessage: String?
     @ViewState private var backupIsError: Bool = false
     @ViewState private var isAuthenticating: Bool = false
+    @ViewState private var isMergingCloud: Bool = false
+    @ViewState private var confirmMergeCloud: Bool = false
+    @ViewState private var confirmLogout: Bool = false
     @ViewState private var mergeReportMessage: String?
     @ViewState private var versionCheckMessage: String?
+    @ViewState private var isCheckingUpdate: Bool = false
+    @ViewState private var pendingUpdateURL: URL? = nil
+    @ViewState private var pendingUpdateTag: String? = nil
 
     // 灵犀大模型配置（API Key 仅进出 Keychain）与外部 ICS 日历订阅
     @ViewState private var aiApiKeyInput: String = ""
     @ViewState private var aiTestMessage: String?
     @ViewState private var isTestingAi: Bool = false
+    @ViewState private var hoveredAiPreset: AiProviderPreset? = nil
     @ViewState private var icsUrlInput: String = ""
     @ViewState private var icsNameInput: String = ""
     @ViewState private var icsStatusMessage: String?
     @ViewState private var isFetchingIcs: Bool = false
+    @ViewState private var confirmDeleteIcsID: Int? = nil
+    @ViewState private var hoveredFocusPreset: Int? = nil
+    @ViewState private var highlightCloudForm: Bool = false
     @ViewState private var birthdayNoticeMessage: String?
     @ViewState private var showBirthdayAdminTools: Bool = false
     @ViewState private var showSenderResealButton: Bool = false
@@ -113,8 +124,8 @@ public struct StorageSettingsSheet: View {
                     }
                     .padding(.horizontal, 6.5)
                     .padding(.vertical, 2)
-                    .background(palette.card, in: Capsule())
-                    .overlay(Capsule().strokeBorder(palette.line, lineWidth: 0.9))
+                    .background(palette.card, in: Capsule(style: .circular))
+                    .overlay(Capsule(style: .circular).strokeBorder(palette.line, lineWidth: 0.9))
 
                     Spacer()
 
@@ -255,7 +266,7 @@ public struct StorageSettingsSheet: View {
                 .transition(.opacity)
             }
         }
-        .frame(width: 388, height: 528, alignment: .topLeading)
+        .frame(width: 388, height: 544, alignment: .topLeading)
         .clipped()
         .presentationBackground(palette.bg)
         .environment(\.colorScheme, palette.isDark ? .dark : .light)
@@ -277,13 +288,13 @@ public struct StorageSettingsSheet: View {
         EmptyView()
     }
 
-    // MARK: - Tab 1: 外观与主题（2×3 画廊级东方文房实景主题卡 + 瓷珠滑轨 + 专注拨轮）
+    // MARK: - Tab 1: 外观与主题（2×3 画廊级东方文房实景主题卡 + 正向不透明度滑轨 + 专注时长步进器）
 
     private var appearanceStudioPane: some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionBox(
-                title: "主题配色",
-                trailingBadge: store.themeStyle.materialSubtitle
+                title: "外观主题",
+                trailingBadge: store.themeStyle.title
             ) {
                 LazyVGrid(columns: galleryColumns, spacing: 7.5) {
                     ForEach(Array(WorkspaceCoordinator.ThemeStyle.allCases.enumerated()), id: \.element.rawValue) { idx, style in
@@ -305,28 +316,29 @@ public struct StorageSettingsSheet: View {
                 }
             }
 
-            sectionBox(title: "窗口透明度与专注时长") {
+            sectionBox(title: "窗口质感与专注时长") {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 8) {
-                        Text("窗口透明度")
+                        Text("窗口不透明度")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(palette.inkSoft)
-                            .frame(width: 64, alignment: .leading)
+                            .frame(width: 72, alignment: .leading)
 
                         OrchardSlider(
                             value: $store.paperOpacity,
-                            in: 0.60...0.98,
+                            in: 0.72...0.98,
                             palette: palette
                         )
 
-                        Text("\(Int((1.0 - store.paperOpacity) * 100))%")
+                        Text("\(Int((min(0.98, max(0.72, store.paperOpacity)) * 100.0).rounded()))%")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(palette.inkSoft)
+                            .monospacedDigit()
+                            .foregroundStyle(palette.ink)
                             .frame(width: 34, alignment: .trailing)
                     }
 
                     HStack(spacing: 8) {
-                        Text("背景动态光效")
+                        Text("界面光影与微动效")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(palette.inkSoft)
                         Spacer()
@@ -341,34 +353,77 @@ public struct StorageSettingsSheet: View {
                         .frame(width: 158)
                     }
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Text("默认专注时长")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(palette.inkSoft)
 
-                        Spacer()
+                        Spacer(minLength: 4)
 
                         ForEach([15, 25, 45], id: \.self) { mins in
                             let sel = (store.focusDurationMinutes == mins)
-                            Button("\(mins)分") {
+                            let hov = (hoveredFocusPreset == mins)
+                            Button {
                                 HapticsEngine.tick()
                                 store.focusDurationMinutes = mins
+                            } label: {
+                                Text("\(mins)分")
+                                    .font(.system(size: 9.5, weight: sel ? .bold : .medium, design: .monospaced))
+                                    .foregroundStyle(sel ? palette.onBrand : (hov ? palette.ink : palette.inkSoft))
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        sel ? palette.brand : (hov ? palette.cardRaised : palette.wellBg),
+                                        in: Capsule(style: .circular)
+                                    )
+                                    .overlay(
+                                        Capsule(style: .circular).strokeBorder(
+                                            sel ? Color.clear : (hov ? palette.lineStrong : palette.line),
+                                            lineWidth: 0.85
+                                        )
+                                    )
                             }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 9.5, weight: sel ? .bold : .medium, design: .monospaced))
-                            .foregroundStyle(sel ? palette.onBrand : palette.inkSoft)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 3)
-                            .background(sel ? palette.brand : palette.trayBg, in: Capsule())
-                            .overlay(Capsule().strokeBorder(sel ? Color.clear : palette.line, lineWidth: 0.85))
+                            .buttonStyle(OrchardPressScaleStyle())
+                            .onHover { h in
+                                if h { hoveredFocusPreset = mins } else if hoveredFocusPreset == mins { hoveredFocusPreset = nil }
+                            }
                         }
 
-                        HapticTimeDial(
-                            minutesValue: $store.focusDurationMinutes,
-                            range: 5...90,
-                            step: 5,
-                            palette: palette
-                        )
+                        // 直观步进调节器（5–90 分钟，彻底取代语义混淆的钟盘 + 英文 25m 重复徽标）
+                        HStack(spacing: 2) {
+                            Button {
+                                HapticsEngine.tick()
+                                store.focusDurationMinutes = max(5, store.focusDurationMinutes - 5)
+                            } label: {
+                                Image(systemName: "minus")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(store.focusDurationMinutes > 5 ? palette.inkSoft : palette.lineStrong)
+                                    .frame(width: 19, height: 20)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(store.focusDurationMinutes <= 5)
+
+                            Text("\(store.focusDurationMinutes)分钟")
+                                .font(.system(size: 9.8, weight: .bold, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(palette.ink)
+                                .frame(minWidth: 42)
+
+                            Button {
+                                HapticsEngine.tick()
+                                store.focusDurationMinutes = min(90, store.focusDurationMinutes + 5)
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(store.focusDurationMinutes < 90 ? palette.inkSoft : palette.lineStrong)
+                                    .frame(width: 19, height: 20)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(store.focusDurationMinutes >= 90)
+                        }
+                        .padding(.horizontal, 2)
+                        .background(palette.wellBg, in: Capsule(style: .circular))
+                        .overlay(Capsule(style: .circular).strokeBorder(palette.line, lineWidth: 0.85))
                     }
                 }
             }
@@ -378,7 +433,7 @@ public struct StorageSettingsSheet: View {
     // MARK: - Tab 2: 桌面与操控（三态层级示意图卡 + 实体键帽矩阵 + 版本通道铭牌）
 
     private var desktopAndShortcutsPane: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             sectionBox(title: "窗口显示方式") {
                 HStack(spacing: 7) {
                     DesktopPinIllustrationCard(
@@ -414,7 +469,7 @@ public struct StorageSettingsSheet: View {
             }
 
             sectionBox(title: "快捷键") {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6.5) {
                     HStack {
                         VStack(alignment: .leading, spacing: 1.5) {
                             Text("启用全局快捷键")
@@ -428,21 +483,21 @@ public struct StorageSettingsSheet: View {
                         OrchardToggle(isOn: $store.globalHotkeysEnabled, palette: palette)
                     }
 
-                    VStack(spacing: 5) {
-                        shortcutRow(label: "显示 / 隐藏桌面窗口", keys: ["⌃", "⌥", "G"], dimmed: !store.globalHotkeysEnabled)
-                        shortcutRow(label: "快速添加待办与搜索", keys: ["⌃", "⌥", "K"], dimmed: !store.globalHotkeysEnabled)
+                    VStack(spacing: 4.5) {
+                        shortcutRow(label: "显示 / 隐藏桌面窗口（全局）", keys: ["⌃", "⌥", "G"], dimmed: !store.globalHotkeysEnabled)
+                        shortcutRow(label: "快速添加待办与搜索（全局）", keys: ["⌃", "⌥", "K"], dimmed: !store.globalHotkeysEnabled)
                     }
-                    .padding(7.5)
-                    .background(palette.trayBg, in: RoundedRectangle(cornerRadius: OrchardRadius.s))
+                    .padding(6.5)
+                    .background(palette.wellBg, in: RoundedRectangle(cornerRadius: OrchardRadius.s))
 
-                    OrchardHairline(palette: palette)
-
-                    LazyVGrid(columns: galleryColumns, spacing: 6) {
+                    LazyVGrid(columns: galleryColumns, spacing: 5) {
+                        compactShortcutPair("新建待办", keys: ["⌘", "N"])
                         compactShortcutPair("搜索与快记", keys: ["⌘", "K"])
                         compactShortcutPair("展开 / 收起", keys: ["⌘", "E"])
                         compactShortcutPair("撤销上一步", keys: ["⌘", "Z"])
                         compactShortcutPair("打开设置", keys: ["⌘", ","])
                     }
+                    .padding(.top, 1)
                 }
             }
 
@@ -471,10 +526,11 @@ public struct StorageSettingsSheet: View {
                         Spacer()
 
                         OrchardButton(
-                            "检查更新",
+                            isCheckingUpdate ? "检查中…" : "检查更新",
                             systemImage: "arrow.triangle.2.circlepath",
                             variant: .secondaryPaper,
                             compact: true,
+                            isLoading: isCheckingUpdate,
                             palette: palette
                         ) {
                             checkGitHubUpdate()
@@ -482,10 +538,23 @@ public struct StorageSettingsSheet: View {
                     }
 
                     if let vMsg = versionCheckMessage {
-                        Text(vMsg)
-                            .font(.system(size: 9.8, weight: .medium))
-                            .foregroundStyle(palette.brand)
-                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 6) {
+                            Text(vMsg)
+                                .font(.system(size: 9.8, weight: .medium))
+                                .foregroundStyle(pendingUpdateURL != nil ? palette.brand : palette.inkSoft)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 2)
+                            if let dlURL = pendingUpdateURL {
+                                OrchardButton(
+                                    "前往下载 \(pendingUpdateTag ?? "") ↗",
+                                    variant: .primaryVermilion,
+                                    compact: true,
+                                    palette: palette
+                                ) {
+                                    NSWorkspace.shared.open(dlURL)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -513,12 +582,8 @@ public struct StorageSettingsSheet: View {
             OrchardKeycapBadge(keys, palette: palette)
         }
         .padding(.horizontal, 7)
-        .padding(.vertical, 4.5)
-        .background(palette.cardRaised.opacity(0.75), in: RoundedRectangle(cornerRadius: OrchardRadius.xs))
-        .overlay(
-            RoundedRectangle(cornerRadius: OrchardRadius.xs)
-                .strokeBorder(palette.line, lineWidth: 0.85)
-        )
+        .padding(.vertical, 4)
+        .background(palette.wellBg.opacity(0.75), in: RoundedRectangle(cornerRadius: OrchardRadius.xs))
     }
 
     // MARK: - Tab 3: 存储与云端（双轨切换 + 本地金库备份 + 云同步舱 + 3D 果币合并槽）
@@ -544,11 +609,30 @@ public struct StorageSettingsSheet: View {
 
             sectionBox(title: "本地数据文件与备份") {
                 VStack(alignment: .leading, spacing: 7) {
-                    HStack {
+                    HStack(spacing: 8) {
                         Text("本地数据保存位置")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(palette.inkSoft)
                         Spacer()
+                        Button {
+                            HapticsEngine.tick()
+                            let dbURL = URL(fileURLWithPath: store.standaloneDBPath)
+                            if FileManager.default.fileExists(atPath: dbURL.path) {
+                                NSWorkspace.shared.activateFileViewerSelecting([dbURL])
+                            } else {
+                                NSWorkspace.shared.open(dbURL.deletingLastPathComponent())
+                            }
+                        } label: {
+                            HStack(spacing: 2.5) {
+                                Image(systemName: "arrow.up.forward.app")
+                                    .font(.system(size: 9, weight: .semibold))
+                                Text("在访达中显示")
+                                    .font(.system(size: 9.8, weight: .medium))
+                            }
+                            .foregroundStyle(palette.inkSoft)
+                        }
+                        .buttonStyle(.plain)
+
                         Button {
                             HapticsEngine.tick()
                             pickCustomStandaloneDirectory()
@@ -556,15 +640,16 @@ public struct StorageSettingsSheet: View {
                             HStack(spacing: 3) {
                                 Image(systemName: "folder")
                                     .font(.system(size: 9.5, weight: .semibold))
-                                Text("更改文件夹 (iCloud/网盘)…")
+                                Text("更改文件夹…")
                                     .font(.system(size: 10, weight: .semibold))
                             }
                             .foregroundStyle(palette.brand)
                         }
                         .buttonStyle(.plain)
+                        .help("可更改到 iCloud Drive 或网盘同步文件夹")
                     }
 
-                    Text(store.standaloneDBPath)
+                    Text(displayFriendlyStandaloneDBPath(store.standaloneDBPath))
                         .font(.system(size: 9.2, design: .monospaced))
                         .foregroundStyle(palette.inkFaint)
                         .lineLimit(2)
@@ -646,13 +731,26 @@ public struct StorageSettingsSheet: View {
                                 Task { await store.triggerSyncNow() }
                             }
 
-                            Button("退出") {
-                                HapticsEngine.tick()
-                                store.logoutOnlineAccount()
+                            OrchardButton(
+                                confirmLogout ? "确认退出" : "退出登录",
+                                variant: confirmLogout ? .dangerConfirm : .secondaryPaper,
+                                compact: true,
+                                palette: palette
+                            ) {
+                                if NSApp.currentEvent?.type == .keyDown && NSApp.currentEvent?.isARepeat == true { return }
+                                if !confirmLogout {
+                                    HapticsEngine.tick()
+                                    confirmLogout = true
+                                    Task { @MainActor in
+                                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                                        confirmLogout = false
+                                    }
+                                } else {
+                                    confirmLogout = false
+                                    HapticsEngine.snap()
+                                    store.logoutOnlineAccount()
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(palette.brand)
                         }
 
                         Text("\(store.lastSyncText) · 账号时区 \(session.user.timezone ?? "Asia/Shanghai")")
@@ -688,25 +786,59 @@ public struct StorageSettingsSheet: View {
                             .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: OrchardRadius.s))
                         }
 
-                        CoinSlotActionPill(
-                            promptText: "向右滑动 · 将本地数据合并到云端",
-                            doneText: "本地数据已合并至云端",
-                            palette: palette,
-                            isBusy: store.isSyncing
-                        ) {
-                            do {
-                                let report = try await store.mergeLocalDataToCloud()
-                                if report.failedCount > 0 {
-                                    mergeReportMessage = "合并完成：上传 \(report.pushedTasks) 项、新建 \(report.createdLists) 清单，\(report.failedCount) 项未通过（\(report.firstError ?? "")）"
-                                } else {
-                                    mergeReportMessage = "合并完成：上传 \(report.pushedTasks) 项任务、新建 \(report.createdLists) 个清单（跳过已存在 \(report.skippedAlreadyMerged) 项）"
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text("合并本机单机数据到云端")
+                                    .font(.system(size: 10.2, weight: .semibold))
+                                    .foregroundStyle(palette.ink)
+                                Text("保留云端已有记录，仅上传本机尚未同步的任务与清单")
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(palette.inkFaint)
+                            }
+                            Spacer(minLength: 4)
+                            OrchardButton(
+                                isMergingCloud ? "合并中…" : (confirmMergeCloud ? "确认合并上传" : "合并到云端"),
+                                systemImage: "icloud.and.arrow.up",
+                                variant: confirmMergeCloud ? .primaryVermilion : .secondaryPaper,
+                                compact: true,
+                                isLoading: isMergingCloud,
+                                isDisabled: store.isSyncing || isMergingCloud,
+                                palette: palette
+                            ) {
+                                if NSApp.currentEvent?.type == .keyDown && NSApp.currentEvent?.isARepeat == true { return }
+                                guard !isMergingCloud else { return }
+                                if !confirmMergeCloud {
+                                    HapticsEngine.tick()
+                                    confirmMergeCloud = true
+                                    Task { @MainActor in
+                                        try? await Task.sleep(nanoseconds: 3_500_000_000)
+                                        confirmMergeCloud = false
+                                    }
+                                    return
                                 }
-                                return true
-                            } catch {
-                                mergeReportMessage = "合并失败：\(error.localizedDescription)"
-                                return false
+                                confirmMergeCloud = false
+                                isMergingCloud = true
+                                Task { @MainActor in
+                                    defer { isMergingCloud = false }
+                                    do {
+                                        let report = try await store.mergeLocalDataToCloud()
+                                        if report.failedCount > 0 {
+                                            mergeReportMessage = "合并完成：上传 \(report.pushedTasks) 项、新建 \(report.createdLists) 清单，\(report.failedCount) 项未通过（\(report.firstError ?? "")）"
+                                        } else {
+                                            mergeReportMessage = "✓ 合并完成：上传 \(report.pushedTasks) 项任务、新建 \(report.createdLists) 个清单（跳过已存在 \(report.skippedAlreadyMerged) 项）"
+                                        }
+                                    } catch {
+                                        mergeReportMessage = "合并失败：\(error.localizedDescription)"
+                                    }
+                                }
                             }
                         }
+                        .padding(8)
+                        .background(palette.wellBg, in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                                .strokeBorder(palette.line, lineWidth: 0.85)
+                        )
 
                         if let msg = mergeReportMessage {
                             Text(msg)
@@ -745,9 +877,11 @@ public struct StorageSettingsSheet: View {
                             )
 
                             OrchardButton(
-                                "测试连接",
+                                isProbingServer ? "检测中…" : "测试连接",
                                 variant: .secondaryPaper,
                                 compact: true,
+                                isLoading: isProbingServer,
+                                isDisabled: isProbingServer || serverURLInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                                 palette: palette
                             ) {
                                 probeServerHealth()
@@ -803,6 +937,15 @@ public struct StorageSettingsSheet: View {
                                 .foregroundStyle(palette.brand)
                         }
                     }
+                    .padding(highlightCloudForm ? 8 : 0)
+                    .background(
+                        highlightCloudForm ? palette.brandSoft.opacity(0.45) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
+                            .strokeBorder(highlightCloudForm ? palette.brand.opacity(0.55) : Color.clear, lineWidth: 1)
+                    )
                 }
             }
         }
@@ -827,71 +970,105 @@ public struct StorageSettingsSheet: View {
                         OrchardToggle(isOn: $store.aiConfig.enabled, palette: palette)
                     }
 
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 5) {
-                            ForEach(AiProviderPreset.allCases) { preset in
-                                let active = store.aiConfig.preset == preset
-                                Button(preset.label) {
-                                    HapticsEngine.tick()
-                                    var next = store.aiConfig
-                                    next.preset = preset
-                                    next.protocolKind = preset.defaultProtocol
-                                    next.baseURL = preset.defaultBaseURL
-                                    next.model = preset.defaultModel
-                                    next.enabled = true
-                                    store.aiConfig = next
+                    VStack(alignment: .leading, spacing: 7.5) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 5) {
+                                ForEach(AiProviderPreset.allCases) { preset in
+                                    let active = store.aiConfig.preset == preset
+                                    let hov = hoveredAiPreset == preset
+                                    Button {
+                                        HapticsEngine.tick()
+                                        var next = store.aiConfig
+                                        next.preset = preset
+                                        next.protocolKind = preset.defaultProtocol
+                                        next.baseURL = preset.defaultBaseURL
+                                        next.model = preset.defaultModel
+                                        next.enabled = true
+                                        store.aiConfig = next
+                                    } label: {
+                                        Text(preset.label)
+                                            .font(.system(size: 9.5, weight: active ? .bold : .medium))
+                                            .foregroundStyle(active ? palette.onBrand : (hov ? palette.ink : palette.inkSoft))
+                                            .padding(.horizontal, 7.5)
+                                            .padding(.vertical, 3)
+                                            .background(
+                                                active ? palette.brand : (hov ? palette.cardRaised : palette.wellBg),
+                                                in: Capsule()
+                                            )
+                                            .overlay(
+                                                Capsule().strokeBorder(
+                                                    active ? Color.clear : (hov ? palette.lineStrong : palette.line),
+                                                    lineWidth: 0.85
+                                                )
+                                            )
+                                    }
+                                    .buttonStyle(OrchardPressScaleStyle())
+                                    .onHover { h in
+                                        if h { hoveredAiPreset = preset } else if hoveredAiPreset == preset { hoveredAiPreset = nil }
+                                    }
                                 }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 9.5, weight: active ? .bold : .medium))
-                                .foregroundStyle(active ? palette.onBrand : palette.inkSoft)
-                                .padding(.horizontal, 7.5)
-                                .padding(.vertical, 3)
-                                .background(active ? palette.brand : palette.trayBg, in: Capsule())
-                                .overlay(Capsule().strokeBorder(active ? Color.clear : palette.line, lineWidth: 0.85))
+                            }
+                        }
+
+                        if store.aiConfig.preset == .custom {
+                            HStack(spacing: 6) {
+                                Text("接口协议")
+                                    .font(.system(size: 9.8, weight: .medium))
+                                    .foregroundStyle(palette.inkSoft)
+                                Spacer()
+                                OrchardSegmentedControl(
+                                    selection: $store.aiConfig.protocolKind,
+                                    options: AiProtocolKind.allCases.map { .init(value: $0, title: $0.label) },
+                                    height: 23,
+                                    palette: palette
+                                )
+                                .frame(width: 176)
+                            }
+                        }
+
+                        HStack(spacing: 6) {
+                            OrchardTextField(
+                                "接口地址（如 https://api.deepseek.com/v1）",
+                                text: $store.aiConfig.baseURL,
+                                monospaced: true,
+                                compact: true,
+                                palette: palette
+                            )
+                            OrchardTextField(
+                                "模型名称",
+                                text: $store.aiConfig.model,
+                                monospaced: true,
+                                compact: true,
+                                palette: palette
+                            )
+                            .frame(width: 108)
+                        }
+
+                        HStack(spacing: 6) {
+                            OrchardSecureField(
+                                "API 密钥（本地 Ollama 可留空）",
+                                text: $aiApiKeyInput,
+                                compact: true,
+                                palette: palette,
+                                onSubmit: testAiConnection
+                            )
+                            .onChange(of: aiApiKeyInput) { _, nextVal in
+                                store.saveAiApiKey(nextVal)
+                            }
+
+                            OrchardButton(
+                                "测试连接",
+                                variant: .secondaryPaper,
+                                compact: true,
+                                isLoading: isTestingAi,
+                                isDisabled: !store.aiConfig.enabled || isTestingAi,
+                                palette: palette
+                            ) {
+                                testAiConnection()
                             }
                         }
                     }
-
-                    HStack(spacing: 6) {
-                        OrchardTextField(
-                            "接口地址（如 https://api.deepseek.com/v1）",
-                            text: $store.aiConfig.baseURL,
-                            monospaced: true,
-                            compact: true,
-                            palette: palette
-                        )
-                        OrchardTextField(
-                            "模型名称",
-                            text: $store.aiConfig.model,
-                            monospaced: true,
-                            compact: true,
-                            palette: palette
-                        )
-                        .frame(width: 108)
-                    }
-
-                    HStack(spacing: 6) {
-                        OrchardSecureField(
-                            "API 密钥（本地 Ollama 可留空）",
-                            text: $aiApiKeyInput,
-                            compact: true,
-                            palette: palette,
-                            onSubmit: testAiConnection
-                        )
-                        .onChange(of: aiApiKeyInput) { _, nextVal in
-                            store.saveAiApiKey(nextVal)
-                        }
-
-                        OrchardButton(
-                            "测试连接",
-                            variant: .secondaryPaper,
-                            compact: true,
-                            isLoading: isTestingAi,
-                            palette: palette
-                        ) {
-                            testAiConnection()
-                        }
-                    }
+                    .opacity(store.aiConfig.enabled ? 1.0 : 0.52)
 
                     if let msg = aiTestMessage {
                         Text(msg)
@@ -993,20 +1170,43 @@ public struct StorageSettingsSheet: View {
                                     .lineLimit(1)
                             }
 
+                            let isConfirmingIcsDel = (confirmDeleteIcsID == sub.id)
                             Button {
-                                HapticsEngine.tick()
-                                store.removeCalendarSubscription(id: sub.id)
+                                if NSApp.currentEvent?.type == .keyDown && NSApp.currentEvent?.isARepeat == true { return }
+                                if !isConfirmingIcsDel {
+                                    HapticsEngine.tick()
+                                    confirmDeleteIcsID = sub.id
+                                    let sid = sub.id
+                                    Task { @MainActor in
+                                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                                        if confirmDeleteIcsID == sid { confirmDeleteIcsID = nil }
+                                    }
+                                } else {
+                                    confirmDeleteIcsID = nil
+                                    HapticsEngine.snap()
+                                    store.removeCalendarSubscription(id: sub.id)
+                                }
                             } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(palette.inkFaint)
-                                    .frame(width: 20, height: 20)
+                                if isConfirmingIcsDel {
+                                    Text("确认移除")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(palette.onSeal)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(palette.sealVermilion, in: Capsule())
+                                } else {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(palette.inkSoft)
+                                        .frame(width: 22, height: 20)
+                                }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(OrchardPressScaleStyle())
+                            .help("两步确认取消订阅此外部日历")
                         }
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
-                        .background(palette.trayBg, in: RoundedRectangle(cornerRadius: OrchardRadius.xs))
+                        .background(palette.wellBg, in: RoundedRectangle(cornerRadius: OrchardRadius.xs))
                     }
                 }
             }
@@ -1052,7 +1252,7 @@ public struct StorageSettingsSheet: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(palette.inkSoft)
                     Spacer()
-                    Text("✦ 12 月 26 日 · 生日特别定制")
+                    Text("✦ \(store.birthdayProfile.formattedBirthdayLabel) · 生日特别定制")
                         .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(palette.goldInk)
                 }
@@ -1127,23 +1327,24 @@ public struct StorageSettingsSheet: View {
 
                         Spacer()
 
-                        Button {
-                            HapticsEngine.tick()
-                            let optionHeld = NSEvent.modifierFlags.contains(.option)
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                showBirthdayAdminTools.toggle()
-                                showSenderResealButton = showBirthdayAdminTools && optionHeld
+                        if showSenderResealButton || NSEvent.modifierFlags.contains(.option) {
+                            Button {
+                                HapticsEngine.tick()
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    showBirthdayAdminTools.toggle()
+                                    showSenderResealButton = true
+                                }
+                            } label: {
+                                HStack(spacing: 2) {
+                                    Text("送礼设置")
+                                        .font(.system(size: 9.5, weight: .medium))
+                                    Image(systemName: showBirthdayAdminTools ? "chevron.up" : "chevron.down")
+                                        .font(.system(size: 8, weight: .bold))
+                                }
+                                .foregroundStyle(palette.inkFaint)
                             }
-                        } label: {
-                            HStack(spacing: 2) {
-                                Text("更多")
-                                    .font(.system(size: 9.5, weight: .medium))
-                                Image(systemName: showBirthdayAdminTools ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 8, weight: .bold))
-                            }
-                            .foregroundStyle(palette.inkFaint)
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
 
                     if showBirthdayAdminTools && showSenderResealButton {
@@ -1208,8 +1409,18 @@ public struct StorageSettingsSheet: View {
         return Button {
             HapticsEngine.snap()
             if mode == .online && store.authSession == nil {
-                authStatusMessage = "请在下方填写果签服务地址并登录账号以启用云同步"
+                withAnimation(OrchardMotion.snappy) {
+                    highlightCloudForm = true
+                    authStatusMessage = "请在下方填写果签服务地址并登录账号，登录成功后将自动启用云端同步"
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 2_800_000_000)
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        highlightCloudForm = false
+                    }
+                }
             } else {
+                highlightCloudForm = false
                 store.switchStorageMode(mode)
             }
         } label: {
@@ -1266,6 +1477,15 @@ public struct StorageSettingsSheet: View {
             return
         }
         commitStandaloneDirectoryChange(to: folder, copyCurrentData: true)
+    }
+
+    private func displayFriendlyStandaloneDBPath(_ rawPath: String) -> String {
+        let tmpRoot = FileManager.default.temporaryDirectory.path
+        if rawPath.hasPrefix(tmpRoot) || rawPath.hasPrefix("/var/folders/") || rawPath.hasPrefix("/private/var/folders/") {
+            let fname = URL(fileURLWithPath: rawPath).lastPathComponent
+            return "~/Library/Application Support/GuoQianDesk/\(fname.isEmpty ? "standalone.sqlite" : fname)"
+        }
+        return (rawPath as NSString).abbreviatingWithTildeInPath
     }
 
     private func commitStandaloneDirectoryChange(to folder: URL, copyCurrentData: Bool) {
@@ -1329,7 +1549,9 @@ public struct StorageSettingsSheet: View {
     }
 
     private func probeServerHealth() {
+        isProbingServer = true
         Task { @MainActor in
+            defer { isProbingServer = false }
             do {
                 let clean = try GuoQianAPIClient.normalizeOrigin(serverURLInput, allowPrivateHTTP: allowPrivateHTTP)
                 let (h, ms) = try await store.apiClient.checkHealth(origin: clean)
@@ -1363,8 +1585,12 @@ public struct StorageSettingsSheet: View {
     }
 
     private func checkGitHubUpdate() {
-        versionCheckMessage = "正在检查版本状态…"
+        isCheckingUpdate = true
+        pendingUpdateURL = nil
+        pendingUpdateTag = nil
+        versionCheckMessage = "正在检查 GitHub 最新版本…"
         Task { @MainActor in
+            defer { isCheckingUpdate = false }
             do {
                 let manifest = store.editionManifest
                 let (latest, hasNewer) = try await GitHubReleaseChecker.checkLatest(
@@ -1373,18 +1599,17 @@ public struct StorageSettingsSheet: View {
                     releaseTagPrefix: manifest.releaseTagPrefix
                 )
                 if hasNewer {
-                    versionCheckMessage = "发现新版本 \(latest.tagName)！前往下载更新"
-                    if let url = URL(string: latest.htmlURL) {
-                        NSWorkspace.shared.open(url)
-                    }
+                    pendingUpdateTag = latest.tagName
+                    pendingUpdateURL = URL(string: latest.htmlURL)
+                    versionCheckMessage = "发现新版本 \(latest.tagName)"
                 } else if manifest.channel == .giftLocked {
-                    versionCheckMessage = "当前已是 \(manifest.bundleDisplayName) v\(store.appVersion) 专属珍藏版，无需更新"
+                    versionCheckMessage = "✓ 当前已是 \(manifest.bundleDisplayName) v\(store.appVersion) 专属纪念版"
                 } else {
-                    versionCheckMessage = "当前 v\(store.appVersion) 已是最新发布版本（\(latest.tagName)）"
+                    versionCheckMessage = "✓ 当前 v\(store.appVersion) 已是最新发布版本（\(latest.tagName)）"
                 }
             } catch {
                 if store.editionManifest.channel == .giftLocked {
-                    versionCheckMessage = "当前已是 \(store.editionManifest.bundleDisplayName) v\(store.appVersion) 专属珍藏版"
+                    versionCheckMessage = "✓ 当前已是 \(store.editionManifest.bundleDisplayName) v\(store.appVersion) 专属纪念版"
                 } else {
                     versionCheckMessage = error.localizedDescription
                 }
@@ -1451,7 +1676,7 @@ public struct StorageSettingsSheet: View {
     }
 }
 
-// MARK: - 画廊级东方文房实景主题预演卡（`ThemeGalleryPreviewCard`）
+// MARK: - 画廊级东方文房实景主题预演卡（`ThemeGalleryPreviewCard` — 去冗余嵌套框、纸墨直呈）
 
 private struct ThemeGalleryPreviewCard: View {
     let style: WorkspaceCoordinator.ThemeStyle
@@ -1464,19 +1689,19 @@ private struct ThemeGalleryPreviewCard: View {
     var body: some View {
         let tp = OrchardPalette.resolve(style)
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 5.5) {
+                HStack(spacing: 4.5) {
                     Image(systemName: style.iconName)
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(tp.brand)
                     Text(style.title)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(tp.ink)
                         .lineLimit(1)
                     Spacer(minLength: 2)
                     if isSelected {
-                        Text("使用中")
-                            .font(.system(size: 8.5, weight: .semibold))
+                        Text("当前")
+                            .font(.system(size: 8.5, weight: .bold))
                             .foregroundStyle(tp.onBrand)
                             .padding(.horizontal, 5.5)
                             .padding(.vertical, 1.5)
@@ -1484,45 +1709,39 @@ private struct ThemeGalleryPreviewCard: View {
                     }
                 }
 
-                // 微缩现代界面 + 灵动岛胶囊预演
-                VStack(alignment: .leading, spacing: 4.5) {
-                    HStack(spacing: 4) {
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(tp.islandBg)
-                                .frame(width: 44, height: 9)
-                            Capsule()
-                                .fill(tp.islandGlowEnd.opacity(0.65))
-                                .frame(width: 24, height: 9)
-                        }
-                        .clipShape(Capsule())
+                // 单层极简界面色阶与四果对比度采样条（不再套内层小卡片框）
+                HStack(spacing: 5) {
+                    HStack(spacing: 3) {
+                        Circle()
+                            .strokeBorder(tp.islandGlowEnd, lineWidth: 1.5)
+                            .frame(width: 6.5, height: 6.5)
+                        Capsule()
+                            .fill(tp.islandInk.opacity(0.65))
+                            .frame(width: 14, height: 2.5)
+                    }
+                    .padding(.horizontal, 5)
+                    .frame(height: 12)
+                    .background(tp.islandBg, in: Capsule())
 
-                        Spacer(minLength: 0)
+                    Spacer(minLength: 0)
 
+                    HStack(spacing: 3.5) {
                         ForEach(FruitKind.allCases) { fk in
                             Circle()
                                 .fill(tp.fruitFill(fk))
-                                .frame(width: 5, height: 5)
+                                .overlay(Circle().strokeBorder(tp.isDark ? tp.fruitDeep(fk) : tp.fruitLine.opacity(0.55), lineWidth: 0.6))
+                                .frame(width: 6, height: 6)
                         }
                     }
-
-                    Text(style.materialSubtitle)
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(tp.inkSoft)
-                        .lineLimit(1)
                 }
-                .padding(.horizontal, 7.5)
-                .padding(.vertical, 6)
-                .background(
-                    tp.card,
-                    in: RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: OrchardRadius.xs, style: .continuous)
-                        .strokeBorder(tp.line, lineWidth: 0.9)
-                )
+
+                Text(style.materialSubtitle)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(tp.inkSoft)
+                    .lineLimit(1)
             }
-            .padding(8)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7.5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: OrchardRadius.s, style: .continuous)
@@ -1535,13 +1754,14 @@ private struct ThemeGalleryPreviewCard: View {
                         lineWidth: isSelected ? 1.5 : 0.95
                     )
             )
+            .shadow(color: isSelected ? hostPalette.raisedShadowColor.opacity(0.14) : .clear, radius: 4, y: 1.5)
         }
         .buttonStyle(OrchardPressScaleStyle())
         .onHover { isHovered = $0 }
     }
 }
 
-// MARK: - 三态桌面层级微缩插画卡（`DesktopPinIllustrationCard`）
+// MARK: - 三态桌面层级微缩插画卡（`DesktopPinIllustrationCard` — 清晰红绿灯普通窗口 vs 朱砂果签窗口对比）
 
 private struct DesktopPinIllustrationCard: View {
     let mode: WorkspaceCoordinator.WindowPinMode
@@ -1553,16 +1773,49 @@ private struct DesktopPinIllustrationCard: View {
 
     @ViewState private var isHovered: Bool = false
 
+    private var simulatedOtherAppWindow: some View {
+        VStack(alignment: .leading, spacing: 2.5) {
+            HStack(spacing: 1.5) {
+                Circle().fill(palette.inkFaint.opacity(0.55)).frame(width: 2.4, height: 2.4)
+                Circle().fill(palette.inkFaint.opacity(0.45)).frame(width: 2.4, height: 2.4)
+                Circle().fill(palette.inkFaint.opacity(0.35)).frame(width: 2.4, height: 2.4)
+                Spacer()
+            }
+            Capsule().fill(palette.lineStrong.opacity(0.45)).frame(width: 18, height: 2)
+            Capsule().fill(palette.line.opacity(0.55)).frame(width: 13, height: 2)
+        }
+        .padding(3.5)
+        .frame(width: 34, height: 21)
+        .background(palette.cardRaised, in: RoundedRectangle(cornerRadius: 2.8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 2.8, style: .continuous).strokeBorder(palette.lineStrong, lineWidth: 0.85))
+    }
+
+    private func simulatedStickerCard(elevated: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2.5) {
+            HStack(spacing: 2) {
+                Circle().fill(palette.brand).frame(width: 3.4, height: 3.4)
+                Capsule().fill(palette.brand.opacity(0.55)).frame(width: 10, height: 2)
+            }
+            Capsule().fill(palette.brand.opacity(0.32)).frame(width: 15, height: 1.8)
+            Capsule().fill(palette.brand.opacity(0.24)).frame(width: 12, height: 1.8)
+        }
+        .padding(3.5)
+        .frame(width: 24, height: 22)
+        .background(palette.brandSoft, in: RoundedRectangle(cornerRadius: 2.8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 2.8, style: .continuous).strokeBorder(palette.brand, lineWidth: elevated ? 1.15 : 0.9))
+        .shadow(color: elevated ? palette.raisedShadowColor.opacity(0.22) : .clear, radius: 2.5, y: 1)
+    }
+
     var body: some View {
         Button {
             HapticsEngine.tick()
             action()
         } label: {
             VStack(spacing: 5) {
-                // 微缩 Mac 桌面剖面示意图
+                // 微缩桌面剖面示意图（带三圆点普通软件窗口 vs 带朱砂果标果签卡）
                 ZStack {
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(palette.trayBg)
+                        .fill(palette.wellBg)
                         .overlay(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
                                 .strokeBorder(palette.line, lineWidth: 0.8)
@@ -1584,40 +1837,24 @@ private struct DesktopPinIllustrationCard: View {
 
                     switch mode {
                     case .desktopWallpaper:
-                        // 宣纸贴在底层右侧，普通窗口叠在左前
-                        RoundedRectangle(cornerRadius: 2.5)
-                            .fill(palette.brandSoft)
-                            .overlay(RoundedRectangle(cornerRadius: 2.5).strokeBorder(palette.brand, lineWidth: 0.9))
-                            .frame(width: 22, height: 22)
+                        // 果签贴在壁纸层右侧，带三圆点的其他软件窗口叠在左前不遮挡视线
+                        simulatedStickerCard(elevated: false)
                             .offset(x: 15, y: 3)
-
-                        RoundedRectangle(cornerRadius: 2.5)
-                            .fill(palette.cardRaised)
-                            .overlay(RoundedRectangle(cornerRadius: 2.5).strokeBorder(palette.lineStrong, lineWidth: 0.85))
-                            .frame(width: 34, height: 20)
+                        simulatedOtherAppWindow
                             .offset(x: -7, y: 2)
 
                     case .floatingTop:
-                        // 普通窗口在后，宣纸签浮于最前
-                        RoundedRectangle(cornerRadius: 2.5)
-                            .fill(palette.card.opacity(0.75))
-                            .overlay(RoundedRectangle(cornerRadius: 2.5).strokeBorder(palette.line, lineWidth: 0.8))
-                            .frame(width: 34, height: 20)
+                        // 其他软件窗口在后，果签窗口浮于最前
+                        simulatedOtherAppWindow
+                            .opacity(0.75)
                             .offset(x: -8, y: 2)
-
-                        RoundedRectangle(cornerRadius: 2.5)
-                            .fill(palette.brandSoft)
-                            .overlay(RoundedRectangle(cornerRadius: 2.5).strokeBorder(palette.brand, lineWidth: 1.1))
-                            .frame(width: 24, height: 23)
-                            .shadow(color: Color.black.opacity(0.16), radius: 2, y: 1)
+                        simulatedStickerCard(elevated: true)
                             .offset(x: 12, y: 3)
 
                     case .menuBarOnly:
                         // 菜单栏垂下签匣，桌面净空
-                        RoundedRectangle(cornerRadius: 2.5)
-                            .fill(palette.brandSoft)
-                            .overlay(RoundedRectangle(cornerRadius: 2.5).strokeBorder(palette.brand, lineWidth: 1.0))
-                            .frame(width: 24, height: 20)
+                        simulatedStickerCard(elevated: true)
+                            .frame(height: 19)
                             .offset(x: 14, y: -1)
                     }
                 }

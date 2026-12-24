@@ -14,6 +14,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     private let popover: NSPopover
     private let quickControlPopover: NSPopover
     private let popoverVisibilityBox = SurfaceVisibilityBox(isSurfaceVisible: false, ownsGlobalSheets: false)
+    private var cachedMainHostingController: NSHostingController<StickerRootView>?
     private weak var stickerPanel: FloatingStickerPanel?
     private weak var quickCapturePanel: SpotlightQuickCapturePanel?
     private var cancellables = Set<AnyCancellable>()
@@ -71,9 +72,9 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
 
         store.$popoverStage
             .removeDuplicates()
-            .receive(on: RunLoop.main)
+            .dropFirst()
             .sink { [weak self] stage in
-                self?.updatePopoverSize(for: stage)
+                self?.updatePopoverSize(for: stage, animated: true)
             }
             .store(in: &cancellables)
 
@@ -122,11 +123,23 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         statusItem.button?.title = " " + store.menuBarStatusTitle
     }
 
-    private func updatePopoverSize(for stage: WorkspaceCoordinator.CardStage) {
+    private func updatePopoverSize(for stage: WorkspaceCoordinator.CardStage, animated: Bool = false) {
         let effective = (stage == .expanded) ? WorkspaceCoordinator.CardStage.expanded : .compact
         let raw = FloatingStickerPanel.size(for: effective)
         let maxH = (NSScreen.main?.visibleFrame.height ?? 900) - 28
-        popover.contentSize = NSSize(width: raw.width, height: min(raw.height, max(260, maxH)))
+        let nextSize = NSSize(width: raw.width, height: min(raw.height, max(260, maxH)))
+        guard abs(popover.contentSize.width - nextSize.width) >= 1 ||
+              abs(popover.contentSize.height - nextSize.height) >= 1 else { return }
+
+        if animated && popover.isShown && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.23
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+                self.popover.contentSize = nextSize
+            }
+        } else {
+            popover.contentSize = nextSize
+        }
     }
 
     private func tintPopoverWindow(_ target: NSPopover, style: WorkspaceCoordinator.ThemeStyle) {
@@ -173,20 +186,27 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             popoverVisibilityBox.isSurfaceVisible = true
             popoverVisibilityBox.ownsGlobalSheets = true
 
-            let root = StickerRootView(
-                store: store,
-                isMenuBarPopover: true,
-                visibilityBox: popoverVisibilityBox,
-                onRequestStageResize: { [weak self] next in
-                    self?.updatePopoverSize(for: next)
-                },
-                onRequestClosePopover: { [weak self] in
-                    self?.closePopover()
-                }
-            )
+            if cachedMainHostingController == nil {
+                let root = StickerRootView(
+                    store: store,
+                    isMenuBarPopover: true,
+                    visibilityBox: popoverVisibilityBox,
+                    onRequestStageResize: { [weak self] next in
+                        self?.updatePopoverSize(for: next, animated: true)
+                    },
+                    onRequestClosePopover: { [weak self] in
+                        self?.closePopover()
+                    }
+                )
+                let hc = NSHostingController(rootView: root)
+                hc.sizingOptions = []
+                cachedMainHostingController = hc
+            }
             popover.appearance = NSAppearance(named: store.themeStyle.isDark ? .darkAqua : .aqua)
-            popover.contentViewController = NSHostingController(rootView: root)
-            updatePopoverSize(for: store.popoverStage)
+            if popover.contentViewController !== cachedMainHostingController, let hc = cachedMainHostingController {
+                popover.contentViewController = hc
+            }
+            updatePopoverSize(for: store.popoverStage, animated: false)
             NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: btn.bounds, of: btn, preferredEdge: .minY)
             tintPopoverWindow(popover, style: store.themeStyle)
@@ -249,7 +269,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         }
         popoverVisibilityBox.isSurfaceVisible = false
         popoverVisibilityBox.ownsGlobalSheets = false
-        popover.contentViewController = NSViewController()
+        popoverVisibilityBox.clearInteractiveHovers()
         stickerPanel?.restoreAfterMenuBarPopover()
     }
 
