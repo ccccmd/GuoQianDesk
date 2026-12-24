@@ -658,6 +658,14 @@ namespace GuoQianDesk.Core.Store
         {
             if (DesktopStage == stage) return;
             DesktopStage = stage;
+            if (stage == CardStage.Compact)
+            {
+                PrimaryTab = PrimaryWorkspaceTab.Today;
+                ActiveFilter = BasketFilter.All;
+                IsFruitAtelierActive = false;
+                if (ActiveTaskListMode == TaskListDisplayMode.QuadrantMatrix)
+                    ActiveTaskListMode = TaskListDisplayMode.Stream;
+            }
             if (stage != CardStage.FocusPill)
                 SavePreferences();
             NotifyAll();
@@ -667,6 +675,14 @@ namespace GuoQianDesk.Core.Store
         {
             if (TrayFlyoutStage == stage) return;
             TrayFlyoutStage = stage;
+            if (stage == CardStage.Compact)
+            {
+                PrimaryTab = PrimaryWorkspaceTab.Today;
+                ActiveFilter = BasketFilter.All;
+                IsFruitAtelierActive = false;
+                if (ActiveTaskListMode == TaskListDisplayMode.QuadrantMatrix)
+                    ActiveTaskListMode = TaskListDisplayMode.Stream;
+            }
             NotifyAll();
         }
 
