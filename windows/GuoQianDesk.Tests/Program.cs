@@ -1564,11 +1564,11 @@ namespace GuoQianDesk.Tests
                 // 1. 三栏单主舞台状态机：收起回 Compact 时自动复位隐藏筛选与页签，防止小窗列表莫名空白
                 store.SetDesktopStage(WorkspaceCoordinator.CardStage.Expanded);
                 store.SetPrimaryTab(PrimaryWorkspaceTab.Lists);
-                store.SetScheduleLens(ScheduleLens.Upcoming14Days);
+                store.SetScheduleLens(ScheduleLens.Upcoming14);
                 store.SetBasketFilter(WorkspaceCoordinator.BasketFilter.Someday);
                 store.SetDesktopStage(WorkspaceCoordinator.CardStage.Compact);
                 ExpectEqual(store.PrimaryTab, PrimaryWorkspaceTab.Today, "Collapsing to Compact resets PrimaryTab to Today");
-                ExpectEqual(store.ActiveBasketFilter, WorkspaceCoordinator.BasketFilter.All, "Collapsing to Compact resets ActiveBasketFilter to All");
+                ExpectEqual(store.ActiveFilter, WorkspaceCoordinator.BasketFilter.All, "Collapsing to Compact resets ActiveFilter to All");
 
                 // 2. 置顶倒数日最多保留 2 条硬约束
                 var cdA = store.SaveCountdown(null, "倒数里程碑 A", TimeZoneHelper.ShiftYmd(today, 10), CountdownRecurrence.None, FruitKind.Tanghulu, isPinned: true);
@@ -1588,7 +1588,7 @@ namespace GuoQianDesk.Tests
                     PlanAt = TimeZoneHelper.FormatIso(TimeZoneHelper.Instant(py, pm, pd, 14, 0, 0, tz))
                 })!;
                 var upcomingGroups = store.FetchUpcoming14DayGroups();
-                Expect(upcomingGroups.Any(g => g.Ymd == plus4Ymd && g.Items.Any(i => i.RealTaskId == upTask.RealTaskId)),
+                Expect(upcomingGroups.Any(g => g.DayYmd == plus4Ymd && g.Tasks.Any(i => i.RealTaskId == upTask.RealTaskId)),
                     "FetchUpcoming14DayGroups surfaces +4d scheduled task");
 
                 store.ApplyTriageDecision(upTask, WorkspaceCoordinator.TriageDecision.MoveToSomeday);

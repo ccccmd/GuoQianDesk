@@ -255,7 +255,7 @@ GuoQianDesk/
 │   ├── build_app.sh                 # macOS Release 签名打包脚本
 │   └── release.sh                   # 双平台版本号同步与发版打标脚本
 └── .github/workflows/
-    └── ci-and-release.yml           # macOS-14 + Windows-Latest 并行测试构建与统一 GitHub Release 发布
+    └── ci-and-release.yml           # macOS-15 + Windows-Latest 并行测试构建与统一 GitHub Release 发布
 ```
 
 推送 `vX.Y.Z` 标签后由 GitHub Actions 自动完成双端测试、构建并汇总发布：

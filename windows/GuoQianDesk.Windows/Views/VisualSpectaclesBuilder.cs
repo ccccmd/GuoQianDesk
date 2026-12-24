@@ -2164,12 +2164,13 @@ namespace GuoQianDesk.Windows.Views
                 var btnGrid = new UniformGrid { Columns = 4 };
                 btnGrid.Children.Add(BuildTriageButton("改到明天", palette.FruitCat(FruitKind.Bread), palette.FruitTone(FruitKind.Bread),
                     () => onDecide(topTask, WorkspaceCoordinator.TriageDecision.DeferTomorrow)));
+                bool isTopRecurring = topTask.Recur != null;
                 var somedayBtn = BuildTriageButton(
                     "放进待定",
-                    topTask.IsRecurring ? OrchardTheme.WithAlpha(palette.InkFaint, 0.45) : palette.InkSoft,
+                    isTopRecurring ? OrchardTheme.WithAlpha(palette.InkFaint, 0.45) : palette.InkSoft,
                     palette.TrayBg,
-                    () => { if (!topTask.IsRecurring) onDecide(topTask, WorkspaceCoordinator.TriageDecision.MoveToSomeday); });
-                if (topTask.IsRecurring)
+                    () => { if (!isTopRecurring) onDecide(topTask, WorkspaceCoordinator.TriageDecision.MoveToSomeday); });
+                if (isTopRecurring)
                 {
                     somedayBtn.IsEnabled = false;
                     somedayBtn.ToolTip = "循环任务请改期或直接完成，不支持放进待定";

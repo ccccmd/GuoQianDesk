@@ -42,19 +42,13 @@ jobs:
   build-macos:
     name: Build, Test & Package macOS (arm64)
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.release_tag == '' || inputs.source_run_id == '' }}
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select Xcode 16 (Swift 6)
-        run: |
-          if [ -d "/Applications/Xcode_16.2.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.2.app
-          elif [ -d "/Applications/Xcode_16.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.app
-          fi
-          swift --version
+      - name: Check Swift toolchain
+        run: swift --version
 
       - name: Run macOS domain & SQLite test suite
         run: swift run GuoQianDeskTestRunner
